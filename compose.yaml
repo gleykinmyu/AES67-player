@@ -1,0 +1,53 @@
+services:
+  audio:
+    image: local/aes67:28ad64f
+    build: .
+    network_mode: host
+    cap_drop: [ALL]
+    cap_add: [NET_RAW]
+    group_add: ["1000"]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - ./state/media:/media:ro
+      - ./state/control:/control
+      - ./src:/app:ro
+      - /proc/asound/card${CARD:-2}/pcm0p/sub0/status:/alsa-status:ro
+    devices:
+      - /dev/snd/controlC${CARD:-2}
+      - /dev/snd/pcmC${CARD:-2}D0p
+    environment:
+      AUDIO_IF: ${AUDIO_IF:-eth0}
+    restart: unless-stopped
+    tmpfs: [/run/audio]
+    healthcheck:
+      start_period: 55s
+      test: ["CMD","bash","/app/health.sh"]
+      interval: 10s
+      timeout: 4s
+      retries: 3
+    logging:
+      driver: json-file
+      options: {max-size: 5m, max-file: "3"}
+  panel:
+    user: "1000:1000"
+    image: local/aes67:28ad64f
+    entrypoint: ["/usr/bin/python3","-B","/panel/server.py"]
+    restart: unless-stopped
+    ports:
+      - "${PANEL_IP:-127.0.0.1}:8067:8067"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    volumes:
+      - ./admin:/panel:ro
+      - ./state/media/music:/music:rw
+      - ./state/control:/control:ro
+      - ./state/panel.key:/key:ro
+    healthcheck:
+      test: ["CMD","/usr/bin/python3","-B","/panel/health.py"]
+      interval: 20s
+      timeout: 4s
+      retries: 3
+    logging:
+      driver: json-file
+      options: {max-size: 2m, max-file: "2"}

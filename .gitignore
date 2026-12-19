@@ -1,0 +1,16 @@
+.env
+state/
+*.log
+*.pcap*
+*.raw
+*.ko
+*.key
+*.pem
+__pycache__/
+.DS_Store
+
+*.wav
+*.mp3
+*.pcm
+*.pcapng
+*.deb
