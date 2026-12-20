@@ -1,0 +1,26 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
+unset PYTHONOPTIMIZE
+cmd=${1:-help}
+if (($#)); then shift; fi
+case "$cmd" in
+ test) exec scripts/check.sh ;;
+ lab|test-vlan|test-load)
+   [[ $cmd == lab ]] || set -- "${cmd#test-}" "$@"
+   exec scripts/lab.sh "$@" ;;
+ help) echo 'diagnose | build [multi] | install | network-apply | network-check | vlan-check | start | stop | status | tone <1..4|all> on|off | volume <channel> <dBFS> | test | wav [4|8] | test-vlan | test-rtp [tones|silence] | test-load | test-long <1h|24h|26h|72h> | lab up|start|check|down | rollback | deploy [apply]'; exit ;;
+esac
+source scripts/env.sh
+case "$cmd" in
+ diagnose|install|build|start|stop|status|deploy) exec "scripts/$cmd.sh" "$@" ;;
+ network-check|vlan-check) exec python3 scripts/network.py ;;
+ network-apply|rollback) exec scripts/network.sh "$cmd" ;;
+ tone|volume)
+   if [[ $cmd == tone && $2 == on ]]; then set -- "$1" -30; fi
+   exec scripts/tone.sh "$@" ;;
+ test-rtp) exec scripts/test.sh "$@" ;;
+ test-long) exec scripts/observe.sh "$@" ;;
+ wav) mkdir -p state; exec python3 tests/audio.py state/tones.wav "${1:-4}" ;;
+ *) echo 'Use ./audioctl help' >&2; exit 2 ;;
+esac

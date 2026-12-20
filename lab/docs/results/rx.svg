@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 370" font-family="sans-serif" fill="#163751" font-size="14">
+<rect width="760" height="370" fill="#f7fafc"/><text x="24" y="30" font-size="19">Интервалы прихода RTP на RX, мс</text>
+<text x="24" y="56" fill="#08786f">Столбец — максимальная пауза</text><text x="355" y="56" fill="#b64310">Точка — пик сглаженного джиттера</text>
+<path d="M115 82v222" stroke="#cfdae2"/><text x="115" y="78" text-anchor="middle">0</text>
+<path d="M185 82v222" stroke="#cfdae2"/><text x="185" y="78" text-anchor="middle">2</text>
+<path d="M255 82v222" stroke="#cfdae2"/><text x="255" y="78" text-anchor="middle">4</text>
+<path d="M325 82v222" stroke="#cfdae2"/><text x="325" y="78" text-anchor="middle">6</text>
+<path d="M395 82v222" stroke="#cfdae2"/><text x="395" y="78" text-anchor="middle">8</text>
+<path d="M465 82v222" stroke="#cfdae2"/><text x="465" y="78" text-anchor="middle">10</text>
+<path d="M535 82v222" stroke="#cfdae2"/><text x="535" y="78" text-anchor="middle">12</text>
+<path d="M605 82v222" stroke="#cfdae2"/><text x="605" y="78" text-anchor="middle">14</text>
+<path d="M675 82v222" stroke="#cfdae2"/><text x="675" y="78" text-anchor="middle">16</text>
+<text x="24" y="106">A20</text><rect x="115" y="94" width="531.02" height="14" fill="#08786f"/><circle cx="186.0115" cy="101" r="5" stroke="white" fill="#b64310"/><text x="654.02" y="106">15.172</text>
+<text x="24" y="138">A25</text><rect x="115" y="126" width="336.882" height="14" fill="#08786f"/><circle cx="172.519" cy="133" r="5" stroke="white" fill="#b64310"/><text x="459.882" y="138">9.6252</text>
+<text x="24" y="170">B20</text><rect x="115" y="158" width="149.135" height="14" fill="#08786f"/><circle cx="132.0485" cy="165" r="5" stroke="white" fill="#b64310"/><text x="272.135" y="170">4.261</text>
+<text x="24" y="202">Boff20</text><rect x="115" y="190" width="478.975" height="14" fill="#08786f"/><circle cx="173.387" cy="197" r="5" stroke="white" fill="#b64310"/><text x="601.975" y="202">13.685</text>
+<text x="24" y="234">C20</text><rect x="115" y="222" width="261.905" height="14" fill="#08786f"/><circle cx="145.0895" cy="229" r="5" stroke="white" fill="#b64310"/><text x="384.905" y="234">7.483</text>
+<text x="24" y="266">Coff20</text><rect x="115" y="254" width="217.8715" height="14" fill="#08786f"/><circle cx="137.1935" cy="261" r="5" stroke="white" fill="#b64310"/><text x="340.87149999999997" y="266">6.2249</text>
+<text x="24" y="298">E20</text><rect x="115" y="286" width="113.72200000000001" height="14" fill="#08786f"/><circle cx="132.647" cy="293" r="5" stroke="white" fill="#b64310"/><text x="236.722" y="298">3.2492</text>
+<text x="24" y="330">A25 — нестабильное ядро гостя. E20 — внесённые потери. Остальные — короткие окна.</text>
+<text x="24" y="352">Время захвата в ВМ не измеряет задержку воспроизведения на DSP.</text></svg>

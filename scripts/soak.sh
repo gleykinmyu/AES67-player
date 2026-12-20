@@ -1,6 +1,7 @@
 #!/bin/bash
 set -u
 cd "$(dirname "$0")/.."
+source scripts/profile.sh
 source .env
 mkdir -p state
 file=state/soak-$(date +%s).log
@@ -8,7 +9,7 @@ echo "$file"
 sudo -v || exit 1
 exec >>"$file" 2>&1
 sudo -n timeout -s INT 259200 tcpdump -pni "$AUDIO_IF" -Q out -s 64 -Z "$USER" -w - \
- 'udp dst port 5004 and dst host 239.69.42.10' | python3 tests/monitor.py &
+ "udp dst port 5004 and dst host $GROUP" | python3 tests/monitor.py &
 monitor=$!
 end=$((SECONDS+259200))
 prev=$(date +%s)
@@ -17,7 +18,7 @@ while ((SECONDS<end)); do
  date -Is
  kill -0 "$monitor" 2>/dev/null || echo 'FAIL RTP monitor'
  ps -C aes67-daemon,aplay,python3 -o pid,pcpu,rss,comm
- timeout 8 docker compose exec -T audio bash /app/health.sh || echo 'FAIL health'
+ timeout 8 python3 -IB tools/host_health.py "http://127.0.0.1:18070/" || echo 'FAIL health'
  timeout 8 docker compose logs --since "$prev" --tail 100 | grep -Ei 'error|underrun|xrun|lock|fail|warning'
  timeout 8 docker stats --no-stream --format '{{.Name}} {{.CPUPerc}} {{.MemUsage}}' "$(docker compose ps -q audio)"
  cat /proc/loadavg /proc/asound/RAVENNA/pcm0p/sub0/status

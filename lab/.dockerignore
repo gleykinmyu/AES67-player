@@ -1,0 +1,12 @@
+*
+!src
+!src/**
+!config
+!config/**
+!state/up
+!state/up/**
+**/.git
+**/*.o
+**/*.ko
+**/*.cmd
+**/__pycache__

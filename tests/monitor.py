@@ -1,12 +1,13 @@
 """Summarize tcpdump's live Ethernet capture without storing payloads."""
 from wire import packets
-import time
+import time,os
+expected=os.getenv('GROUP','239.69.42.10')
 
 before=None
 count=seq_errors=ts_errors=changes=0
 start=time.monotonic()
 for t,group,port,p in packets('/dev/stdin'):
-    if (group,port)!=('239.69.42.10',5004):
+    if (group,port)!=(expected,5004):
         continue
     seq=int.from_bytes(p[2:4],'big')
     ts=int.from_bytes(p[4:8],'big')

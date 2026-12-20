@@ -28,26 +28,21 @@ services:
     logging:
       driver: json-file
       options: {max-size: 5m, max-file: "3"}
-  panel:
+  control:
+    image: local/aes67-control:ws1
+    build: ./admin
     user: "1000:1000"
-    image: local/aes67:28ad64f
-    entrypoint: ["/usr/bin/python3","-B","/panel/server.py"]
+    init: true
     restart: unless-stopped
-    ports:
-      - "${PANEL_IP:-127.0.0.1}:8067:8067"
+    ports: ["127.0.0.1:18070:8080"]
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     read_only: true
+    tmpfs: ["/tmp:size=16m,mode=1777"]
     volumes:
-      - ./admin:/panel:ro
       - ./state/media/music:/music:rw
       - ./state/control:/control:ro
       - ./state/panel.key:/key:ro
-    healthcheck:
-      test: ["CMD","/usr/bin/python3","-B","/panel/health.py"]
-      interval: 20s
-      timeout: 4s
-      retries: 3
     logging:
       driver: json-file
-      options: {max-size: 2m, max-file: "2"}
+      options: {max-size: 2m, max-file: "3"}

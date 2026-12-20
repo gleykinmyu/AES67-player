@@ -2,6 +2,7 @@
 from pathlib import Path
 import json
 import subprocess
+# Legacy four-channel HTTP checks. For the current panel use scripts/test-panel.sh.
 import sys
 import time
 import urllib.request
@@ -42,7 +43,7 @@ panel=subprocess.Popen(['/usr/bin/python3','-B','/panel/server.py'])
 
 def command(op,channel=1,file=1,db=-24,**kw):
     body=json.dumps(dict(op=op,channel=channel,file=file,db=db,**kw)).encode()
-    req=urllib.request.Request('http://127.0.0.1:8067/api',body,{'Authorization':'Bearer isolated-testing-only'})
+    req=urllib.request.Request('http://127.0.0.1:8067/api',body,{'Authorization':'Bearer isolated-testing-only','Content-Type':'application/json'})
     return json.load(urllib.request.urlopen(req,timeout=2))
 
 

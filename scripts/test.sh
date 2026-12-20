@@ -1,6 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+source scripts/profile.sh
 source .env
 mode=${1:-silence}
 [[ $mode == silence || $mode == tones ]]
@@ -16,7 +17,7 @@ sleep 3
 capture(){
  sudo timeout -s INT 35 tcpdump -Z "$USER" -p -Q out -ni "$1" -s0 -w "state/$1.pcap" "$2" || [[ $? == 124 ]]
 }
-filter='udp and (dst host 239.69.42.10 or port 9875 or port 319 or port 320)'
+filter="udp and (dst host $GROUP or port 9875 or port 319 or port 320)"
 capture "$WIFI_IF" "$filter" &
 pid=$!
 capture "$AUDIO_IF" "$filter"

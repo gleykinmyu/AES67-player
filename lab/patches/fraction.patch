@@ -1,0 +1,7 @@
+--- a/driver/PTP.c
++++ b/driver/PTP.c
+@@ -806,3 +806,3 @@
+ 	self->m_dTIC_NextAbsoluteTime_frac += CW_ll_modulo(self->m_dTIC_CurrentPeriod, PS_2_REF_UNIT) * ui32FrameCount;
+-	if (self->m_dTIC_NextAbsoluteTime_frac > PS_2_REF_UNIT)
++	if (self->m_dTIC_NextAbsoluteTime_frac >= PS_2_REF_UNIT)
+ 	{

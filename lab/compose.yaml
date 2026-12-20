@@ -1,0 +1,92 @@
+services:
+  audio:
+    image: local/aes67:28ad64f
+    build: .
+    network_mode: host
+    cap_drop: [ALL]
+    cap_add: [NET_RAW]
+    group_add: ["1000"]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - ./state/media:/media:ro
+      - ./state/control:/control
+      - ./src:/app:ro
+      - /proc/asound/card${CARD:-2}/pcm0p/sub0/status:/alsa-status:ro
+    devices:
+      - /dev/snd/controlC${CARD:-2}
+      - /dev/snd/pcmC${CARD:-2}D0p
+    environment:
+      WIFI_IF: ${WIFI_IF:-wlan0}
+      SOURCE_NAME: ${SOURCE_NAME:-AES67-PLAYER}
+      MULTICAST_ADDRESS: ${MULTICAST_ADDRESS:-239.69.42.10}
+      RTP_PORT: ${RTP_PORT:-5004}
+      PTP_DOMAIN: ${PTP_DOMAIN:-0}
+      AUDIO_IF: ${AUDIO_IF:-eth0}
+    restart: unless-stopped
+    tmpfs: [/run/audio]
+    healthcheck:
+      start_period: 55s
+      test: ["CMD","bash","/app/health.sh"]
+      interval: 10s
+      timeout: 4s
+      retries: 3
+    logging:
+      driver: json-file
+      options: {max-size: 5m, max-file: "3"}
+  panel:
+    user: "1000:1000"
+    image: local/aes67:28ad64f
+    entrypoint: ["/usr/bin/python3","-B","/panel/server.py"]
+    restart: unless-stopped
+    ports:
+      - "${PANEL_IP:-127.0.0.1}:${PANEL_PORT:-8067}:8067"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    volumes:
+      - ./admin:/panel:ro
+      - ./state/media/music:/music:rw
+      - ./state/control:/control:ro
+      - ./state/panel.key:/key:ro
+    healthcheck:
+      test: ["CMD","/usr/bin/python3","-B","/panel/health.py"]
+      interval: 20s
+      timeout: 4s
+      retries: 3
+    logging:
+      driver: json-file
+      options: {max-size: 2m, max-file: "2"}
+  rx:
+    image: local/a67-tools:1
+    build:
+      context: .
+      dockerfile: docker/tools.Dockerfile
+    profiles: [lab]
+    network_mode: none
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    volumes: ["./tests:/tests:ro","./src:/src:ro"]
+  gm:
+    image: local/a67-tools:1
+    profiles: [lab]
+    network_mode: none
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE, NET_RAW]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs: [/run]
+  monitor:
+    image: local/a67-tools:1
+    profiles: [diagnostics]
+    network_mode: host
+    cap_drop: [ALL]
+    cap_add: [NET_RAW]
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    volumes: ["./tests:/tests:ro","./src:/src:ro"]
+    command: ["sh","-ec","ip -s link show dev $$AUDIO_IF && tcpdump -Z root -pni $$AUDIO_IF -Q out -s 80 -U -w - udp | python3 /tests/monitor.py"]
+    environment:
+      AUDIO_IF: ${AUDIO_IF:-eth0}
+      RTP_PORT: ${RTP_PORT:-5004}
+      MULTICAST_ADDRESS: ${MULTICAST_ADDRESS:-239.69.42.10}

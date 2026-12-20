@@ -1,0 +1,1 @@
+{"sources":[{"id":0,"enabled":true,"name":"AES67-PLAYER","io":"Audio Device","max_samples_per_packet":48,"codec":"L24","address":"239.69.42.10","ttl":1,"payload_type":98,"dscp":34,"refclk_ptp_traceable":false,"map":[0,1,2,3]}],"sinks":[]}

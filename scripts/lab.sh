@@ -2,6 +2,7 @@
 # Isolated smoke test with no external audio network or clock.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+source scripts/profile.sh
 [[ ! -e /sys/class/net/a67test ]]
 [[ -z $(docker compose ps -q audio) ]]
 sudo -v
@@ -16,7 +17,7 @@ sudo ip link set a67test up multicast on
 export AUDIO_IF=a67test
 export CARD=$(readlink /proc/asound/RAVENNA|sed 's/card//')
 dc(){ docker compose -p a67lab "$@"; }
-sudo timeout -s INT 78 tcpdump -Q out -pni wlan0 -w - 'udp and (dst host 239.69.42.10 or port 9875 or port 319 or port 320)' >state/lab-wifi.pcap &
+sudo timeout -s INT 78 tcpdump -Q out -pni wlan0 -w - "udp and (dst host $GROUP or port 9875 or port 319 or port 320)" >state/lab-wifi.pcap &
 wifi=$!
 sudo timeout -s INT 78 tcpdump -Q out -pni a67test -w - 'udp' >state/lab.pcap &
 lab=$!

@@ -3,12 +3,13 @@ import socket
 import sys
 import time
 
-ip=sys.argv[1]
+ip,iface,rtp=sys.argv[1:]
+address=rtp.encode()
 sockets={}
-for group,port in [('239.69.42.10',5004),('239.255.255.255',9875),('224.0.1.129',319),('224.0.1.129',320)]:
+for group,port in [(rtp,5004),('239.255.255.255',9875),('224.0.1.129',319),('224.0.1.129',320)]:
     s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
     s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
-    s.setsockopt(socket.SOL_SOCKET,socket.SO_BINDTODEVICE,b'eth0\0')
+    s.setsockopt(socket.SOL_SOCKET,socket.SO_BINDTODEVICE,iface.encode()+b'\0')
     s.bind((group,port))
     s.setsockopt(socket.IPPROTO_IP,socket.IP_ADD_MEMBERSHIP,socket.inet_aton(group)+socket.inet_aton(ip))
     sockets[s]=port
@@ -21,12 +22,12 @@ while time.monotonic()<deadline:
     for s in select.select(list(sockets),[],[],1)[0]:
         p,peer=s.recvfrom(65535)
         port=sockets[s]
-        if port==5004 or (port==9875 and b'239.69.42.10/' in p):
+        if port==5004 or (port==9875 and address+b'/' in p):
             sys.exit('Multicast conflict: '+str(peer))
         if port==9875:
-            if b'239.69.42.10' in p.split(b'\n'):
+            if address in p.split(b'\n'):
                 sys.exit('SAP conflict')
-            if b'239.69.42.10\n' in p.replace(b'\r',b'') or b'239.69.42.10 ' in p:
+            if address+b'\n' in p.replace(b'\r',b'') or address+b' ' in p:
                 sys.exit('SAP conflict')
             continue
         if len(p)<34:

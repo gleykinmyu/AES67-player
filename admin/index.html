@@ -25,7 +25,7 @@ progress{display:block;width:100%;height:6px;accent-color:#53d9b2;margin-top:6px
 #now{overflow-wrap:anywhere}#music .play{min-height:46px}
 </style>
 <main>
-<header><b class="brand">AES67 / PLAYER</b><span id="status">Подключение…</span></header>
+<header><b class="brand">AES67 / СЦЕНА</b><span id="status">Подключение…</span></header>
 <div class="line"><h1>Музыка и звонки</h1><button id="panic">■ Стоп всё</button></div>
 <form id="login" hidden><input type="password" placeholder="Ключ панели" required autocomplete="current-password"><button>Открыть</button></form>
 <p id="msg" role="alert"></p>
@@ -42,8 +42,8 @@ progress{display:block;width:100%;height:6px;accent-color:#53d9b2;margin-top:6px
 <footer><span>SymNet Radius 12×8 · AES67 · 48 кГц</span><span>Повторный запуск на том же выходе заменяет запись.</span></footer>
 </main>
 <script>
-const $=s=>document.querySelector(s), names=['MUSIC','BELL_2','BELL_4','BELL_6'];
-let key=location.hash.slice(1)||sessionStorage.key||'', ready=false, busy=false, state;
+const $=s=>document.querySelector(s), names=['MUSIC','BELL_2','BELL_4','BELL_6','AUX 5','AUX 6','AUX 7','AUX 8'];
+let key=location.hash.slice(1)||sessionStorage.key||'', ready=false, state;
 if(location.hash)history.replaceState(null,'','/');
 // Keep only the newest slider value while a previous request is in flight.
 function slider(input,label,command){
@@ -68,8 +68,9 @@ const cards=[1,2,3].map(i=>{
  $('#bank').append(a);
  const sel=a.querySelector('select'), range=a.querySelector('input'), play=a.querySelector('button');
  sel.value=i+1;
+ Array.from(sel.options).forEach(o=>o.disabled=+o.value>4);
  const cmd=op=>({op,file:i,channel:+sel.value,db:+range.value});
- slider(range,a.querySelector('b'),()=>state?.channels[sel.value-1].file===i?cmd('gain'):null);
+ slider(range,a.querySelector('b'),()=>state?.channels[sel.value-1]?.file===i?cmd('gain'):null);
  play.onclick=()=>send(cmd('play'));
  return a;
 });
@@ -77,10 +78,11 @@ const rows=names.map((name,c)=>{
  const el=document.createElement('div'); el.className='row';
  el.innerHTML='<b>CH'+(c+1)+' · '+name+'</b><div><span>—</span><progress max="1" value="0"></progress></div><span></span><button disabled>Стоп</button>';
  el.querySelector('button').onclick=()=>send({op:'stop',channel:c+1});
- $('#channels').append(el);return el;
+ el.hidden=c>=4;el.style.display=c>=4?'none':'';$('#channels').append(el);return el;
 });
 const tracks=$('#tracks'), volume=$('#volume'), repeat=$('#repeat');
 const fmt=t=>Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0');
+tracks.onchange=()=>{$('#musicPlay').disabled=!ready||!tracks.value};
 let library=[],loading=false,listed=false,playing=null;
 async function listMusic(selected){
  if(loading)return;
@@ -92,7 +94,7 @@ async function listMusic(selected){
   tracks.replaceChildren(...library.map(t=>new Option(t.name+' · '+fmt(t.duration),t.id)));
   if(selected||state?.channels[0].track)tracks.value=selected||state.channels[0].track;
   if(tracks.selectedIndex<0&&library.length)tracks.selectedIndex=0;
-  listed=true;
+  listed=true;$('#musicPlay').disabled=!ready||!tracks.value;
  }catch(e){$('#info').textContent=e.message}
  finally{loading=false}
 }
@@ -139,6 +141,15 @@ $('#upload').onchange=async e=>{
 };
 
 function draw(s){
+ const count=s.channels.length;
+ if(state?.channels.length!==count){
+  rows.forEach((row,i)=>{row.hidden=i>=count;row.style.display=i>=count?'none':''});
+  cards.forEach((card,i)=>{
+   const sel=card.querySelector('select');
+   Array.from(sel.options).forEach(o=>{o.hidden=o.disabled=+o.value>count});
+   if(+sel.value>count)sel.value=i+2;
+  });
+ }
  state=s;ready=s.ready&&!s.tones.some(x=>x!==null);
  musicStatus(s);
  $('#status').textContent=ready?'● PTP синхронизирован':s.ready?'Включены тоны':'Нет синхронизации';
@@ -152,20 +163,63 @@ function draw(s){
   row.querySelector('button').disabled=!f;
  });
 }
-async function send(cmd){
- const poll=cmd.op==='status';
- if(poll&&busy)return;
- if(poll)busy=true;
- try{
-  const r=await fetch('/api',{method:'POST',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body:JSON.stringify(cmd),signal:AbortSignal.timeout(2500)});
-  $('#login').hidden=r.status!==401;
-  if(!r.ok)throw Error(r.status===401?'Нужен ключ доступа':r.status===409?'Команда не выполнена':'Плеер недоступен');
-  sessionStorage.key=key;const s=await r.json();
-  if(!state||s.tick>=state.tick)draw(s);if(!poll)$('#msg').textContent='';
- }catch(e){$('#musicPlay').disabled=true;$('#status').textContent='Нет связи';$('#status').className='';cards.forEach(a=>a.querySelector('button').disabled=true);$('#msg').textContent=e.message}
- finally{if(poll)busy=false}
+let ws,authenticated=false,serial=0,retry;
+const pending=new Map();
+function offline(message){
+ ready=false;
+ $('#status').textContent='Нет связи';
+ $('#status').className='';
+ $('#msg').textContent=message;
+ document.querySelectorAll('#music button,#bank button,#channels button,#panic').forEach(b=>b.disabled=true);
+}
+function connect(){
+ clearTimeout(retry);
+ if(!key){$('#login').hidden=false;offline('Введите ключ панели');return}
+ const socket=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws');
+ ws=socket;
+ socket.onopen=()=>socket.send(JSON.stringify({key}));
+ socket.onmessage=event=>{
+  if(socket!==ws)return;
+  const m=JSON.parse(event.data);
+  if(m.authenticated){
+   authenticated=true;sessionStorage.key=key;state=null;listed=false;
+   $('#login').hidden=true;$('#msg').textContent='';
+   return;
+  }
+  if(m.id)pending.get(m.id)?.();
+  if(m.offline){offline('Плеер недоступен');return}
+  if(m.error){$('#msg').textContent=m.error;return}
+  if(m.id||!ready)$('#msg').textContent='';
+  if(m.state&&(!state||m.state.tick>=state.tick)){
+   $('#panic').disabled=false;
+   draw(m.state);
+  }
+ };
+ socket.onclose=e=>{
+  if(socket!==ws)return;
+  authenticated=false;
+  for(const done of pending.values())done();
+  if(e.code===1008){
+   sessionStorage.removeItem('key');key='';$('#login').hidden=false;
+   offline('Проверьте ключ доступа');return;
+  }
+  offline('Восстанавливаем соединение…');
+  retry=setTimeout(connect,1500);
+ };
+}
+function send(cmd){
+ if(!authenticated||ws.readyState!==WebSocket.OPEN)return Promise.resolve();
+ const id=++serial;
+ return new Promise(resolve=>{
+  const timer=setTimeout(()=>{pending.delete(id);resolve();ws.close()},3500);
+  pending.set(id,()=>{clearTimeout(timer);pending.delete(id);resolve()});
+  ws.send(JSON.stringify({id,cmd}));
+ });
 }
 $('#panic').onclick=()=>send({op:'panic'});
-$('#login').onsubmit=e=>{e.preventDefault();key=$('#login input').value.trim();$('#msg').textContent='';send({op:'status'})};
-send({op:'status'});setInterval(()=>{if(key&&$('#login').hidden)send({op:'status'})},100);
+$('#login').onsubmit=e=>{
+ e.preventDefault();key=$('#login input').value.trim();$('#msg').textContent='';
+ ws?.close();connect();
+};
+connect();
 </script></html>

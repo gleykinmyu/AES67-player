@@ -1,0 +1,19 @@
+[Unit]
+Description=AES67 PTP, ALSA and panel status
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+DynamicUser=yes
+EnvironmentFile=/etc/default/aes67-host-health
+ExecStart=/usr/bin/python3 -IB /usr/local/lib/aes67/host_health.py ${PANEL_URL} --watch
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+
+[Install]
+WantedBy=multi-user.target

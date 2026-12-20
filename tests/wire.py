@@ -1,3 +1,6 @@
+import os
+channels=int(os.getenv('CHANNELS','4'))
+group=os.getenv('GROUP','239.69.42.10')
 import struct
 import sys
 import socket
@@ -29,13 +32,13 @@ if __name__=='__main__':
     audio=bytearray()
     sap=False
     for t,dst,port,p in packets(sys.argv[2]):
-        if port==9875 and b'AES67-PLAYER' in p:
+        if port==9875 and group.encode()+b'/' in p:
             print(p[8:].decode(errors='replace'))
-            sap=all(x in p for x in (b'L24/48000/4', b'a=ptime:1\n',b'239.69.42.10/',b'm=audio 5004 RTP/AVP 98',b'IEEE1588-2008:',b'a=mediaclk:direct=0',b'PTPv2 0'))
-        if (dst,port)!=('239.69.42.10',5004):
+            sap=all(x in p for x in (f'L24/48000/{channels}'.encode(), b'a=ptime:1\n',group.encode()+b'/',b'm=audio 5004 RTP/AVP 98',b'IEEE1588-2008:',b'a=mediaclk:direct=0',b'PTPv2 0'))
+        if (dst,port)!=(group,5004):
             continue
         v,pt,s,ts,ssrc=struct.unpack('!BBHII',p[:12])
-        assert v==128 and pt&127==98 and len(p)==588
+        assert v==128 and pt&127==98 and len(p)==12+144*channels
         if count:
             assert (s-prev)%65536==1 and (ts-last)%2**32==48 and ssrc==source,(count,s,prev,ts,last)
         else:
@@ -53,6 +56,6 @@ if __name__=='__main__':
     print('packets/s',rate)
     assert abs(rate-1000)<3
     if mode=='tones':
-        measure(audio,'big')
+        measure(audio,'big',channels=channels)
     assert sap
     print('PASS RTP/SDP')

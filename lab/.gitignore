@@ -1,0 +1,13 @@
+.env
+state/
+*.log
+*.pcap*
+*.raw
+*.ko
+*.key
+*.pem
+__pycache__/
+.DS_Store
+.env.*
+!.env.example
+state-env.tmp

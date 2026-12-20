@@ -1,0 +1,4 @@
+services:
+  audio:
+    healthcheck:
+      disable: true

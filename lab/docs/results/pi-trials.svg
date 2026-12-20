@@ -1,0 +1,106 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="940" height="460" viewBox="0 0 940 460" font-family="Arial, sans-serif" fill="#163751" font-size="15">
+<rect width="940" height="460" fill="#f8fafc"/><text x="34" y="37" font-size="22" font-weight="bold">Возраст аудио на выходе Pi, мс</text>
+<text x="34" y="64">Каждая точка — максимум за 10 секунд. Время отсчитывается от начала каждой записи.</text>
+<text x="103" y="98" fill="#a94112" font-weight="bold">С проверками Docker и тестовыми вызовами</text>
+<text x="595" y="98" fill="#05746c" font-weight="bold">С проверками на хосте</text>
+<path d="M92 352h804" stroke="#c6d3db" stroke-dasharray="4 3"/><text x="76" y="357" text-anchor="end">1</text>
+<path d="M92 312.5h804" stroke="#c6d3db" stroke-dasharray="4 3"/><text x="76" y="317.5" text-anchor="end">1,25</text>
+<path d="M92 273.0h804" stroke="#c6d3db" stroke-dasharray="4 3"/><text x="76" y="278.0" text-anchor="end">1,5</text>
+<path d="M92 233.5h804" stroke="#c6d3db" stroke-dasharray="4 3"/><text x="76" y="238.5" text-anchor="end">1,75</text>
+<path d="M92 194h804" stroke="#c23029" stroke-dasharray="4 3"/><text x="76" y="199" text-anchor="end">2</text>
+<path d="M92 154.5h804" stroke="#c6d3db" stroke-dasharray="4 3"/><text x="76" y="159.5" text-anchor="end">2,25</text>
+<circle cx="103.0" cy="280.19374" r="3" fill="#a94112"/>
+<text x="103.0" y="378" text-anchor="middle">0</text>
+<circle cx="112.7" cy="291.64242" r="3" fill="#a94112"/>
+<circle cx="122.4" cy="231.40334000000001" r="3" fill="#a94112"/>
+<circle cx="132.1" cy="321.89942" r="3" fill="#a94112"/>
+<circle cx="141.8" cy="316.89398" r="3" fill="#a94112"/>
+<circle cx="151.5" cy="156.86842000000001" r="3" fill="#a94112"/>
+<circle cx="161.2" cy="320.45529999999997" r="3" fill="#a94112"/>
+<text x="161.2" y="378" text-anchor="middle">1</text>
+<circle cx="170.89999999999998" cy="313.8351" r="3" fill="#a94112"/>
+<circle cx="180.6" cy="226.52114" r="3" fill="#a94112"/>
+<circle cx="190.3" cy="314.23484" r="3" fill="#a94112"/>
+<circle cx="200.0" cy="307.69206" r="3" fill="#a94112"/>
+<circle cx="209.7" cy="317.98418" r="3" fill="#a94112"/>
+<circle cx="219.39999999999998" cy="206.99076" r="3" fill="#a94112"/>
+<text x="219.39999999999998" y="378" text-anchor="middle">2</text>
+<circle cx="229.1" cy="314.5935" r="3" fill="#a94112"/>
+<circle cx="238.79999999999998" cy="309.18674" r="3" fill="#a94112"/>
+<circle cx="248.5" cy="319.72534" r="3" fill="#a94112"/>
+<circle cx="258.2" cy="319.0254" r="3" fill="#a94112"/>
+<circle cx="267.9" cy="314.97902" r="3" fill="#a94112"/>
+<circle cx="277.6" cy="322.34024" r="3" fill="#a94112"/>
+<text x="277.6" y="378" text-anchor="middle">3</text>
+<circle cx="287.29999999999995" cy="226.09612" r="3" fill="#a94112"/>
+<circle cx="297.0" cy="306.25742" r="3" fill="#a94112"/>
+<circle cx="306.7" cy="291.7072" r="3" fill="#a94112"/>
+<circle cx="316.4" cy="311.5836" r="3" fill="#a94112"/>
+<circle cx="326.1" cy="269.29174" r="3" fill="#a94112"/>
+<circle cx="335.79999999999995" cy="306.41542" r="3" fill="#a94112"/>
+<text x="335.79999999999995" y="378" text-anchor="middle">4</text>
+<circle cx="345.5" cy="216.76463999999999" r="3" fill="#a94112"/>
+<circle cx="355.2" cy="315.6837" r="3" fill="#a94112"/>
+<circle cx="364.9" cy="257.32956" r="3" fill="#a94112"/>
+<circle cx="374.59999999999997" cy="317.92256" r="3" fill="#a94112"/>
+<circle cx="384.3" cy="313.40376" r="3" fill="#a94112"/>
+<circle cx="394.0" cy="222.22037999999998" r="3" fill="#a94112"/>
+<text x="394.0" y="378" text-anchor="middle">5</text>
+<circle cx="403.7" cy="202.51936" r="3" fill="#a94112"/>
+<circle cx="413.4" cy="316.11978" r="3" fill="#a94112"/>
+<circle cx="423.09999999999997" cy="316.14348" r="3" fill="#a94112"/>
+<circle cx="432.8" cy="315.51779999999997" r="3" fill="#a94112"/>
+<circle cx="442.5" cy="315.55255999999997" r="3" fill="#a94112"/>
+<circle cx="452.2" cy="193.92416" r="3" fill="#a94112"/>
+<text x="452.2" y="378" text-anchor="middle">6</text>
+<circle cx="461.9" cy="318.57036" r="3" fill="#a94112"/>
+<circle cx="471.59999999999997" cy="216.37438" r="3" fill="#a94112"/>
+<circle cx="481.3" cy="301.76706" r="3" fill="#a94112"/>
+<circle cx="491.0" cy="322.78105999999997" r="3" fill="#a94112"/>
+<circle cx="500.7" cy="315.1939" r="3" fill="#a94112"/>
+<circle cx="510.4" cy="313.24576" r="3" fill="#a94112"/>
+<text x="510.4" y="378" text-anchor="middle">7</text>
+<circle cx="520.0999999999999" cy="312.66274" r="3" fill="#a94112"/>
+<circle cx="529.8" cy="321.82516" r="3" fill="#a94112"/>
+<circle cx="539.5" cy="235.53662000000003" r="3" fill="#a94112"/>
+<circle cx="549.2" cy="333.59458" r="3" fill="#a94112"/>
+<polyline points="103.0,280.2 112.7,291.6 122.4,231.4 132.1,321.9 141.8,316.9 151.5,156.9 161.2,320.5 170.9,313.8 180.6,226.5 190.3,314.2 200.0,307.7 209.7,318.0 219.4,207.0 229.1,314.6 238.8,309.2 248.5,319.7 258.2,319.0 267.9,315.0 277.6,322.3 287.3,226.1 297.0,306.3 306.7,291.7 316.4,311.6 326.1,269.3 335.8,306.4 345.5,216.8 355.2,315.7 364.9,257.3 374.6,317.9 384.3,313.4 394.0,222.2 403.7,202.5 413.4,316.1 423.1,316.1 432.8,315.5 442.5,315.6 452.2,193.9 461.9,318.6 471.6,216.4 481.3,301.8 491.0,322.8 500.7,315.2 510.4,313.2 520.1,312.7 529.8,321.8 539.5,235.5 549.2,333.6" fill="none" stroke="#a94112" stroke-width="1.5"/>
+<circle cx="595.0" cy="311.81586" r="3" fill="#05746c"/>
+<text x="595.0" y="378" text-anchor="middle">0</text>
+<circle cx="604.7" cy="320.96405999999996" r="3" fill="#05746c"/>
+<circle cx="614.4" cy="317.75508" r="3" fill="#05746c"/>
+<circle cx="624.1" cy="317.78036" r="3" fill="#05746c"/>
+<circle cx="633.8" cy="311.00216" r="3" fill="#05746c"/>
+<circle cx="643.5" cy="310.36226" r="3" fill="#05746c"/>
+<circle cx="653.2" cy="323.87916" r="3" fill="#05746c"/>
+<text x="653.2" y="378" text-anchor="middle">1</text>
+<circle cx="662.9" cy="317.83566" r="3" fill="#05746c"/>
+<circle cx="672.6" cy="301.92348" r="3" fill="#05746c"/>
+<circle cx="682.3" cy="319.82488" r="3" fill="#05746c"/>
+<circle cx="692.0" cy="315.83696" r="3" fill="#05746c"/>
+<circle cx="701.7" cy="315.85908" r="3" fill="#05746c"/>
+<circle cx="711.4" cy="315.45144" r="3" fill="#05746c"/>
+<text x="711.4" y="378" text-anchor="middle">2</text>
+<circle cx="721.1" cy="311.42244" r="3" fill="#05746c"/>
+<circle cx="730.8" cy="316.15138" r="3" fill="#05746c"/>
+<circle cx="740.5" cy="315.57784" r="3" fill="#05746c"/>
+<circle cx="750.2" cy="317.60656" r="3" fill="#05746c"/>
+<circle cx="759.9" cy="319.25292" r="3" fill="#05746c"/>
+<circle cx="769.6" cy="318.35548" r="3" fill="#05746c"/>
+<text x="769.6" y="378" text-anchor="middle">3</text>
+<circle cx="779.3" cy="318.06791999999996" r="3" fill="#05746c"/>
+<circle cx="789.0" cy="320.4079" r="3" fill="#05746c"/>
+<circle cx="798.7" cy="320.13455999999996" r="3" fill="#05746c"/>
+<circle cx="808.4" cy="314.18902" r="3" fill="#05746c"/>
+<circle cx="818.1" cy="310.94844" r="3" fill="#05746c"/>
+<circle cx="827.8" cy="322.4856" r="3" fill="#05746c"/>
+<text x="827.8" y="378" text-anchor="middle">4</text>
+<circle cx="837.5" cy="317.33954" r="3" fill="#05746c"/>
+<circle cx="847.2" cy="309.9562" r="3" fill="#05746c"/>
+<circle cx="856.9" cy="320.87399999999997" r="3" fill="#05746c"/>
+<circle cx="866.5999999999999" cy="321.38908" r="3" fill="#05746c"/>
+<circle cx="876.3" cy="314.71358000000004" r="3" fill="#05746c"/>
+<polyline points="595.0,311.8 604.7,321.0 614.4,317.8 624.1,317.8 633.8,311.0 643.5,310.4 653.2,323.9 662.9,317.8 672.6,301.9 682.3,319.8 692.0,315.8 701.7,315.9 711.4,315.5 721.1,311.4 730.8,316.2 740.5,315.6 750.2,317.6 759.9,319.3 769.6,318.4 779.3,318.1 789.0,320.4 798.7,320.1 808.4,314.2 818.1,310.9 827.8,322.5 837.5,317.3 847.2,310.0 856.9,320.9 866.6,321.4 876.3,314.7" fill="none" stroke="#05746c" stroke-width="1.5"/>
+<path d="M578 116v254" stroke="#7993a6"/><text x="884" y="379">мин</text>
+<text x="34" y="416">Красная линия — предел Radius, 2 мс. Программный захват на Pi не включает доставку до DSP.</text>
+<text x="34" y="439">В первом прогоне меняли частоту CPU и запускали дополнительные команды. Последнее окно неполное.</text></svg>

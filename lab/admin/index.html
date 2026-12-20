@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AES67 · Музыка и звонки</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f3ed;color:#192f30;font:16px system-ui,sans-serif}main{max-width:1040px;padding:32px 22px;margin:auto}
+header,.row,.line,footer{display:flex;align-items:center;justify-content:space-between;gap:14px}header{border-bottom:1px solid #ccd3ce;padding-bottom:20px}
+small,label,footer{font-size:13px;color:#526668}b.brand{letter-spacing:.16em;font-size:14px}
+h1{font-size:clamp(31px,5vw,52px);letter-spacing:-.05em;margin:30px 0}h2{font-size:21px;margin:0 0 6px}
+button,input,select{font:inherit}select,button,input[type=password]{padding:12px;border:1px solid #d4ddda;border-radius:10px;background:white;color:inherit}
+button{cursor:pointer;font-weight:650}button:active{transform:scale(.98)}button:disabled{opacity:.4;cursor:default}
+#panic{background:#ac3528;color:white;border:none;padding:14px 22px}.play{background:#006655;color:white;border:none;min-height:52px;font-size:18px}
+#bank{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}article{display:grid;gap:18px;border:1px solid #dce0da;background:#fff;border-radius:17px;padding:21px}
+label{display:grid;gap:8px}input[type=range]{width:100%;accent-color:#006655;margin:0;height:25px}
+#channels{margin:16px 0 24px;background:#193738;border-radius:16px;padding:6px 20px;color:white}
+.row{min-height:66px;border-bottom:1px solid #ffffff22;display:grid;grid-template-columns:135px 1fr 64px 78px;font-size:14px}
+.row:last-child{border:0}.row button{background:#ffffff14;border-color:#ffffff33;padding:8px}.row span{font-variant-numeric:tabular-nums}
+progress{display:block;width:100%;height:6px;accent-color:#53d9b2;margin-top:6px}#status{border-radius:18px;background:#f9e6cb;padding:7px 13px;font-size:13px}
+#status.ok{background:#d5ecde;color:#095140}#msg{color:#9a2c1d}#login{padding:20px 0}footer{flex-wrap:wrap}
+@media(max-width:740px){main{padding:16px 12px}#bank{grid-template-columns:1fr}article{gap:10px;padding:16px}.row{grid-template-columns:86px 1fr 44px 58px;gap:6px;font-size:12px}#channels{padding:4px 9px}.brand{max-width:110px}#panic{padding:12px}}
+#music{background:#e3ebe5;border:1px solid #c8d9cf;border-radius:18px;padding:20px;margin-bottom:18px}
+#music .line{flex-wrap:wrap}#music h2{margin:0}#tracks{min-width:0;flex:2 1 250px;width:100%}
+#music label{flex:1 1 165px}#music .tools{margin:15px 0}#music .upload{flex:0 0 auto;display:block;cursor:pointer;background:white;color:#006655;border-radius:8px;padding:10px;font-weight:650}
+#music progress{margin:10px 0 14px;height:9px;accent-color:#006655}
+#music .check{display:block;flex:0 0 auto;font-size:15px}#music input{accent-color:#006655}
+#now{overflow-wrap:anywhere}#music .play{min-height:46px}
+</style>
+<main>
+<header><b class="brand">AES67 / СЦЕНА</b><span id="status">Подключение…</span></header>
+<div class="line"><h1>Музыка и звонки</h1><button id="panic">■ Стоп всё</button></div>
+<form id="login" hidden><input type="password" placeholder="Ключ панели" required autocomplete="current-password"><button>Открыть</button></form>
+<p id="msg" role="alert"></p>
+<section id="music">
+<div class="line"><h2>Фоновая музыка · CH1</h2><label class="upload">＋ Загрузить трек<input type="file" id="upload" accept="audio/*" hidden></label></div>
+<div class="line tools"><select id="tracks" aria-label="Трек"></select>
+<label><span class="line">Уровень <b id="db">−24 дБ</b></span><input type="range" id="volume" min="-60" max="0" value="-24"></label></div>
+<div class="line"><small id="now">Остановлено</small><small id="info">MP3, WAV · до 30 минут</small></div>
+<progress id="bar" value="0" max="1"></progress>
+<div class="line"><label class="check"><input id="repeat" type="checkbox" checked> По кругу</label><div class="line"><button id="musicStop" disabled>Стоп</button><button id="musicPlay" class="play" disabled>▶ Включить музыку</button></div></div>
+</section>
+<div id="bank"></div>
+<div id="channels"></div>
+<footer><span>SymNet Radius 12×8 · AES67 · 48 кГц</span><span>Повторный запуск на том же выходе заменяет запись.</span></footer>
+</main>
+<script>
+const $=s=>document.querySelector(s), names=['MUSIC','BELL_2','BELL_4','BELL_6'];
+let key=location.hash.slice(1)||sessionStorage.key||'', ready=false, busy=false, state;
+if(location.hash)history.replaceState(null,'','/');
+// Keep only the newest slider value while a previous request is in flight.
+function slider(input,label,command){
+ let running=false,pending;
+ async function update(){
+  label.textContent=input.value+' дБ';
+  pending=command();
+  if(running)return;
+  running=true;
+  try{
+   while(pending){
+    const cmd=pending;pending=null;
+    await Promise.all([send(cmd),new Promise(resolve=>setTimeout(resolve,35))]);
+   }
+  }finally{running=false}
+ }
+ input.oninput=update;
+}
+const cards=[1,2,3].map(i=>{
+ const a=document.createElement('article');
+ a.innerHTML='<div><h2>Звонок '+i+'</h2><small>'+i+'zvonok.mp3 · <span>…</span></small></div><label>Выход<select>'+names.map((n,c)=>'<option value="'+(c+1)+'">CH'+(c+1)+' · '+n+'</option>').join('')+'</select></label><label><div class="line">Уровень <b>−24 дБ</b></div><input type="range" min="-60" max="0" value="-24"></label><button class="play" disabled>▶ Пуск</button>';
+ $('#bank').append(a);
+ const sel=a.querySelector('select'), range=a.querySelector('input'), play=a.querySelector('button');
+ sel.value=i+1;
+ const cmd=op=>({op,file:i,channel:+sel.value,db:+range.value});
+ slider(range,a.querySelector('b'),()=>state?.channels[sel.value-1].file===i?cmd('gain'):null);
+ play.onclick=()=>send(cmd('play'));
+ return a;
+});
+const rows=names.map((name,c)=>{
+ const el=document.createElement('div'); el.className='row';
+ el.innerHTML='<b>CH'+(c+1)+' · '+name+'</b><div><span>—</span><progress max="1" value="0"></progress></div><span></span><button disabled>Стоп</button>';
+ el.querySelector('button').onclick=()=>send({op:'stop',channel:c+1});
+ $('#channels').append(el);return el;
+});
+const tracks=$('#tracks'), volume=$('#volume'), repeat=$('#repeat');
+const fmt=t=>Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0');
+let library=[],loading=false,listed=false,playing=null;
+async function listMusic(selected){
+ if(loading)return;
+ loading=true;
+ try{
+  const r=await fetch('/music',{method:'POST',headers:{Authorization:'Bearer '+key},body:''});
+  if(!r.ok)throw Error('Не удалось получить список');
+  library=await r.json();
+  tracks.replaceChildren(...library.map(t=>new Option(t.name+' · '+fmt(t.duration),t.id)));
+  if(selected||state?.channels[0].track)tracks.value=selected||state.channels[0].track;
+  if(tracks.selectedIndex<0&&library.length)tracks.selectedIndex=0;
+  listed=true;
+ }catch(e){$('#info').textContent=e.message}
+ finally{loading=false}
+}
+function musicStatus(s){
+ const v=s.channels[0],active=v.file===4;
+ if(!listed)listMusic();
+ $('#musicPlay').disabled=!ready||!tracks.value;
+ $('#musicStop').disabled=!active;
+ $('#now').textContent=active?(library.find(t=>t.id===v.track)?.name||'Музыка')+' · '+fmt(v.pos)+' / '+fmt(v.duration):'Остановлено';
+ $('#bar').value=active?v.pos/v.duration:0;
+ if(active&&playing!==v.track){
+   volume.value=v.db;$('#db').textContent=v.db+' дБ';repeat.checked=v.loop;
+ }
+ playing=v.track;
+}
+slider(volume,$('#db'),()=>playing?{op:'gain',channel:1,file:4,track:playing,db:+volume.value}:null);
+repeat.onchange=()=>{if(playing)send({op:'repeat',channel:1,loop:repeat.checked})};
+$('#musicPlay').onclick=()=>send({op:'music',channel:1,track:tracks.value,db:+volume.value,loop:repeat.checked});
+$('#musicStop').onclick=()=>send({op:'stop',channel:1});
+$('#upload').onchange=async e=>{
+ const input=e.target,info=$('#info'),file=input.files[0];
+ if(!file)return;
+ input.disabled=true;
+ try{
+  if(file.size>180*1024*1024)throw Error('Файл больше 180 МБ');
+  info.textContent='Подготовка записи…';
+  const ctx=new OfflineAudioContext(1,1,48000);
+  const audio=await ctx.decodeAudioData(await file.arrayBuffer());
+  if(audio.duration>1800||audio.duration<0.1)throw Error('Нужна запись от 0,1 секунды до 30 минут');
+  const pcm=new Int16Array(audio.length);
+  const channels=Array.from({length:audio.numberOfChannels},(_,c)=>audio.getChannelData(c));
+  for(let i=0;i<pcm.length;i++){
+   let x=0;
+   for(let ch=0;ch<channels.length;ch++)x+=channels[ch][i];
+   pcm[i]=Math.round(32767*Math.max(-1,Math.min(1,x/channels.length)));
+  }
+  info.textContent='Загрузка на сервер…';
+  const r=await fetch('/upload',{method:'POST',headers:{Authorization:'Bearer '+key,'X-Title':encodeURIComponent(file.name.replace(/\.[^.]+$/,''))},body:pcm.buffer});
+  if(!r.ok)throw Error('Загрузка не удалась. Проверьте доступ и свободное место.');
+  await listMusic((await r.json()).id);
+  info.textContent='Загружено · '+fmt(audio.duration);
+ }catch(err){info.textContent=err.message}
+ finally{input.disabled=false;input.value=''}
+};
+
+function draw(s){
+ state=s;ready=s.ready&&!s.tones.some(x=>x!==null);
+ musicStatus(s);
+ $('#status').textContent=ready?'● PTP синхронизирован':s.ready?'Включены тоны':'Нет синхронизации';
+ $('#status').className=ready?'ok':'';
+ cards.forEach((a,i)=>{a.querySelector('span').textContent=s.lengths[i]?s.lengths[i].toFixed(1)+' с':'Нет файла';a.querySelector('button').disabled=!ready||!s.lengths[i]});
+ s.channels.forEach((v,c)=>{
+  const row=rows[c],f=v.file;
+  row.querySelector('span').textContent=f?(f===4?'Музыка':'Звонок '+f)+' · '+v.db+' дБ':s.tones[c]!==null?'Тон':'Тишина';
+  row.querySelector('progress').value=f?v.pos/(v.duration||s.lengths[f-1]):0;
+  row.children[2].textContent=f?fmt(v.pos):'';
+  row.querySelector('button').disabled=!f;
+ });
+}
+async function send(cmd){
+ const poll=cmd.op==='status';
+ if(poll&&busy)return;
+ if(poll)busy=true;
+ try{
+  const r=await fetch('/api',{method:'POST',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body:JSON.stringify(cmd),signal:AbortSignal.timeout(2500)});
+  $('#login').hidden=r.status!==401;
+  if(!r.ok)throw Error(r.status===401?'Нужен ключ доступа':r.status===409?'Команда не выполнена':'Плеер недоступен');
+  sessionStorage.key=key;const s=await r.json();
+  if(!state||s.tick>=state.tick)draw(s);if(!poll)$('#msg').textContent='';
+ }catch(e){$('#musicPlay').disabled=true;$('#status').textContent='Нет связи';$('#status').className='';cards.forEach(a=>a.querySelector('button').disabled=true);$('#msg').textContent=e.message}
+ finally{if(poll)busy=false}
+}
+$('#panic').onclick=()=>send({op:'panic'});
+$('#login').onsubmit=e=>{e.preventDefault();key=$('#login input').value.trim();$('#msg').textContent='';send({op:'status'})};
+send({op:'status'});setInterval(()=>{if(key&&$('#login').hidden)send({op:'status'})},100);
+</script></html>

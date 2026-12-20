@@ -1,0 +1,11 @@
+services:
+  audio:
+    healthcheck:
+      disable: true
+    environment:
+      AUDIO_CHANNELS: "8"
+    volumes:
+      - ./experiments/eight/config/status8.json:/config/status.json:ro
+      - ./experiments/eight/src/player.py:/app/player.py:ro
+      - ./experiments/eight/src/pcm.py:/app/pcm.py:ro
+      - ./experiments/eight/src/tones.py:/app/tones.py:ro

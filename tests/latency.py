@@ -11,12 +11,18 @@ from wire import packets
 
 os.chdir(Path(__file__).resolve().parents[1])
 key=Path('state/panel.key').read_text().strip()
-addr=subprocess.check_output(['docker','compose','port','panel','8067'],text=True).strip()
+addr=subprocess.check_output(['docker','compose','port','control','8080'],text=True).strip()
+cfg=json.loads(subprocess.check_output(['docker','compose','config','--format','json']))['services']['audio']
+iface=cfg['environment']['AUDIO_IF']
+config=next((v['source'] for v in cfg['volumes'] if v['target']=='/config/status.json'),'config/status.json')
+source,=json.loads(Path(config).read_text())['sources']
+group=source['address']
+stride=3*len(source['map'])
 track='0000000000000001'
 path='state/latency.pcap'
 def post(op,db=-49):
     body=json.dumps(dict(op=op,channel=1,track=track,loop=False,db=db)).encode()
-    req=urllib.request.Request('http://'+addr+'/api',body,{'Authorization':'Bearer '+key})
+    req=urllib.request.Request('http://'+addr+'/api',body,{'Authorization':'Bearer '+key,'Content-Type':'application/json'})
     with urllib.request.urlopen(req,timeout=3) as r:
         return json.load(r)
 
@@ -27,7 +33,7 @@ if status['channels'][0]['file']:
     post('stop')
     time.sleep(3.5)
 with open(path,'wb') as f:
-    cap=subprocess.Popen(['sudo','-n','timeout','-s','INT','8','tcpdump','-pni','eth0','-Q','out','-w','-','udp dst port 5004 and dst host 239.69.42.10'],stdout=f)
+    cap=subprocess.Popen(['sudo','-n','timeout','-s','INT','8','tcpdump','-pni',iface,'-Q','out','-w','-','udp dst port 5004 and dst host '+group],stdout=f)
     time.sleep(.85)
     assert cap.poll() is None
     try:
@@ -41,7 +47,7 @@ with open(path,'wb') as f:
         stop=time.time()
         post('stop')
     assert cap.wait(timeout=10)==124
-r=[(t,*struct.unpack('!HII',p[2:12]),[int.from_bytes(p[i:i+3],'big',signed=True) for i in range(12,len(p),12)]) for t,d,port,p in packets(path)]
+r=[(t,*struct.unpack('!HII',p[2:12]),[int.from_bytes(p[i:i+3],'big',signed=True) for i in range(12,len(p),stride)]) for t,d,port,p in packets(path)]
 nz=[i for i,row in enumerate(r) if any(row[-1])]
 assert nz and nz[-1]<len(r)-200
 a,b=nz[0],nz[-1]

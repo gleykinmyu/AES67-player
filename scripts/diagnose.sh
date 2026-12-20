@@ -1,5 +1,6 @@
 #!/bin/bash
 cd "$(dirname "$0")/.."
+source scripts/profile.sh
 export PATH=$PATH:/usr/sbin
 source .env
 cat /proc/device-tree/model
@@ -24,6 +25,6 @@ uptime
 vcgencmd get_throttled
 vcgencmd measure_temp
 if [[ $(cat /sys/class/net/"$AUDIO_IF"/carrier) == 1 ]]; then
-  sudo timeout 45 tcpdump -pni "$AUDIO_IF" -s0 -vv -A 'udp port 9875 or udp port 319 or udp port 320 or dst host 239.69.42.10' -c 180
+  sudo timeout 45 tcpdump -pni "$AUDIO_IF" -s0 -vv -A "udp port 9875 or udp port 319 or udp port 320 or dst host $GROUP" -c 180
   sudo timeout 5 tcpdump -pni "$AUDIO_IF" 'ip multicast' -c 50
 fi

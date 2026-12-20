@@ -1,0 +1,11 @@
+services:
+  panel:
+    profiles: [hardware]
+  rx:
+    stop_grace_period: 1s
+  gm:
+    stop_grace_period: 1s
+  audio:
+    restart: "no"
+    environment:
+      QUEUE_MS: ${QUEUE_MS:-40}

@@ -1,6 +1,6 @@
 #!/bin/bash
 set -eu
-[[ $AUDIO_IF == eth0 || $AUDIO_IF == a67test ]]
+[[ $AUDIO_IF == eth0 || $AUDIO_IF == eth0.10 || $AUDIO_IF == a67test ]]
 cp /config/status.json .
 sed "s/@NIC@/$AUDIO_IF/" /config/daemon.conf > daemon.conf
 aes67-daemon -a 127.0.0.1 -c daemon.conf &

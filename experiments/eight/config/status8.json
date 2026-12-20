@@ -1,0 +1,1 @@
+{"sources": [{"id": 1, "enabled": true, "name": "AES67-EIGHT", "io": "Audio Device", "max_samples_per_packet": 48, "codec": "L24", "address": "239.69.42.18", "ttl": 1, "payload_type": 98, "dscp": 34, "refclk_ptp_traceable": false, "map": [0, 1, 2, 3, 4, 5, 6, 7]}], "sinks": []}
