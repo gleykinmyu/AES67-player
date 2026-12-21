@@ -1,0 +1,7 @@
+work/
+__pycache__/
+*.raw
+*.wav
+*.pcm
+*.flac
+*.log
