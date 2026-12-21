@@ -1,0 +1,2 @@
+sources,channels,workers,seconds,wall_s,init_ms,cpu_pct,maxrss_kib,p50_us,p95_us,p99_us,p999_us,max_us,over_budget,late,missing_frames,write_errors,commands,starts,scans,pre_peak,peak,gr_fraction,invalid
+16,8,2,60,60.0005,56.295,4.762,42752,321.56,343.13,354.80,370.22,377.15,0,0,0,0,163,138,2,1.51662660,0.87103325,0.425729,0

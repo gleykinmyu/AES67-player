@@ -1,0 +1,5 @@
+   definitely lost: 0 bytes in 0 blocks
+   indirectly lost: 0 bytes in 0 blocks
+     possibly lost: 0 bytes in 0 blocks
+   still reachable: 35,496 bytes in 237 blocks
+ERROR SUMMARY: 0 errors from 0 contexts (suppressed: 0 from 0)

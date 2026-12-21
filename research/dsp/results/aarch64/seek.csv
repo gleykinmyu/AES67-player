@@ -1,0 +1,11 @@
+file,attempts,errors,seconds
+inputs/44100.wav,30,0,0.1309
+inputs/96000.wav,30,0,0.2392
+inputs/random.wav,1000,0,0.2128
+inputs/ref.aac,30,0,0.1705
+inputs/ref.flac,30,0,0.0390
+inputs/ref.m4a,30,0,0.1439
+inputs/ref.mp3,30,0,0.0305
+inputs/ref.ogg,30,0,0.0627
+inputs/ref.opus,30,0,0.1699
+inputs/ref.wav,30,0,0.0640
