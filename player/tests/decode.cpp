@@ -7,7 +7,7 @@ int main(int argc, char **argv) {
     pcm.insert(pcm.end(), p, p + n);
     return true;
   });
-  assert(pcm.size() == 144000);
+  assert(pcm.size() == (argc > 2 ? std::stoull(argv[2]) : 144000));
   player::Stream stream(argv[1], "mix");
   for (int start : {0, 17000, 0})
     for (int i = start; i < pcm.size(); i++) {

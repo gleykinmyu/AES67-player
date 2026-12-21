@@ -93,11 +93,43 @@ def test_admin(player, tmp_path, monkeypatch):
         assert data.content[:2] == b"PK"
         res = post("packages?version=3", files={"file": ("show.zip", data.content)})
         assert res.json()["conflicts"] == ["SHOW"]
+        import threading, player.packages
+        from player.ipc import call
+
+        entered, release = threading.Event(), threading.Event()
+        original = player.packages.import_package
+
+        def delayed(*args):
+            entered.set()
+            assert release.wait(10)
+            return original(*args)
+
+        monkeypatch.setattr(player.packages, "import_package", delayed)
         result = post(
             "packages?version=3&confirm=true&background=true&as_name=imported",
             files={"file": ("show.zip", data.content)},
         )
         job = result.json()["job"]
+        assert entered.wait(3)
+        try:
+            with c.websocket_connect(
+                "wss://localhost:8443/ws/v1", headers={"origin": origin}
+            ) as ws:
+                ws.send_json(dict(action="subscribe", channels=["player"]))
+                before = call("status")
+                time.sleep(0.5)
+                after = call("status")
+                assert (
+                    after["frame"] > before["frame"]
+                    and after["drops"] == before["drops"]
+                )
+            assert post("auth/logout").status_code == 200
+            assert get("jobs").status_code == 401
+        finally:
+            release.set()
+        c.headers["x-csrf"] = post("auth/login", json=dict(password=password)).json()[
+            "csrf"
+        ]
         for _ in range(100):
             entry = get("jobs").json()[job]
             if entry["status"] in ("completed", "failed"):
@@ -106,6 +138,10 @@ def test_admin(player, tmp_path, monkeypatch):
         assert entry["status"] == "completed" and entry["version"] == 4
         assert "imported" in get("draft").json()["document"]["shows"]
         assert "imported" not in get("installation").json()["shows"]
+        assert sorted(get("files").json()[0]["used"]) == ["imported", "main"]
+        assert post(f"files/{name}/rename?name=new.wav").status_code == 200
+        assert get("files").json()[0]["name"] == "new.wav"
+        assert post(f"files/{name}/delete").status_code == 409
         secret = secrets.token_hex(24)
         body = dict(
             credentials=dict(password="wrong"),

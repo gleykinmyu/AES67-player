@@ -3,24 +3,24 @@
 from pathlib import Path
 import subprocess, json, sys
 
+CODECS = [
+    ("wav", "pcm_s16le"),
+    ("wav", "pcm_s24le"),
+    ("wav", "pcm_s32le"),
+    ("wav", "pcm_f32le"),
+    ("mp3", "libmp3lame"),
+    ("flac", "flac"),
+    ("m4a", "aac"),
+    ("ogg", "libvorbis"),
+    ("opus", "libopus"),
+    ("aiff", "pcm_s16be"),
+    ("aac", "aac"),
+]
+
 
 def generate(folder):
     folder.mkdir(exist_ok=True, parents=True)
-    for i, (ext, codec) in enumerate(
-        [
-            ("wav", "pcm_s16le"),
-            ("wav", "pcm_s24le"),
-            ("wav", "pcm_s32le"),
-            ("wav", "pcm_f32le"),
-            ("mp3", "libmp3lame"),
-            ("flac", "flac"),
-            ("m4a", "aac"),
-            ("ogg", "libvorbis"),
-            ("opus", "libopus"),
-            ("aiff", "pcm_s16be"),
-            ("aac", "aac"),
-        ]
-    ):
+    for i, (ext, codec) in enumerate(CODECS):
         name = f"{i}.{ext}"
         rate = 48000 if ext in ("mp3", "opus") else [44100, 48000, 96000][i % 3]
         subprocess.run(

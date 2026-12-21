@@ -94,6 +94,16 @@ def test_ui(tmp_path, monkeypatch, player):
                 }
             )
             expect(page.locator("article h2")).to_have_text("Музыка.wav")
+            prompts = []
+
+            def cancel_delete(dialog):
+                prompts.append(dialog.message)
+                dialog.dismiss()
+
+            page.once("dialog", cancel_delete)
+            click("Удалить")
+            assert prompts == ["Удалить файл Музыка.wav?"]
+            expect(page.locator("article h2")).to_have_text("Музыка.wav")
             preview = page.locator("audio").first
             preview.evaluate("async a => { a.muted=true; await a.play() }")
             page.wait_for_function("document.querySelector('audio').currentTime > .1")
@@ -213,6 +223,17 @@ def test_ui(tmp_path, monkeypatch, player):
             expect(page.locator("#toast")).to_contain_text("Проверено")
             click("Матрица")
             assert page.evaluate("document.body.scrollWidth<=window.innerWidth")
+            click("Аудио")
+            for duration in (1, 10):
+                click("Проверка выхода")
+                page.locator("dialog input[name=seconds]").fill(str(duration))
+                click("Готово")
+                stop = page.locator("#endtest")
+                expect(stop).to_be_visible()
+                if duration == 10:
+                    stop.click()
+                expect(stop).to_be_hidden(timeout=3500)
+                assert not call("status")["generator"]
             assert not errors, errors
             browser.close()
     finally:

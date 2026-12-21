@@ -47,3 +47,19 @@ def test_playlist_boundaries(player, tmp_path):
     call("command", revision=2, block="m", action="reshuffle")
     time.sleep(0.12)
     assert 0 <= call("status")["blocks"]["m"]["playlistPosition"] < 7
+
+    # Uniform time sampling, not uniform track sampling. Short tracks
+    # account for one seventh of the total time in this repeated programme.
+    block["tracks"] = [
+        dict(file=short if i % 3 == 1 else key, id=i + 1) for i in range(90)
+    ]
+    call("apply", config=cfg | dict(revision=3))
+    samples = []
+    for _ in range(180):
+        call("command", revision=3, block="m", action="reshuffle")
+        time.sleep(0.035)
+        state = call("status")["blocks"]["m"]
+        assert state["playlistDuration"] == 210
+        samples.append(state["playlistPosition"])
+    assert min(samples) < 21 and max(samples) > 189
+    assert 0.04 < sum(3 <= pos % 7 < 4 for pos in samples) / len(samples) < 0.26

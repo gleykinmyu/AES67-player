@@ -65,3 +65,33 @@ def test_replace_and_damage(player, tmp_path):
     call("apply", config=cfg)
     s = call("status")
     assert not s["degraded"] and s["blocks"]["other"]["status"] == "playing"
+
+
+def test_removable_playlist(player, tmp_path):
+    p, start, h = player
+    usb = tmp_path / "usb"
+    usb.mkdir()
+    (usb / h).write_bytes((tmp_path / "media" / h).read_bytes())
+    removed = tmp_path / "disconnected"
+    tracks = [dict(id=1, file=h, storage="usb"), dict(id=2, file=h)]
+    config = dict(
+        schemaVersion=1,
+        revision=1,
+        blocks=dict(m=dict(kind="music", loop=True, inMs=0, tracks=tracks)),
+        links=[],
+    )
+    call("apply", config=config)
+    p.kill()
+    p.wait()
+    usb.rename(removed)
+    start()
+    assert call("status")["degraded"]
+    call("command", action="play", block="m", revision=1)
+    time.sleep(0.15)
+    s = call("status")["blocks"]["m"]
+    assert s["track"] == 2 and s["position"] > 0 and s["playlistDuration"] == 3
+    removed.rename(usb)
+    config["revision"] = 2
+    call("apply", config=config)
+    s = call("status")
+    assert not s["degraded"] and s["blocks"]["m"]["playlistDuration"] == 6

@@ -18,15 +18,22 @@ def test_restore(player, tmp_path):
     for b in ("stop", "restore", "random", "speech"):
         call("command", action="play", block=b, message=1, revision=1)
     call("command", action="mute", block="random", value=True, revision=1)
+    call("command", action="gainDb", block="restore", value=-12, revision=1)
+    call("generator", channel=8, seconds=10, hz=400, kind=0, gainDb=-40)
     time.sleep(1.2)
+    prior = call("status")
+    assert prior["generator"] == 8
     assert (tmp_path / "playback").exists()
-    p.terminate()
+    p.kill()
     p.wait()
     p = start()
     time.sleep(0.7)
     status = call("status")["blocks"]
     for name in ("restore", "random", "always"):
         assert status[name]["status"] == "playing"
+    assert not call("status")["generator"]
+    assert status["restore"]["gainDb"] == pytest.approx(-12, abs=0.01)
+    assert status["restore"]["position"] > 1
     assert status["random"]["mute"]
     for name in ("speech", "stop"):
         assert status[name]["status"] == "stopped"
