@@ -1,0 +1,195 @@
+#pragma once
+#include "runtime.hpp"
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <nlohmann/json.hpp>
+#include <set>
+#ifdef __linux__
+#include <fcntl.h>
+#include <unistd.h>
+#else
+#include <io.h>
+#endif
+namespace player {
+using J = nlohmann::json;
+namespace fs = std::filesystem;
+inline void require(bool ok, const char *code = "INVALID_CONFIG") {
+  if (!ok)
+    throw std::runtime_error(code);
+}
+inline float db(double n, double max = 12) {
+  require(std::isfinite(n) && n >= -80 && n <= max, "GAIN");
+  return std::pow(10., n / 20);
+}
+inline int timing(const J &j, const char *key, int fallback) {
+  auto n = j.value(key, fallback);
+  require(n >= 0 && n <= 60000);
+  return n * 48;
+}
+inline std::unique_ptr<Program> prepare(const J &j) {
+  auto p = std::make_unique<Program>();
+  require(j.at("schemaVersion") == 1 && j.at("blocks").is_object() &&
+          j.at("links").is_array() && j.at("blocks").size() <= 64 &&
+          j.at("links").size() <= 256);
+  p->revision = j.at("revision").get<uint64_t>();
+  require(p->revision > 0);
+  size_t remaining = 256 * 1024 * 1024 / 4;
+  int streams = 0;
+  std::map<std::string, std::shared_ptr<Source>> cache;
+  std::map<std::string, int> ids;
+  for (auto &[key, d] : j.at("blocks").items()) {
+    require(!key.empty() && key.size() <= 96 && d.at("tracks").is_array() &&
+            !d.at("tracks").empty());
+    Block b;
+    b.id = key;
+    ids[key] = p->blocks.size();
+    b.speech = d.at("kind") == "messages";
+    require(b.speech || d.at("kind") == "music");
+    b.loop = d.value("loop", false);
+    b.gain = db(d.value("gainDb", 0.));
+    b.mute = d.value("mute", false);
+    b.in = timing(d, "inMs", b.speech ? 10 : 2000);
+    b.out = timing(d, "outMs", b.speech ? 100 : 3000);
+    b.signature = d.at("tracks").dump();
+    std::set<int> seen;
+    for (auto &a : d.at("tracks")) {
+      std::string file = a.at("file"), mode = a.value("mode", "mix");
+      require(file.size() == 64 && file.find_first_not_of("0123456789abcdef") ==
+                                       std::string::npos,
+              "FILE");
+      require(mode == "mix" || mode == "left" || mode == "right" ||
+              mode == "equal");
+      auto storage = a.value("storage", "media");
+      require(storage == "media" || storage == "ram" || storage == "usb");
+      auto path = storage + "/" + file;
+      require(!fs::is_symlink(path) && fs::is_regular_file(path),
+              "UNAVAILABLE");
+      int id = a.at("id");
+      require(id > 0 && id <= 65535 && seen.insert(id).second);
+      std::shared_ptr<Source> source;
+      uint64_t length = 0;
+      if (a.value("stream", false)) {
+        require(++streams <= 32, "STREAM_LIMIT");
+        auto stream = std::make_shared<Stream>(path, mode);
+        require(!stream->failed && !stream->samples.empty(), "DECODE");
+        length = a.at("frames");
+        require(length && length <= uint64_t(48000) * 86400 * 30, "DURATION");
+        source = stream;
+      } else {
+        auto &cached = cache[path + mode];
+        if (!cached) {
+          cached = std::make_shared<Source>();
+          decode(path, mode, [&](const float *data, int n) {
+            require(n <= remaining, "CACHE_LIMIT");
+            remaining -= n;
+            cached->samples.insert(cached->samples.end(), data, data + n);
+            return true;
+          });
+        }
+        source = cached;
+        length = source->samples.size();
+        require(length > 0, "EMPTY");
+      }
+      float gain = db(a.value("gainDb", 0.));
+      if (d.value("normalize", false) && a.contains("lufs") &&
+          a["lufs"].is_number() && a.value("truePeak", 0.) > 0) {
+        double correction = std::min(
+            {12., (b.speech ? -18. : -23.) - a.at("lufs").get<double>(),
+             -2. - 20 * std::log10(a.at("truePeak").get<double>())});
+        gain *= db(std::max(-24., correction));
+      }
+      b.tracks.push_back({id, source, length, gain});
+    }
+    p->blocks.push_back(std::move(b));
+  }
+  std::set<std::pair<int, int>> unique;
+  for (auto &a : j.at("links")) {
+    int i = ids.at(a.at("block").get<std::string>());
+    int c = a.at("output");
+    require(c >= 1 && c <= 8 && unique.emplace(i, c).second);
+    Link r{i, c - 1};
+    r.gain = db(a.value("gainDb", 0.));
+    r.mute = a.value("mute", false);
+    auto effect = a.value("effect", "OFF");
+    if (effect != "OFF") {
+      require(!p->blocks[i].speech && (effect == "MUTE" || effect == "DUCK"));
+      r.depth = effect == "MUTE" ? 0 : db(a.value("depthDb", -20.), 0);
+      r.attack = timing(a, "attackMs", 200);
+      r.release = timing(a, "releaseMs", 1500);
+      r.hold = timing(a, "holdMs", 300);
+      auto add = [&](int s) {
+        auto &b = p->blocks[s];
+        require(b.speech);
+        r.triggers |= uint64_t(1) << s;
+        if (a.value("before", true))
+          b.wait = std::max(b.wait, r.attack);
+      };
+      if (a.value("trigger", "AUTO") == "MANUAL") {
+        for (auto &key : a.at("sources"))
+          add(ids.at(key.get<std::string>()));
+      } else
+        for (auto &other : j.at("links")) {
+          int s = ids.at(other.at("block").get<std::string>());
+          if (other.at("output") == c && p->blocks[s].speech)
+            add(s);
+        }
+    }
+    p->links.push_back(r);
+  }
+  if (j.contains("outputs")) {
+    require(j.at("outputs").size() == 8);
+    for (int i = 0; i < 8; i++) {
+      auto &a = j.at("outputs").at(i);
+      double ceiling = a.value("ceiling", -1.);
+      require(ceiling >= -24);
+      p->outputs[i] = {db(a.value("gainDb", 0.), 0), a.value("mute", false),
+                       a.value("bypass", false), db(ceiling, 0)};
+    }
+  }
+  return p;
+}
+inline uint32_t crc(const std::string &s) {
+  uint32_t v = ~0u;
+  for (unsigned char c : s) {
+    v ^= c;
+    for (int i = 0; i < 8; i++)
+      v = (v >> 1) ^ ((v & 1) ? 0xedb88320u : 0u);
+  }
+  return ~v;
+}
+inline void stage(const J &j) {
+  auto text = J{{"config", j}, {"crc", crc(j.dump())}}.dump();
+  auto f = fopen("candidate", "wb");
+  require(f, "WRITE");
+  bool ok = fwrite(text.data(), 1, text.size(), f) == text.size() && !fflush(f);
+#ifdef __linux__
+  ok = ok && !fsync(fileno(f));
+#else
+  ok = ok && !_commit(_fileno(f));
+#endif
+  require(!fclose(f) && ok, "WRITE");
+}
+inline void commit() {
+  if (fs::exists("active")) {
+    fs::copy_file("active", "backup.tmp", fs::copy_options::overwrite_existing);
+    fs::rename("backup.tmp", "previous");
+  }
+  fs::rename("candidate", "active");
+#ifdef __linux__
+  int fd = open(".", O_DIRECTORY | O_RDONLY);
+  if (fd >= 0) {
+    fsync(fd);
+    close(fd);
+  }
+#endif
+}
+inline J readConfig(const char *path) {
+  std::ifstream f(path);
+  auto doc = J::parse(f);
+  auto j = doc.at("config");
+  require(doc.at("crc") == crc(j.dump()), "CRC");
+  return j;
+}
+} // namespace player

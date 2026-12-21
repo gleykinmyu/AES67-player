@@ -83,7 +83,7 @@ struct Voice {
   int track = 0, delay = 0;
   uint64_t pos = 0, id = 0;
   audio::Ramp fade;
-  bool changing = false;
+  bool started = false, changing = false;
   Command next{};
   uint64_t nextId = 0;
   int missing = 0;
@@ -282,8 +282,10 @@ struct Runtime {
         continue;
       }
       v.missing = 0;
-      if (v.id && v.fade.value == 0 && !v.changing)
+      if (v.id && !v.started && !v.changing) {
         emit(Started, v.id, i, v.track);
+        v.started = true;
+      }
       x = audio::clean(x * t.gain * v.fade.next());
       if (++v.pos == t.length) {
         if (v.changing) {

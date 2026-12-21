@@ -1,0 +1,273 @@
+#include "ipc.hpp"
+#include "sink.hpp"
+#include <deque>
+#include <iostream>
+#include <random>
+using namespace player;
+using namespace audio;
+using namespace std::chrono_literals;
+struct Controller {
+  Runtime rt;
+  std::unique_ptr<Program> active;
+  J config;
+  std::mt19937_64 random{std::random_device{}()};
+  uint64_t instance = random(), counter = 0;
+  Snapshot current{};
+  std::deque<Event> history;
+  struct Entry {
+    std::string key, body;
+    J reply;
+    Clock::time_point time;
+  };
+  std::deque<Entry> cache;
+  std::atomic<uint64_t> processing = 0, late = 0, xruns = 0, drops = 0;
+  std::atomic<bool> healthy = true;
+  bool live = false, fallback = false;
+  bool locked() {
+    if (!live)
+      return true;
+    std::ifstream f("ptp.lock");
+    long long stamp = 0;
+    f >> stamp;
+    auto age = std::time(nullptr) - stamp;
+    return stamp > 0 && age >= 0 && age < 4;
+  }
+  void drain() {
+    Event e;
+    while (rt.events.pop(e)) {
+      history.push_back(e);
+      if (history.size() > 2048)
+        history.pop_front();
+    }
+    while (rt.images.pop(current)) {
+    }
+  }
+  void swap(Program *p) {
+    auto id = ++counter;
+    require(rt.commands.push({0, 0, id, Swap{p}}), "FULL");
+    for (;;) {
+      drain();
+      if (current.revision == p->revision)
+        return;
+      for (auto it = history.rbegin(); it != history.rend() && it->id >= id;
+           ++it)
+        if (it->id == id && (it->type == Cancelled || it->type == Rejected))
+          throw std::runtime_error("REJECTED");
+      std::this_thread::sleep_for(1ms);
+    }
+  }
+  void restore() {
+    for (auto path : {"active", "previous"})
+      if (fs::exists(path)) {
+        try {
+          auto j = readConfig(path);
+          active = prepare(j);
+          config = j;
+          break;
+        } catch (...) {
+          fallback = true;
+        }
+      }
+    if (!active) {
+      active = std::make_unique<Program>();
+      config = {{"revision", 0},
+                {"schemaVersion", 1},
+                {"blocks", J::object()},
+                {"links", J::array()}};
+    }
+    rt.configure(active.get());
+  }
+  J status(uint64_t since) {
+    drain();
+    auto previous = current.frame;
+    for (int n = 0; n < 30 && current.frame == previous; n++) {
+      std::this_thread::sleep_for(1ms);
+      drain();
+    }
+    J blocks = J::object(), outputs = J::array(), events = J::array();
+    auto level = [](Level l) {
+      return J{{"gainDb", 20 * std::log10(l.gain)}, {"mute", l.mute}};
+    };
+    auto meter = [](Meter m) {
+      return J{{"peak", m.peak}, {"rms", m.rms}, {"hold", m.hold}};
+    };
+    for (int i = 0; i < active->blocks.size(); i++) {
+      auto &b = active->blocks[i];
+      auto v = current.voices[i];
+      auto &t = b.tracks.at(v.track);
+      auto j = level(current.levels[i]);
+      j.update({{"status", !v.playing ? "stopped"
+                           : v.paused ? "paused"
+                                      : "playing"},
+                {"track", v.playing ? t.id : 0},
+                {"position", v.pos / 48000.},
+                {"duration", t.length / 48000.},
+                {"playbackId", v.id},
+                {"meter", meter(current.buses[i])}});
+      blocks[b.id] = j;
+    }
+    for (int i = 0; i < 8; i++) {
+      auto j = level(current.levels[64 + i]);
+      j.update({{"pre", meter(current.pre[i])},
+                {"post", meter(current.post[i])},
+                {"guard", current.guards[i]},
+                {"reduction", current.reduction[i]}});
+      outputs.push_back(j);
+    }
+    const char *types[] = {"applied",     "rejected", "ignored",
+                           "started",     "finished", "stopped",
+                           "interrupted", "failed",   "cancelled"};
+    for (auto &e : history)
+      if (e.seq > since)
+        events.push_back({{"seq", e.seq},
+                          {"frame", e.frame},
+                          {"commandId", e.id},
+                          {"slot", e.slot},
+                          {"track", e.track},
+                          {"type", types[e.type]}});
+    return {{"engine", std::to_string(instance)},
+            {"revision", current.revision},
+            {"frame", current.frame},
+            {"blocks", blocks},
+            {"outputs", outputs},
+            {"seq", current.seq},
+            {"events", events},
+            {"ready", locked() && healthy},
+            {"ptp", live ? (locked() ? "locked" : "unknown") : "disabled"},
+            {"fallback", fallback},
+            {"renderUs", processing.load()},
+            {"wakeUs", late.load()},
+            {"xruns", xruns.load()},
+            {"drops", drops.load()}};
+  }
+  J handle(J j) {
+    drain();
+    auto op = j.at("op").get<std::string>();
+    if (op == "status")
+      return status(j.value("since", current.seq));
+    if (op == "stopAll") {
+      rt.emergency = true;
+      return {{"status", "accepted"}};
+    }
+    if (op == "apply") {
+      auto candidate = j.at("config");
+      require(candidate.at("revision") > active->revision, "STALE");
+      auto p = prepare(candidate);
+      stage(candidate);
+      swap(p.get());
+      try {
+        commit();
+      } catch (...) {
+        swap(active.get());
+        throw;
+      }
+      active = std::move(p);
+      config = candidate;
+      fallback = false;
+      history.clear();
+      return {{"revision", active->revision}};
+    }
+    require(op == "command", "OP");
+    auto key = j.value("requestId", "");
+    auto body = j.dump();
+    while (!cache.empty() &&
+           (Clock::now() - cache.front().time > 60s || cache.size() > 1024))
+      cache.pop_front();
+    if (!key.empty())
+      for (auto &e : cache)
+        if (e.key == key) {
+          require(e.body == body, "CONFLICT");
+          return e.reply;
+        }
+    require(j.at("revision") == active->revision, "STALE");
+    static const std::map<std::string, Action> actions = {
+        {"play", Play},         {"random", Random}, {"pause", Pause},
+        {"resume", Resume},     {"stop", Stop},     {"restart", Restart},
+        {"reshuffle", Shuffle}, {"seek", Seek},     {"gainDb", Gain},
+        {"mute", Mute}};
+    auto action = actions.at(j.at("action").get<std::string>());
+    if (action != Stop && action != Pause && action != Gain && action != Mute)
+      require(locked() && healthy, "TRANSPORT");
+    Command cmd{0, action};
+    if (j.contains("output")) {
+      int o = j.at("output");
+      require(o >= 1 && o <= 8 && (action == Gain || action == Mute));
+      cmd.slot = 63 + o;
+    } else {
+      auto &blocks = active->blocks;
+      auto it = std::find_if(blocks.begin(), blocks.end(), [&](auto &b) {
+        return b.id == j.at("block").get<std::string>();
+      });
+      require(it != blocks.end(), "BLOCK");
+      cmd.slot = it - blocks.begin();
+      if (it->speech && action == Play) {
+        auto t = std::find_if(it->tracks.begin(), it->tracks.end(),
+                              [&](auto &a) { return a.id == j.at("message"); });
+        require(t != it->tracks.end(), "MESSAGE_NOT_ASSIGNED");
+        cmd.track = t - it->tracks.begin();
+      } else if (action == Random || action == Shuffle || action == Seek) {
+        uint64_t total = 0;
+        for (auto &t : it->tracks)
+          total += t.length;
+        auto pos =
+            action == Seek
+                ? j.at("position").get<uint64_t>()
+                : std::uniform_int_distribution<uint64_t>(0, total - 1)(random);
+        require(pos < total, "POSITION");
+        while (pos >= it->tracks[cmd.track].length)
+          pos -= it->tracks[cmd.track++].length;
+        cmd.position = pos;
+      }
+    }
+    if (action == Gain)
+      cmd.level = db(j.at("value"), cmd.slot >= 64 ? 0 : 12);
+    if (action == Mute)
+      cmd.level = j.at("value").get<bool>();
+    auto frame =
+        j.value("frame", current.frame + j.value("relative", uint64_t(0)));
+    auto id = ++counter;
+    require(rt.commands.push({frame, active->revision, id, cmd}), "FULL");
+    J reply = {{"status", "accepted"},
+               {"commandId", id},
+               {"engine", std::to_string(instance)}};
+    if (!key.empty())
+      cache.push_back({key, body, reply, Clock::now()});
+    return reply;
+  }
+};
+int main(int argc, char **argv) {
+  try {
+    Server server;
+    auto c = std::make_unique<Controller>();
+    Sink sink(argc > 1 ? argv[1] : "null", 240);
+    c->live = sink.live;
+    c->restore();
+    std::thread render([&]() {
+      auto tick = Clock::now();
+      for (;;) {
+        auto start = Clock::now();
+        c->rt.render(240);
+        c->processing = std::chrono::duration_cast<std::chrono::microseconds>(
+                            Clock::now() - start)
+                            .count();
+        c->late = std::max<int64_t>(
+            0,
+            std::chrono::duration_cast<std::chrono::microseconds>(start - tick)
+                .count());
+        bool ok = sink.send(c->rt.engine.pcm.data());
+        if (!ok && c->healthy)
+          c->rt.emergency = true;
+        c->healthy = ok;
+        c->xruns = sink.xruns;
+        c->drops = sink.drops;
+        tick += 5ms;
+        if (!sink.live || !ok)
+          std::this_thread::sleep_until(tick);
+      }
+    });
+    server.serve([&](J j) { return c->handle(j); });
+  } catch (...) {
+    std::cerr << "Ошибка запуска Runtime\n";
+    return 1;
+  }
+}
