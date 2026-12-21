@@ -1,4 +1,5 @@
 /audioctl text eol=lf
+/docs/prototype/*.html text eol=lf
 /install.sh text eol=lf
 /uninstall.sh text eol=lf
 /player/*.sh text eol=lf
