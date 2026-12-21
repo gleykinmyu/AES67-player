@@ -1,6 +1,6 @@
 # AES67 Audio Server · журнал этапа 5
 
-База origin/main 79ba505, ветка feature/player-runtime-v1. Состояние на 21.12.2026. [Испытания на Pi](pi-validation.md) завершены с возвратом штатного звука. В рабочей папке изначально отсутствовал клон. Git fetch выполнен в новом репозитории. Локальный поиск не обнаружил другую копию с этим origin, bundle проекта и iptv-common-ui.zip. SHA 78f2013 и 8236f0a отсутствуют. Исследования lab, experiments и исходный профиль сохранены без изменений. Публикации не было.
+База origin/main 79ba505, ветка feature/player-runtime-v1. Состояние на 21.12.2026. [Испытания на Pi](pi-validation.md) продолжены пилотной установкой 7e08489. В работе новый проигрыватель. В рабочей папке изначально отсутствовал клон. Git fetch выполнен в новом репозитории. Локальный поиск не обнаружил другую копию с этим origin, bundle проекта и iptv-common-ui.zip. SHA 78f2013 и 8236f0a отсутствуют. Исследования lab, experiments и исходный профиль сохранены без изменений. Публикации не было.
 
 Windows AMD64, Python 3.12.10, LLVM MinGW 23.1.6, CMake 4.4.0, FFmpeg 8.1.2. WSL2 и Docker Desktop на хосте отсутствуют. Альтернативный стенд — QEMU AArch64 virt и x86-64 pc без NIC, ядра Debian 6.1.0-50-cloud-amd64, 6.1.0-50-cloud-arm64 и 6.1.0-50-arm64 с snd-aloop, библиотеки Bookworm, временный initramfs, Docker Engine 27.5.1 внутри гостя. Кросс-компилятор Zig 0.14.1, GNU ABI 2.36. Измерения времени под эмуляцией для оценки Pi непригодны.
 
@@ -30,7 +30,7 @@ PASS относится только к указанному сценарию. P
 | 16 | S, R, UI | T/test_api.py PARTIAL | Нет выбора корня конфигурации в панели |
 | 17 | R | T/test_boot.py, T/test_runtime.py PARTIAL | Сбои питания на носителе не воспроизведены |
 | 18 | common/diagnostics.py | T/test_diagnostics.py PARTIAL | Источник данных RTP проверяется отдельно |
-| 19 | player/live.yaml, transport.sh, R | T/scenarios.cpp PARTIAL | На Pi измерены PTP и 15 000 исходящих пакетов. Не проверены trunk и приёмник |
+| 19 | player/live.yaml, transport.sh, R | T/scenarios.cpp PARTIAL | На Pi измерены PTP и исходящий RTP с музыкой по всем восьми каналам. Не проверены trunk и приёмник |
 | 20 | player/ipc.hpp, ipc.py, R | T/test_runtime.py и ARM64 PASS | На Windows тестовый TCP только loopback |
 | 21 | API, common | T/test_api.py PASS | Проверена одна инсталляция |
 | 22 | S, player/packages.py | T/test_package.py PARTIAL | Полный перенос секретов исключён |
@@ -99,4 +99,4 @@ PASS относится только к указанному сценарию. P
 | N01 | BLOCKED | player/live.yaml, common/host_agent.py | Нужен изолированный trunk, Access и контроль VLAN с зеркала |
 | N02 | PARTIAL | R, ALSA null в QEMU | Без признака Lock команда отклонена, с ним принята, при потере музыка продолжилась. На Pi подтверждён Lock. T/ptp_null.py отдельно проверяет потерю признака на 1/5/30/300 с без отложенного старта. Смена GM и физические обрывы не проверены |
 | N03 | BLOCKED | player/transport.sh | Требуется согласованное окно и свободные входы Radius |
-| N04 | PARTIAL | T/bench.cpp, player/rtp.py | Null 2 ч, длительность PASS, строгий бюджет Windows FAIL, 26 из 1 440 000 блоков дольше 5 мс. На Pi 15 с RTP без потерь. Нужен долгий прогон с DSP |
+| N04 | PARTIAL | T/bench.cpp, player/rtp.py | Null 2 ч, длительность PASS, строгий бюджет Windows FAIL, 26 из 1 440 000 блоков дольше 5 мс. На Pi 15 с тишины, затем отдельные окна 50 и 20 с музыки без потерь. Нужен долгий прогон с DSP |
