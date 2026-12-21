@@ -1,0 +1,198 @@
+{
+ "tests": {
+  "T01": {
+   "status": "NOT TESTED"
+  },
+  "T02": {
+   "status": "NOT TESTED"
+  },
+  "T03": {
+   "status": "NOT TESTED"
+  },
+  "T04": {
+   "status": "FAIL",
+   "detail": "8 mono files; single WAV probe: 1",
+   "type": "OFFLINE PCM"
+  },
+  "T05": {
+   "status": "NOT TESTED"
+  },
+  "T06": {
+   "status": "NOT TESTED"
+  },
+  "T07": {
+   "status": "NOT TESTED"
+  },
+  "T08": {
+   "status": "NOT TESTED"
+  },
+  "T09": {
+   "status": "NOT TESTED"
+  },
+  "T10": {
+   "status": "NOT TESTED"
+  },
+  "T11": {
+   "status": "NOT TESTED"
+  },
+  "T12": {
+   "status": "NOT TESTED"
+  },
+  "T13": {
+   "status": "NOT TESTED"
+  },
+  "T14": {
+   "status": "NOT TESTED"
+  },
+  "T15": {
+   "status": "NOT TESTED"
+  },
+  "T16": {
+   "status": "NOT TESTED"
+  },
+  "T17": {
+   "status": "NOT TESTED"
+  },
+  "T18": {
+   "status": "NOT TESTED"
+  },
+  "T19": {
+   "status": "NOT TESTED"
+  },
+  "T20": {
+   "status": "NOT TESTED"
+  },
+  "T21": {
+   "status": "NOT TESTED"
+  },
+  "T22": {
+   "status": "NOT TESTED"
+  },
+  "T23": {
+   "status": "NOT TESTED"
+  },
+  "T24": {
+   "status": "NOT TESTED"
+  },
+  "T25": {
+   "status": "NOT TESTED"
+  },
+  "T26": {
+   "status": "NOT TESTED"
+  },
+  "T27": {
+   "status": "NOT TESTED"
+  },
+  "T28": {
+   "status": "NOT TESTED"
+  },
+  "T29": {
+   "status": "NOT TESTED"
+  },
+  "T30": {
+   "status": "NOT TESTED"
+  },
+  "T31": {
+   "status": "NOT TESTED"
+  },
+  "T32": {
+   "status": "NOT TESTED"
+  },
+  "T33": {
+   "status": "NOT TESTED"
+  },
+  "T34": {
+   "status": "NOT TESTED"
+  },
+  "T35": {
+   "status": "NOT TESTED"
+  },
+  "T36": {
+   "status": "NOT TESTED"
+  },
+  "T37": {
+   "status": "NOT TESTED"
+  },
+  "T38": {
+   "status": "NOT TESTED"
+  }
+ },
+ "formats": {},
+ "perf": [
+  {
+   "mode": "8mono",
+   "cpu_equiv_pct": 2.997229012822903,
+   "cpu_wall_pct": 2.997229012822903,
+   "elapsed": 3.002773548999997,
+   "switches": 1469,
+   "system_and_cores": [
+    0.04,
+    0.33,
+    0.0,
+    0.0,
+    0.0,
+    0.33,
+    0.0,
+    0.0,
+    0.33,
+    0.0,
+    0.0,
+    0.33,
+    0.33,
+    0.0,
+    0.33,
+    0.0,
+    0.0
+   ],
+   "VmRSS": 371164,
+   "VmHWM": 371164,
+   "Threads": 18,
+   "Pss": 368950
+  }
+ ],
+ "latency": {},
+ "pcm": {
+  "out0.wav": [
+   400,
+   0.124969482421875,
+   0.0883555916335423
+  ],
+  "out1.wav": [
+   500,
+   0.124969482421875,
+   0.08835718630491701
+  ],
+  "out2.wav": [
+   600,
+   0.124969482421875,
+   0.08835458275884417
+  ],
+  "out3.wav": [
+   700,
+   0.124969482421875,
+   0.08835827068872819
+  ],
+  "out4.wav": [
+   800,
+   0.124969482421875,
+   0.08835689962676523
+  ],
+  "out5.wav": [
+   900,
+   0.124969482421875,
+   0.08835814512732951
+  ],
+  "out6.wav": [
+   1000,
+   0.124969482421875,
+   0.08835402708448548
+  ],
+  "out7.wav": [
+   1100,
+   0.124969482421875,
+   0.08835827068872819
+  ]
+ },
+ "layout": "1",
+ "first_files_ms": 5743.589643
+}

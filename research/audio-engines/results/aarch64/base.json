@@ -1,0 +1,603 @@
+{
+ "tests": {
+  "T01": {
+   "status": "PASS",
+   "detail": "",
+   "type": "OFFLINE PCM"
+  },
+  "T02": {
+   "status": "PASS",
+   "detail": 0.0,
+   "type": "OFFLINE PCM"
+  },
+  "T03": {
+   "status": "PASS",
+   "detail": 1.7439058782098282e-05,
+   "type": "OFFLINE PCM"
+  },
+  "T04": {
+   "status": "PASS",
+   "detail": 1.867921187521937e-05,
+   "type": "OFFLINE PCM"
+  },
+  "T05": {
+   "status": "NOT TESTED"
+  },
+  "T06": {
+   "status": "NOT TESTED"
+  },
+  "T07": {
+   "status": "NOT TESTED"
+  },
+  "T08": {
+   "status": "NOT TESTED"
+  },
+  "T09": {
+   "status": "NOT TESTED"
+  },
+  "T10": {
+   "status": "NOT TESTED"
+  },
+  "T11": {
+   "status": "NOT TESTED"
+  },
+  "T12": {
+   "status": "PASS",
+   "detail": "",
+   "type": "OFFLINE PCM"
+  },
+  "T13": {
+   "status": "NOT TESTED"
+  },
+  "T14": {
+   "status": "PASS",
+   "detail": "",
+   "type": "OFFLINE PCM"
+  },
+  "T15": {
+   "status": "NOT TESTED"
+  },
+  "T16": {
+   "status": "NOT TESTED"
+  },
+  "T17": {
+   "status": "PASS",
+   "detail": "",
+   "type": "OFFLINE PCM"
+  },
+  "T18": {
+   "status": "PASS",
+   "detail": "",
+   "type": "OFFLINE PCM"
+  },
+  "T19": {
+   "status": "PASS",
+   "detail": "",
+   "type": "OFFLINE PCM"
+  },
+  "T20": {
+   "status": "NOT TESTED"
+  },
+  "T21": {
+   "status": "NOT TESTED"
+  },
+  "T22": {
+   "status": "NOT TESTED"
+  },
+  "T23": {
+   "status": "FAIL",
+   "detail": "WAV -> FLAC -> MP3",
+   "type": "OFFLINE PCM"
+  },
+  "T24": {
+   "status": "PASS",
+   "detail": "",
+   "type": "OFFLINE PCM"
+  },
+  "T25": {
+   "status": "PASS",
+   "detail": "",
+   "type": "OFFLINE PCM"
+  },
+  "T26": {
+   "status": "NOT TESTED"
+  },
+  "T27": {
+   "status": "NOT TESTED"
+  },
+  "T28": {
+   "status": "NOT TESTED"
+  },
+  "T29": {
+   "status": "NOT TESTED"
+  },
+  "T30": {
+   "status": "NOT TESTED"
+  },
+  "T31": {
+   "status": "NOT TESTED"
+  },
+  "T32": {
+   "status": "NOT TESTED"
+  },
+  "T33": {
+   "status": "FAIL",
+   "detail": 2000,
+   "type": "OFFLINE PCM"
+  },
+  "T34": {
+   "status": "NOT TESTED"
+  },
+  "T35": {
+   "status": "NOT TESTED"
+  },
+  "T36": {
+   "status": "NOT TESTED"
+  },
+  "T37": {
+   "status": "NOT TESTED"
+  },
+  "T38": {
+   "status": "NOT TESTED"
+  }
+ },
+ "formats": {
+  "0.wav": {
+   "length": 240000,
+   "hz": 400,
+   "peak": 0.125,
+   "rms": 0.08838306367397308
+  },
+  "24.wav": {
+   "length": -1
+  },
+  "32.wav": {
+   "length": -1
+  },
+  "float.wav": {
+   "length": -1
+  },
+  "a.flac": {
+   "length": -1
+  },
+  "a.mp3": {
+   "length": -1
+  },
+  "a.m4a": {
+   "length": -1
+  },
+  "a.ogg": {
+   "length": -1
+  },
+  "a.opus": {
+   "length": -1
+  },
+  "a.aiff": {
+   "length": -1
+  },
+  "44100.wav": {
+   "length": -1
+  },
+  "96000.wav": {
+   "length": -1
+  }
+ },
+ "perf": [
+  {
+   "mode": 0,
+   "rep": 0,
+   "start_ms": 147.965899,
+   "load_ms": 0.002315002348041162,
+   "cpu_equiv_pct": 0.5000000000000004,
+   "cpu_wall_pct": 44.83636408393592,
+   "elapsed": 0.02230332500039367,
+   "switches": 200,
+   "system_and_cores": [
+    25.0,
+    33.33,
+    0.0,
+    0.0,
+    50.0
+   ],
+   "VmRSS": 32832,
+   "VmHWM": 32832,
+   "Threads": 1,
+   "Pss": 27565
+  },
+  {
+   "mode": 0,
+   "rep": 1,
+   "start_ms": 139.355091,
+   "load_ms": 0.0023700013116467744,
+   "cpu_equiv_pct": 0.4999999999999998,
+   "cpu_wall_pct": 47.42993543098106,
+   "elapsed": 0.021083731000544503,
+   "switches": 200,
+   "system_and_cores": [
+    25.0,
+    0.0,
+    66.67,
+    0.0,
+    0.0
+   ],
+   "VmRSS": 32688,
+   "VmHWM": 32688,
+   "Threads": 1,
+   "Pss": 27429
+  },
+  {
+   "mode": 0,
+   "rep": 2,
+   "start_ms": 135.97092,
+   "load_ms": 0.0015920013538561761,
+   "cpu_equiv_pct": 0.4999999999999998,
+   "cpu_wall_pct": 23.96920206771452,
+   "elapsed": 0.041720204000739614,
+   "switches": 200,
+   "system_and_cores": [
+    12.5,
+    20.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "VmRSS": 32704,
+   "VmHWM": 32704,
+   "Threads": 1,
+   "Pss": 27437
+  },
+  {
+   "mode": 1,
+   "rep": 0,
+   "start_ms": 135.729993,
+   "load_ms": 0.8037420011532959,
+   "cpu_equiv_pct": 3.4999999999999996,
+   "cpu_wall_pct": 74.4732396054975,
+   "elapsed": 0.09399349399973289,
+   "switches": 201,
+   "system_and_cores": [
+    19.44,
+    0.0,
+    66.67,
+    0.0,
+    10.0
+   ],
+   "VmRSS": 33264,
+   "VmHWM": 33264,
+   "Threads": 1,
+   "Pss": 27997
+  },
+  {
+   "mode": 1,
+   "rep": 1,
+   "start_ms": 131.672488,
+   "load_ms": 0.8293339997180738,
+   "cpu_equiv_pct": 3.4999999999999996,
+   "cpu_wall_pct": 73.35873250179804,
+   "elapsed": 0.09542149600019911,
+   "switches": 201,
+   "system_and_cores": [
+    18.42,
+    0.0,
+    63.64,
+    0.0,
+    0.0
+   ],
+   "VmRSS": 33248,
+   "VmHWM": 33248,
+   "Threads": 1,
+   "Pss": 27981
+  },
+  {
+   "mode": 1,
+   "rep": 2,
+   "start_ms": 133.989231,
+   "load_ms": 0.812316000519786,
+   "cpu_equiv_pct": 3.0000000000000004,
+   "cpu_wall_pct": 63.67882371065952,
+   "elapsed": 0.09422284600077546,
+   "switches": 201,
+   "system_and_cores": [
+    23.08,
+    0.0,
+    70.0,
+    10.0,
+    0.0
+   ],
+   "VmRSS": 33232,
+   "VmHWM": 33232,
+   "Threads": 1,
+   "Pss": 27973
+  },
+  {
+   "mode": 4,
+   "rep": 0,
+   "start_ms": 137.804126,
+   "load_ms": 2.3606330032635015,
+   "cpu_equiv_pct": 11.000000000000002,
+   "cpu_wall_pct": 77.05051065472007,
+   "elapsed": 0.28552698500061524,
+   "switches": 207,
+   "system_and_cores": [
+    20.35,
+    75.0,
+    0.0,
+    0.0,
+    6.9
+   ],
+   "VmRSS": 35008,
+   "VmHWM": 35008,
+   "Threads": 1,
+   "Pss": 29741
+  },
+  {
+   "mode": 4,
+   "rep": 1,
+   "start_ms": 118.99173,
+   "load_ms": 21.951102000457468,
+   "cpu_equiv_pct": 10.500000000000002,
+   "cpu_wall_pct": 80.80001215611824,
+   "elapsed": 0.2599009509976895,
+   "switches": 202,
+   "system_and_cores": [
+    23.08,
+    3.85,
+    80.77,
+    0.0,
+    7.69
+   ],
+   "VmRSS": 35008,
+   "VmHWM": 35008,
+   "Threads": 1,
+   "Pss": 29741
+  },
+  {
+   "mode": 4,
+   "rep": 2,
+   "start_ms": 137.202846,
+   "load_ms": 2.390818001003936,
+   "cpu_equiv_pct": 10.0,
+   "cpu_wall_pct": 70.95974495557628,
+   "elapsed": 0.2818499419990985,
+   "switches": 202,
+   "system_and_cores": [
+    20.72,
+    0.0,
+    55.56,
+    17.86,
+    7.14
+   ],
+   "VmRSS": 34992,
+   "VmHWM": 34992,
+   "Threads": 1,
+   "Pss": 29725
+  },
+  {
+   "mode": 8,
+   "rep": 0,
+   "start_ms": 131.079801,
+   "load_ms": 4.1284860017185565,
+   "cpu_equiv_pct": 20.5,
+   "cpu_wall_pct": 75.78011642184462,
+   "elapsed": 0.5410390209981415,
+   "switches": 206,
+   "system_and_cores": [
+    20.19,
+    7.27,
+    0.0,
+    75.0,
+    0.0
+   ],
+   "VmRSS": 36944,
+   "VmHWM": 36944,
+   "Threads": 1,
+   "Pss": 31677
+  },
+  {
+   "mode": 8,
+   "rep": 1,
+   "start_ms": 132.486876,
+   "load_ms": 3.9664320029260125,
+   "cpu_equiv_pct": 20.5,
+   "cpu_wall_pct": 75.07008992206192,
+   "elapsed": 0.5461562659984338,
+   "switches": 206,
+   "system_and_cores": [
+    20.47,
+    5.36,
+    35.19,
+    40.0,
+    1.92
+   ],
+   "VmRSS": 36944,
+   "VmHWM": 36944,
+   "Threads": 1,
+   "Pss": 31677
+  },
+  {
+   "mode": 8,
+   "rep": 2,
+   "start_ms": 154.946682,
+   "load_ms": 4.533395000180462,
+   "cpu_equiv_pct": 20.0,
+   "cpu_wall_pct": 77.47409173399755,
+   "elapsed": 0.5163016320002498,
+   "switches": 206,
+   "system_and_cores": [
+    21.08,
+    0.0,
+    78.43,
+    3.7,
+    0.0
+   ],
+   "VmRSS": 36912,
+   "VmHWM": 36912,
+   "Threads": 1,
+   "Pss": 31653
+  }
+ ],
+ "latency": {
+  "gain": {
+   "n": 1000,
+   "min": 0.67413,
+   "median": 0.7001305,
+   "p95": 0.73963835,
+   "p99": 0.8648902199999999,
+   "max": 21.655602
+  },
+  "stop": {
+   "n": 1000,
+   "min": 0.435149,
+   "median": 0.4546395,
+   "p95": 0.48654125,
+   "p99": 0.5774838099999999,
+   "max": 22.143122
+  }
+ },
+ "pcm": {
+  "0": {
+   "hz": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "peak": [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "rms": [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "error": 0.0
+  },
+  "1": {
+   "hz": [
+    400,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "peak": [
+    0.125,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "rms": [
+    0.0883823037147522,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "error": 1.7439058782098282e-05
+  },
+  "4": {
+   "hz": [
+    400,
+    500,
+    600,
+    700,
+    0,
+    0,
+    0,
+    0
+   ],
+   "peak": [
+    0.125,
+    0.125,
+    0.125,
+    0.125,
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "rms": [
+    0.0883823037147522,
+    0.08837983012199402,
+    0.08837367594242096,
+    0.08838586509227753,
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "error": 1.867921187521937e-05
+  },
+  "8": {
+   "hz": [
+    400,
+    500,
+    600,
+    700,
+    800,
+    900,
+    1000,
+    1100
+   ],
+   "peak": [
+    0.125,
+    0.125,
+    0.125,
+    0.125,
+    0.125,
+    0.125,
+    0.125,
+    0.125
+   ],
+   "rms": [
+    0.0883823037147522,
+    0.08837983012199402,
+    0.08837367594242096,
+    0.08838586509227753,
+    0.08838042616844177,
+    0.08838016539812088,
+    0.08837710320949554,
+    0.08838582038879395
+   ],
+   "error": 1.867921187521937e-05
+  }
+ },
+ "rss_100": [
+  32464,
+  32816,
+  33632,
+  32864,
+  32816,
+  33632,
+  32864,
+  32816,
+  33632,
+  32864
+ ]
+}
