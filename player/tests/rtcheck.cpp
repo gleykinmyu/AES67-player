@@ -63,7 +63,7 @@ int main() {
     rt->render(240);
     inRender = false;
   };
-  assert(rt->commands.push({0, 0, 1, Swap{&p}}));
+  rt->nextProgram = &p;
   render();
   for (int i = 0; i < 33; i++) {
     assert(rt->commands.push({0, 1, uint64_t(2 + i), Command{i, Play}}));

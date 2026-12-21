@@ -46,6 +46,22 @@ int main() {
   }
   run({1, Stop}, 100);
   assert(r.engine.routes[0].duck.value == 1);
+  run({1, Play}, 60);
+  auto musicPosition = r.state.voices[0].pos;
+  auto musicTrack = r.state.voices[0].track;
+  r.state.generator.frames = 48000;
+  r.discontinuity(9607);
+  assert(!r.state.generator.frames && !r.state.voices[1].playing);
+  assert(r.state.voices[0].pos == (musicPosition + 7) % 4800);
+  assert(r.state.voices[0].track ==
+         (musicTrack + (musicPosition + 7) / 4800) % 2);
+  Event evt;
+  bool interrupted = false;
+  while (r.events.pop(evt))
+    interrupted |= evt.type == Interrupted && evt.id == id;
+  assert(interrupted);
+  r.render(100);
+  assert(r.engine.routes[0].duck.value == 1);
   for (auto op : {Play, Random, Pause, Resume, Stop, Restart, Shuffle})
     for (int from = 0; from < 3; from++) {
       auto &v = r.state.voices[0];

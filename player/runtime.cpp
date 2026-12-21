@@ -51,16 +51,11 @@ struct Controller {
         if (a.id == b.id && a.speech == b.speech && a.signature == b.signature)
           p->mapping[i] = j;
       }
-    auto id = ++counter;
-    require(rt.commands.push({0, 0, id, Swap{p}}), "FULL");
+    rt.nextProgram.store(p);
     for (;;) {
       drain();
       if (current.revision == p->revision)
         return;
-      for (auto it = history.rbegin(); it != history.rend() && it->id >= id;
-           ++it)
-        if (it->id == id && (it->type == Cancelled || it->type == Rejected))
-          throw std::runtime_error("REJECTED");
       std::this_thread::sleep_for(1ms);
     }
   }
@@ -400,9 +395,18 @@ int main(int argc, char **argv) {
             0,
             std::chrono::duration_cast<std::chrono::microseconds>(start - tick)
                 .count());
-        bool ok = sink.send(c->rt.engine.pcm.data());
-        if (!ok && c->healthy)
-          c->rt.emergency = true;
+        if (!c->healthy)
+          std::fill_n(c->rt.engine.pcm.data(), 240 * 24, 0);
+        auto before = sink.xruns;
+        bool ok = sink.send(c->rt.engine.pcm.data()) && sink.xruns == before;
+        if (!ok) {
+          auto now = Clock::now();
+          auto lag =
+              std::chrono::duration_cast<std::chrono::microseconds>(now - tick)
+                  .count();
+          c->rt.discontinuity(std::max<int64_t>(0, lag) * 48 / 1000);
+          tick = now;
+        }
         c->healthy = ok;
         c->xruns = sink.xruns;
         c->drops = sink.drops;

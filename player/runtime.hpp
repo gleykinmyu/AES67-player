@@ -56,9 +56,6 @@ struct Command {
   uint64_t position = 0;
   float level = 1;
 };
-struct Swap {
-  Program *next;
-};
 struct Generator {
   int channel = -1, kind = 0, hz = 400, frames = 0;
   float level = 0;
@@ -69,7 +66,7 @@ struct Batch {
 };
 struct Task {
   uint64_t frame, revision, id;
-  std::variant<Command, Swap, Generator, Batch> payload;
+  std::variant<Command, Generator, Batch> payload;
 };
 enum EventType {
   Applied,
@@ -145,6 +142,43 @@ struct Runtime {
   audio::Queue<Event> events{2048};
   audio::Queue<Snapshot> images{16};
   std::atomic<bool> emergency = false;
+  std::atomic<Program *> nextProgram = nullptr;
+  void discontinuity(uint64_t skipped) {
+    state.generator = {};
+    for (int i = 0; program && i < program->blocks.size(); ++i) {
+      auto &v = state.voices[i];
+      auto &b = program->blocks[i];
+      if (!v.playing)
+        continue;
+      if (b.speech) {
+        emit(Interrupted, v.id, i, v.track);
+        if (v.changing)
+          emit(Cancelled, v.nextId, i, v.next.track);
+        v = {};
+      } else if (skipped && !v.paused && !v.changing) {
+        uint64_t offset = v.pos + skipped;
+        uint64_t total = 0;
+        for (auto &t : b.tracks)
+          total += t.length;
+        if (b.loop)
+          offset %= total;
+        while (offset >= b.tracks[v.track].length) {
+          offset -= b.tracks[v.track].length;
+          if (++v.track == b.tracks.size()) {
+            if (!b.loop) {
+              emit(Finished, v.id, i, v.track - 1);
+              v = {};
+              break;
+            }
+            v.track = 0;
+          }
+        }
+        if (v.playing)
+          v.pos = offset;
+      }
+    }
+    state.frame += skipped;
+  }
   Program *program = nullptr;
   Snapshot state{};
   std::array<int, 256> hold{};
@@ -275,11 +309,6 @@ struct Runtime {
       }
       for (int i = 0; i < batch->count; ++i)
         apply({t.frame, t.revision, t.id, batch->commands[i]});
-      return;
-    }
-    if (auto s = std::get_if<Swap>(&t.payload)) {
-      configure(s->next);
-      emit(Applied, t.id);
       return;
     }
     if (auto g = std::get_if<Generator>(&t.payload)) {
@@ -413,6 +442,9 @@ struct Runtime {
     }
   }
   void render(int n) {
+    // A committed graph must survive command saturation and emergency stops.
+    if (auto *p = nextProgram.exchange(nullptr))
+      configure(p);
     Task task;
     if (emergency.exchange(false)) {
       for (size_t i = 0; i < used; i++)
