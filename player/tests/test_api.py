@@ -47,6 +47,18 @@ def test_admin(player, tmp_path, monkeypatch):
         time.sleep(0.15)
         s = get("state").json()["scenes"]
         assert s["2"] == s["4"] == s["6"] and s["2"]["music"]["position"] > 0
+        order = dict(scene=2, kind="music", action="gainDb", value=-10)
+        bad = post("schedule", json=dict(orders=[order, dict(order, scene=4)]))
+        assert bad.status_code == 422
+        assert get("state").json()["scenes"]["2"]["music"]["gainDb"] == 0
+        response = post(
+            "schedule",
+            json=dict(orders=[order, dict(order, kind="messages")], relative=1200),
+        )
+        assert response.status_code == 200, response.text
+        time.sleep(0.12)
+        pair = get("state").json()["scenes"]["2"]
+        assert all(abs(x["gainDb"] + 10) < 0.01 for x in pair.values())
         token = post(
             "auth/tokens", json=dict(name="test", scenes=[2], control=True)
         ).json()

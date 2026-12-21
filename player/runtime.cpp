@@ -298,54 +298,81 @@ struct Controller {
           return e.reply;
         }
     require(j.at("revision") == active->revision, "STALE");
-    static const std::map<std::string, Action> actions = {
-        {"play", Play},         {"random", Random}, {"pause", Pause},
-        {"resume", Resume},     {"stop", Stop},     {"restart", Restart},
-        {"reshuffle", Shuffle}, {"seek", Seek},     {"gainDb", Gain},
-        {"mute", Mute}};
-    auto action = actions.at(j.at("action").get<std::string>());
-    if (action != Stop && action != Pause && action != Gain && action != Mute)
-      require(locked() && healthy, "TRANSPORT");
-    Command cmd{0, action};
-    if (j.contains("output")) {
-      int o = j.at("output");
-      require(o >= 1 && o <= 8 && (action == Gain || action == Mute));
-      cmd.slot = 63 + o;
-    } else {
-      auto &blocks = active->blocks;
-      auto it = std::find_if(blocks.begin(), blocks.end(), [&](auto &b) {
-        return b.id == j.at("block").get<std::string>();
-      });
-      require(it != blocks.end(), "BLOCK");
-      require(!it->tracks.empty(), "UNAVAILABLE");
-      cmd.slot = it - blocks.begin();
-      if (it->speech && action == Play) {
-        auto t = std::find_if(it->tracks.begin(), it->tracks.end(),
-                              [&](auto &a) { return a.id == j.at("message"); });
-        require(t != it->tracks.end(), "MESSAGE_NOT_ASSIGNED");
-        cmd.track = t - it->tracks.begin();
-      } else if (action == Random || action == Shuffle || action == Seek) {
-        uint64_t total = 0;
-        for (auto &t : it->tracks)
-          total += t.length;
-        auto pos =
-            action == Seek
-                ? j.at("position").get<uint64_t>()
-                : std::uniform_int_distribution<uint64_t>(0, total - 1)(random);
-        require(pos < total, "POSITION");
-        while (pos >= it->tracks[cmd.track].length)
-          pos -= it->tracks[cmd.track++].length;
-        cmd.position = pos;
+    auto parseCommand = [this](const J &j) {
+      static const std::map<std::string, Action> actions = {
+          {"play", Play},         {"random", Random}, {"pause", Pause},
+          {"resume", Resume},     {"stop", Stop},     {"restart", Restart},
+          {"reshuffle", Shuffle}, {"seek", Seek},     {"gainDb", Gain},
+          {"mute", Mute}};
+      auto action = actions.at(j.at("action").get<std::string>());
+      if (action != Stop && action != Pause && action != Gain && action != Mute)
+        require(locked() && healthy, "TRANSPORT");
+      Command cmd{0, action};
+      if (j.contains("output")) {
+        int o = j.at("output");
+        require(o >= 1 && o <= 8 && (action == Gain || action == Mute));
+        cmd.slot = 63 + o;
+      } else {
+        auto &blocks = active->blocks;
+        auto it = std::find_if(blocks.begin(), blocks.end(), [&](auto &b) {
+          return b.id == j.at("block").get<std::string>();
+        });
+        require(it != blocks.end(), "BLOCK");
+        require(!it->tracks.empty(), "UNAVAILABLE");
+        cmd.slot = it - blocks.begin();
+        if (it->speech && action == Play) {
+          auto t =
+              std::find_if(it->tracks.begin(), it->tracks.end(),
+                           [&](auto &a) { return a.id == j.at("message"); });
+          require(t != it->tracks.end(), "MESSAGE_NOT_ASSIGNED");
+          cmd.track = t - it->tracks.begin();
+        } else if (action == Random || action == Shuffle || action == Seek) {
+          uint64_t total = 0;
+          for (auto &t : it->tracks)
+            total += t.length;
+          auto pos = action == Seek ? j.at("position").get<uint64_t>()
+                                    : std::uniform_int_distribution<uint64_t>(
+                                          0, total - 1)(random);
+          require(pos < total, "POSITION");
+          while (pos >= it->tracks[cmd.track].length)
+            pos -= it->tracks[cmd.track++].length;
+          cmd.position = pos;
+        }
       }
-    }
-    if (action == Gain)
-      cmd.level = db(j.at("value"), cmd.slot >= 64 ? 0 : 12);
-    if (action == Mute)
-      cmd.level = j.at("value").get<bool>();
+      if (action == Gain)
+        cmd.level = db(j.at("value"), cmd.slot >= 64 ? 0 : 12);
+      if (action == Mute)
+        cmd.level = j.at("value").get<bool>();
+      return cmd;
+    };
+    Task task{};
+    if (j.contains("batch")) {
+      auto &items = j.at("batch");
+      require(items.is_array() && items.size() && items.size() <= 16, "BATCH");
+      Batch batch;
+      std::set<int> slots;
+      for (auto &item : items) {
+        auto cmd = parseCommand(item);
+        require(cmd.slot < 64 && slots.insert(cmd.slot).second, "BATCH");
+        batch.commands[batch.count++] = cmd;
+      }
+      task.payload = batch;
+    } else
+      task.payload = parseCommand(j);
+    require(!(j.contains("relative") && j.contains("frame")), "TIME");
+    if (j.contains("relative"))
+      require(j.at("relative").is_number_unsigned() &&
+                  j.at("relative") <= 48000ULL * 86400,
+              "TIME");
+    if (j.contains("frame"))
+      require(j.at("frame").is_number_unsigned(), "TIME");
     auto frame =
         j.value("frame", current.frame + j.value("relative", uint64_t(0)));
     auto id = ++counter;
-    require(rt.commands.push({frame, active->revision, id, cmd}), "FULL");
+    task.frame = frame;
+    task.revision = active->revision;
+    task.id = id;
+    require(rt.commands.push(task), "FULL");
     J reply = {{"status", "accepted"},
                {"commandId", id},
                {"engine", std::to_string(instance)}};

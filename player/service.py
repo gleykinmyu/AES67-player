@@ -117,7 +117,10 @@ class Service:
 
     def command(self, scene, kind, action, value=1, allowed=None, request="", **timing):
         with self.lock:
-            params = dict(revision=self.rev, requestId=request, **timing)
+            validate = timing.pop("_validate", False)
+            params = (
+                {} if validate else dict(revision=self.rev, requestId=request, **timing)
+            )
             if allowed is not None and (scene not in allowed or kind == "output"):
                 raise Error("FORBIDDEN", 403)
             if kind == "output":
@@ -180,7 +183,24 @@ class Service:
                 )
             ):
                 raise Error("ACTION")
+            if validate:
+                return dict(action=action, **params)
             return call("command", action=action, **params)
+
+    def schedule(self, schedule, allowed, request):
+        with self.lock:
+            batch = [
+                self.command(
+                    x.scene, x.kind, x.action, x.value, allowed, _validate=True
+                )
+                for x in schedule.orders
+            ]
+            if len({x["block"] for x in batch}) != len(batch):
+                raise Error("BATCH")
+            timing = schedule.model_dump(exclude_none=True, exclude={"orders"})
+            return call(
+                "command", batch=batch, requestId=request, revision=self.rev, **timing
+            )
 
     def preflight(self):
         status = self.state()

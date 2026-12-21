@@ -89,5 +89,18 @@ int main() {
     r.render(240);
     assert(!r.state.post[4].peak);
   }
+  Batch batch;
+  batch.count = 2;
+  batch.commands[0] = {0, Play};
+  batch.commands[1] = {1, Play};
+  p.blocks[1].wait = 0;
+  assert(r.commands.push({r.state.frame + 13, 8, 1100, batch}));
+  r.render(240);
+  assert(r.state.voices[0].pos == 227 && r.state.voices[1].pos == 227);
+  batch.commands[0] = {0, Stop};
+  batch.commands[1] = {42, Play};
+  assert(r.commands.push({0, 8, 1101, batch}));
+  r.render(240);
+  assert(r.state.voices[0].playing);
   std::cout << "PASS commands, timing, duck, replacement, overflow\n";
 }

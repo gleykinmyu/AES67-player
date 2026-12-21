@@ -19,7 +19,7 @@ from fastapi.staticfiles import StaticFiles
 from common.auth import Auth, Credentials, Scope, check
 from common.storage import Library, location, need
 from player.service import Service
-from player.model import Document
+from player.model import Document, Schedule
 from player.ipc import Error, call
 
 
@@ -143,8 +143,7 @@ def create():
     def state(req: Request):
         return service.state(auth.permission(req))
 
-    def send(req, scene, kind, action, value):
-        allowed = auth.permission(req, True)
+    def request_key(req):
         key = req.headers.get("idempotency-key", "")
         need(len(key) <= 128)
         if key:
@@ -155,7 +154,16 @@ def create():
                 + ":"
                 + key
             )
-        return service.command(scene, kind, action, value, allowed, key)
+        return key
+
+    def send(req, scene, kind, action, value):
+        allowed = auth.permission(req, True)
+        return service.command(scene, kind, action, value, allowed, request_key(req))
+
+    @api.post("/schedule")
+    def schedule(req: Request, body: Schedule):
+        allowed = auth.permission(req, True)
+        return service.schedule(body, allowed, request_key(req))
 
     @api.post("/scenes/{scene}/messages/{message}/play")
     def message(req: Request, scene: int, message: int):

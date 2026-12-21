@@ -63,9 +63,13 @@ struct Generator {
   int channel = -1, kind = 0, hz = 400, frames = 0;
   float level = 0;
 };
+struct Batch {
+  std::array<Command, 16> commands{};
+  int count = 0;
+};
 struct Task {
   uint64_t frame, revision, id;
-  std::variant<Command, Swap, Generator> payload;
+  std::variant<Command, Swap, Generator, Batch> payload;
 };
 enum EventType {
   Applied,
@@ -230,7 +234,49 @@ struct Runtime {
     v.fade.set(0, 0);
     v.fade.set(1, b.in);
   }
-  void apply(Task t) {
+  bool validBatch(const Batch &batch) const {
+    if (!program || batch.count < 1 || batch.count > 16)
+      return false;
+    uint64_t slots = 0;
+    int voices = 0, music = 0;
+    for (size_t i = 0; i < program->blocks.size(); ++i)
+      if (state.voices[i].playing) {
+        ++voices;
+        if (!program->blocks[i].speech)
+          ++music;
+      }
+    for (int i = 0; i < batch.count; ++i) {
+      auto &cmd = batch.commands[i];
+      if (cmd.slot < 0 || cmd.slot >= program->blocks.size() || cmd.track < 0)
+        return false;
+      auto mask = uint64_t(1) << cmd.slot;
+      if (slots & mask)
+        return false;
+      slots |= mask;
+      auto &b = program->blocks[cmd.slot];
+      if (cmd.track >= b.tracks.size() ||
+          cmd.position >= b.tracks[cmd.track].length)
+        return false;
+      if (!state.voices[cmd.slot].playing &&
+          (cmd.op == Play || cmd.op == Random || cmd.op == Restart ||
+           cmd.op == Shuffle || cmd.op == Seek)) {
+        ++voices;
+        if (!b.speech)
+          ++music;
+      }
+    }
+    return voices <= 32 && music <= 24;
+  }
+  void apply(const Task &t) {
+    if (auto batch = std::get_if<Batch>(&t.payload)) {
+      if (t.revision != state.revision || !validBatch(*batch)) {
+        emit(Rejected, t.id);
+        return;
+      }
+      for (int i = 0; i < batch->count; ++i)
+        apply({t.frame, t.revision, t.id, batch->commands[i]});
+      return;
+    }
     if (auto s = std::get_if<Swap>(&t.payload)) {
       configure(s->next);
       emit(Applied, t.id);
@@ -392,7 +438,9 @@ struct Runtime {
       while (used && pending[0].frame <= state.frame && ops < 64) {
         std::pop_heap(pending.begin(), pending.begin() + used, later);
         auto &t = pending[--used];
-        if (++ops > 32)
+        auto batch = std::get_if<Batch>(&t.payload);
+        ops += batch ? batch->count : 1;
+        if (ops > 32)
           emit(Rejected, t.id);
         else
           apply(t);

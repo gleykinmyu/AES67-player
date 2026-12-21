@@ -16,6 +16,31 @@ class Strict(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
 
+class Order(Strict):
+    scene: Id
+    kind: Literal["music", "messages"]
+    action: Literal[
+        "play",
+        "random",
+        "stop",
+        "pause",
+        "resume",
+        "restart",
+        "reshuffle",
+        "gainDb",
+        "volume",
+        "mute",
+        "seek",
+    ]
+    value: float = 1
+
+
+class Schedule(Strict):
+    orders: list[Order] = Field(min_length=1, max_length=16)
+    relative: int | None = Field(default=None, ge=0, le=4147200000)
+    frame: int | None = Field(default=None, ge=0, le=2**63 - 1)
+
+
 class Track(Strict):
     id: Id
     file: Digest
