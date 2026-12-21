@@ -11,7 +11,7 @@
 | Исходный плеер | PASS до доработки и после неё. Четыре частоты 400, 500, 600, 800 Гц на −30 дБ, 8 каналов, тесты gap, step и endian | tests/audio.py, tests/fixture.py с CHANNELS=8, experiments/eight/test_channels.py с AUDIO_CHANNELS=8 |
 | C++ Release | PASS 6/6. Отдельно ASan 6/6 и UBSan 6/6 в Debug | CMakeLists.txt и player/tests, локально state/address.log и state/undefined.log |
 | Захваченный PCM | PASS. 24 000 кадров, первые 720 без сигнала, максимум 0,891250955, CH2–CH8 совпадают. Сумма до ограничителя 2,0 | player/tests/capture.cpp и pcm_check.py |
-| Приложение | PASS 24/24 по итоговому запуску pytest. Предупреждение Starlette о будущем прекращении поддержки httpx в TestClient | player/tests/test_*.py, state/reg.log |
+| Приложение | PASS 27/27 по итоговому запуску pytest. Предупреждение Starlette о будущем прекращении поддержки httpx в TestClient | player/tests/test_*.py, state/reg.log |
 | Изолированные Linux ARM64 и AMD64 | PASS. Оба ELF запущены в отдельных ВМ Debian без NIC. Микшер, перехват аллокаций и mutex, Stream, анализ, File, Unix-сокет, ALSA null | state/arm.log и state/amdguest.log |
 | Реальный ALSA XRUN на виртуальной карте | PASS. Счётчик 0→1, прерванное сообщение, музыка продолжилась | state/sound.log, эквивалентная процедура в player/tests/xrun.py |
 | Docker ARM64 | PARTIAL. Runtime и FastAPI отдельными контейнерами, UID 1000, network none. Тестовый образ из файлов Debian и готовых бинарников. Штатный Dockerfile полностью не собирался | state/stage.log, player/compose.yaml |
