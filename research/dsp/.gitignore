@@ -1,0 +1,13 @@
+work/
+inputs/
+release/
+debug/
+san*/
+valgrind*/
+__pycache__/
+*.log
+*.raw
+*.wav
+*.pcm
+*.flac
+*.sqlite*

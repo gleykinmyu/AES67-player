@@ -1,0 +1,9 @@
+bb4648b8ceb58268dd9a3cf049aec7d4830b0831 lsp-plugins/lsp-dsp-units
+8a26f7c3fb6826793fb766eb5a4ccd25af7f85d3 lsp-plugins/lsp-dsp-lib
+ceb936a4a61657b764cb3f1b7c064d31374c7daf lsp-plugins/lsp-common-lib
+131306b0ed59b7d28343f95b4877fc81a62d01ff lsp-plugins/lsp-lltl-lib
+369e906e03760ec219d07b06fa06dc4fd099f377 Signalsmith-Audio/basics
+1f3fc73c9526c462405613e4fedca5d0f9fad9fc jiixyj/libebur128
+f40cf03f80cdb7e741d43e53b7e706e8c1394bcf mackron/miniaudio
+2d20161915e733f117545c6be8cd3275a739a1e3 Signalsmith-Audio/dsp
+e7e05ca9c61b29d32fbe3888f68e8f3f0bf7cb93 lsp-plugins/lsp-runtime-lib
