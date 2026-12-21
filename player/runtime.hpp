@@ -94,6 +94,10 @@ struct Voice {
   Command next{};
   uint64_t nextId = 0;
   int missing = 0;
+  // Control retains the playing version until the next track boundary.
+  Source *pinned = nullptr;
+  uint64_t length = 0;
+  float gain = 1;
 };
 struct Snapshot {
   Generator generator{};
@@ -160,6 +164,14 @@ struct Runtime {
         uint64_t total = 0;
         for (auto &t : b.tracks)
           total += t.length;
+        if (v.pinned && offset < v.length) {
+          v.pos = offset;
+          continue;
+        }
+        if (v.pinned) {
+          offset = offset - v.length + b.tracks[v.track].length;
+          v.pinned = nullptr;
+        }
         if (b.loop)
           offset %= total;
         while (offset >= b.tracks[v.track].length) {
@@ -208,6 +220,15 @@ struct Runtime {
         {
           mapping[i] = j;
           state.voices[i] = old[j];
+          auto &v = state.voices[i];
+          if (v.playing && !v.pinned) {
+            const auto &track = a.tracks[v.track];
+            if (track.source.get() != b.tracks[v.track].source.get()) {
+              v.pinned = track.source.get();
+              v.length = track.length;
+              v.gain = track.gain;
+            }
+          }
           if (a.gain == b.gain && a.mute == b.mute)
             state.levels[i] = prev[j];
         }
@@ -400,7 +421,9 @@ struct Runtime {
         continue;
       }
       auto &t = b.tracks[v.track];
-      if (!t.source->read(v.pos, x)) {
+      auto source = v.pinned ? v.pinned : t.source.get();
+      auto length = v.pinned ? v.length : t.length;
+      if (!source->read(v.pos, x)) {
         if (++v.missing >= 96000) {
           emit(Failed, v.id, i, v.track);
           v = {};
@@ -412,16 +435,17 @@ struct Runtime {
         emit(Started, v.id, i, v.track);
         v.started = true;
       }
-      x = audio::clean(x * t.gain * v.fade.next());
-      if (++v.pos == t.length) {
+      x = audio::clean(x * (v.pinned ? v.gain : t.gain) * v.fade.next());
+      if (++v.pos == length) {
         if (v.changing) {
           v.fade.set(0, 0);
           if (v.next.op == Pause)
-            v.pos = t.length - 1;
+            v.pos = length - 1;
           continue;
         }
         if (!b.speech && (v.track + 1 < b.tracks.size() || b.loop)) {
           v.track = (v.track + 1) % b.tracks.size();
+          v.pinned = nullptr;
           v.pos = 0;
         } else {
           emit(Finished, v.id, i, v.track);
@@ -441,10 +465,28 @@ struct Runtime {
         a.duck.set(1, r.release);
     }
   }
+  Program *transition = nullptr;
   void render(int n) {
     // A committed graph must survive command saturation and emergency stops.
-    if (auto *p = nextProgram.exchange(nullptr))
-      configure(p);
+    if (transition) {
+      configure(transition);
+      transition = nullptr;
+    } else if (auto *p = nextProgram.exchange(nullptr)) {
+      for (auto &route : engine.routes) {
+        bool keep = false;
+        for (const auto &r : p->links)
+          if (p->mapping[r.bus] == route.bus && r.out == route.out) {
+            keep = true;
+            break;
+          }
+        if (!keep) {
+          route.gain.set(0, n);
+          transition = p;
+        }
+      }
+      if (!transition)
+        configure(p);
+    }
     Task task;
     if (emergency.exchange(false)) {
       for (size_t i = 0; i < used; i++)

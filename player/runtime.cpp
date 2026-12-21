@@ -13,6 +13,7 @@ struct Controller {
   std::mt19937_64 random{std::random_device{}()};
   uint64_t instance = random(), counter = 0;
   Snapshot current{};
+  std::array<std::shared_ptr<Source>, 64> pins;
   std::deque<Event> history;
   struct Entry {
     std::string key, body;
@@ -45,19 +46,35 @@ struct Controller {
     }
   }
   void swap(Program *p) {
+    auto previous = rt.program;
     p->mapping.fill(-1);
     for (int i = 0; i < p->blocks.size(); ++i)
       for (int j = 0; j < rt.program->blocks.size(); ++j) {
         auto &a = p->blocks[i];
         auto &b = rt.program->blocks[j];
-        if (a.id == b.id && a.speech == b.speech && a.signature == b.signature)
+        if (a.id == b.id && a.speech == b.speech &&
+            std::equal(a.tracks.begin(), a.tracks.end(), b.tracks.begin(),
+                       b.tracks.end(),
+                       [](auto &x, auto &y) { return x.id == y.id; }))
           p->mapping[i] = j;
       }
     rt.nextProgram.store(p);
     for (;;) {
       drain();
-      if (current.revision == p->revision)
+      if (current.revision == p->revision) {
+        std::array<std::shared_ptr<Source>, 64> next;
+        for (int i = 0; i < p->blocks.size(); i++) {
+          auto &v = current.voices[i];
+          if (!v.pinned)
+            continue;
+          int j = p->mapping[i];
+          next[i] = pins[j].get() == v.pinned
+                        ? pins[j]
+                        : previous->blocks[j].tracks[v.track].source;
+        }
+        pins = std::move(next);
         return;
+      }
       std::this_thread::sleep_for(1ms);
     }
   }
@@ -91,6 +108,9 @@ struct Controller {
         Clock::now() < nextCheck)
       return;
     nextCheck = Clock::now() + 500ms;
+    for (size_t i = 0; i < pins.size(); ++i)
+      if (!current.voices[i].pinned)
+        pins[i].reset();
     if (bootPending) {
       if (!locked() || !healthy)
         return;
@@ -219,7 +239,9 @@ struct Controller {
                                       : "playing"},
                 {"track", v.playing ? t.id : 0},
                 {"position", v.pos / 48000.},
-                {"duration", t.length / 48000.},
+                {"duration", (v.pinned ? v.length : t.length) / 48000.},
+                {"pendingReplacement", v.pinned != nullptr},
+                {"previousMedia", v.pinned ? v.pinned->path : ""},
                 {"playbackId", v.id},
                 {"meter", meter(current.buses[i])}});
       blocks[b.id] = j;

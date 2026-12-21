@@ -180,7 +180,11 @@ function scenePage(){
     const id='b'+crypto.randomUUID().replaceAll('-','');s.blocks[id]={...structuredClone(block),name:block.name+' · копия'};a[kind]=id
    }))
    block.tracks.forEach((t,i)=>{
+    const choices=Object.fromEntries(files.map(f=>[f.file+'@'+f.storage,f.name+' · '+f.storage]))
     const row=add(card,'div','line');add(row,'small','',(kind==='messages'?doc.messages[t.id]+' · ':'')+(files.find(f=>f.file===t.file)?.name||'Недоступно'))
+    if(files.length)row.append(button('Заменить',()=>form('Новая версия со следующего запуска',{file:['Файл',t.file+'@'+t.storage,choices]},v=>{
+     const [file,storage]=v.file.split('@');Object.assign(t,{file,storage})
+    })))
     if(i)row.append(button('↑',()=>{block.tracks.splice(i-1,0,...block.tracks.splice(i,1));render()}))
     if(block.tracks.length>1)row.append(button('×',()=>{block.tracks.splice(i,1);render()}))
    })

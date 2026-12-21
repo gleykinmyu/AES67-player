@@ -74,59 +74,70 @@ prepare(const J &j, const Program *existing = nullptr, bool partial = false) {
       auto storage = a.value("storage", "media");
       require(storage == "media" || storage == "ram" || storage == "usb");
       auto path = storage + "/" + file;
-      if (!same && (fs::is_symlink(storage) || fs::is_symlink(path) ||
-                    !fs::is_regular_file(path))) {
-        require(partial, "UNAVAILABLE");
-        p->degraded = true;
-        continue;
-      }
       int id = a.at("id");
       require(id > 0 && id <= 65535 && seen.insert(id).second);
-      std::shared_ptr<Source> source;
-      uint64_t length = 0;
-      if (same && b.tracks.size() < same->tracks.size() &&
-          same->tracks[b.tracks.size()].id == id) {
-        auto &prior = same->tracks[b.tracks.size()];
-        length = prior.length;
-        source = prior.source;
-        if (a.value("stream", false))
-          ++streams;
-        else if (!cache.contains(path + mode)) {
-          require(length <= remaining, "CACHE_LIMIT");
-          remaining -= length;
-          cache[path + mode] = source;
+      auto available = remaining;
+      auto priorStreams = streams;
+      try {
+        if (!same)
+          require(!fs::is_symlink(storage) && !fs::is_symlink(path) &&
+                      fs::is_regular_file(path),
+                  "UNAVAILABLE");
+        std::shared_ptr<Source> source;
+        uint64_t length = 0;
+        if (same && b.tracks.size() < same->tracks.size() &&
+            same->tracks[b.tracks.size()].id == id) {
+          auto &prior = same->tracks[b.tracks.size()];
+          length = prior.length;
+          source = prior.source;
+          if (a.value("stream", false))
+            require(++streams <= 32, "STREAM_LIMIT");
+          else if (!cache.contains(path + mode)) {
+            require(length <= remaining, "CACHE_LIMIT");
+            remaining -= length;
+            cache[path + mode] = source;
+          }
+        } else if (a.value("stream", false)) {
+          require(++streams <= 32, "STREAM_LIMIT");
+          auto stream = std::make_shared<Stream>(path, mode);
+          require(!stream->failed && !stream->samples.empty(), "DECODE");
+          length = a.at("frames");
+          require(length && length <= uint64_t(48000) * 86400 * 30, "DURATION");
+          source = stream;
+        } else {
+          auto &cached = cache[path + mode];
+          if (!cached) {
+            cached = std::make_shared<Source>();
+            decode(path, mode, [&](const float *data, int n) {
+              require(n <= remaining, "CACHE_LIMIT");
+              remaining -= n;
+              cached->samples.insert(cached->samples.end(), data, data + n);
+              return true;
+            });
+          }
+          source = cached;
+          length = source->samples.size();
+          require(length > 0, "EMPTY");
         }
-      } else if (a.value("stream", false)) {
-        require(++streams <= 32, "STREAM_LIMIT");
-        auto stream = std::make_shared<Stream>(path, mode);
-        require(!stream->failed && !stream->samples.empty(), "DECODE");
-        length = a.at("frames");
-        require(length && length <= uint64_t(48000) * 86400 * 30, "DURATION");
-        source = stream;
-      } else {
-        auto &cached = cache[path + mode];
-        if (!cached) {
-          cached = std::make_shared<Source>();
-          decode(path, mode, [&](const float *data, int n) {
-            require(n <= remaining, "CACHE_LIMIT");
-            remaining -= n;
-            cached->samples.insert(cached->samples.end(), data, data + n);
-            return true;
-          });
+        float gain = db(a.value("gainDb", 0.));
+        if (d.value("normalize", false) && a.contains("lufs") &&
+            a["lufs"].is_number() && a.value("truePeak", 0.) > 0) {
+          double correction = std::min(
+              {12., (b.speech ? -18. : -23.) - a.at("lufs").get<double>(),
+               -2. - 20 * std::log10(a.at("truePeak").get<double>())});
+          gain *= db(std::max(-24., correction));
         }
-        source = cached;
-        length = source->samples.size();
-        require(length > 0, "EMPTY");
+        if (source->path.empty())
+          source->path = path;
+        b.tracks.push_back({id, source, length, gain});
+      } catch (const std::runtime_error &) {
+        if (!partial)
+          throw;
+        cache.erase(path + mode);
+        streams = priorStreams;
+        remaining = available;
+        p->degraded = true;
       }
-      float gain = db(a.value("gainDb", 0.));
-      if (d.value("normalize", false) && a.contains("lufs") &&
-          a["lufs"].is_number() && a.value("truePeak", 0.) > 0) {
-        double correction = std::min(
-            {12., (b.speech ? -18. : -23.) - a.at("lufs").get<double>(),
-             -2. - 20 * std::log10(a.at("truePeak").get<double>())});
-        gain *= db(std::max(-24., correction));
-      }
-      b.tracks.push_back({id, source, length, gain});
     }
     if (b.tracks.size() != d.at("tracks").size())
       b.signature.clear();

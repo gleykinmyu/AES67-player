@@ -118,5 +118,17 @@ int main() {
   assert(r.commands.push({0, 8, 1101, batch}));
   r.render(240);
   assert(r.state.voices[0].playing);
+  Program changed = p;
+  changed.mapping[0] = 0;
+  changed.mapping[1] = 1;
+  changed.revision++;
+  changed.links.erase(changed.links.begin() + 1);
+  r.nextProgram = &changed;
+  r.render(240);
+  assert(r.state.revision == 8);
+  auto &sum = r.engine.outputs[1].sum;
+  assert(sum[0] > .12f && sum[120] > .06f && sum[120] < .064f && sum[239] == 0);
+  r.render(240);
+  assert(r.state.revision == 9 && r.state.voices[0].pos == 947);
   std::cout << "PASS commands, timing, duck, replacement, overflow\n";
 }

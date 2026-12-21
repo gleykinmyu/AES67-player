@@ -9,6 +9,7 @@ namespace player {
 using SampleSink = std::function<bool(const float *, int)>;
 void decode(const std::string &, const std::string &, const SampleSink &);
 struct Source {
+  std::string path;
   std::vector<float> samples;
   virtual bool read(uint64_t i, float &v) {
     if (i >= samples.size())

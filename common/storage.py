@@ -198,19 +198,24 @@ class Library:
 
     def change(self, key, storage, action, name, target):
         path = location(self.root, key, storage)
+        if action == "copy":
+            need(storage != target)
+            with path.open("rb") as f:
+                return self.upload(name, f, target)
         with self.s.lock:
             if action == "rename":
                 self.s.db.execute(
                     "update files set name=? where hash=? and storage=?",
                     (safe_name(name), key, storage),
                 )
-            elif action == "copy":
-                need(storage != target)
-                with path.open("rb") as f:
-                    return self.upload(name, f, target)
             elif action == "delete":
                 if self.users(key, storage):
                     raise HTTPException(409, "Файл используется")
+                if any(
+                    b.get("previousMedia") == storage + "/" + key
+                    for b in self.s.state().get("blocks", {}).values()
+                ):
+                    raise HTTPException(409, "Дождитесь завершения старой версии трека")
                 path.unlink()
                 self.s.db.execute(
                     "delete from files where hash=? and storage=?", (key, storage)
