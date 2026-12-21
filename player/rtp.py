@@ -102,23 +102,31 @@ def packets(stream):
         _, port, length, _ = struct.unpack_from("!HHHH", frame, start)
         yield ".".join(map(str, frame[i + 16 : i + 20])), port, frame[
             start + 8 : start + length
-        ]
+        ], length - 8
 
 
 if __name__ == "__main__":
     a = argparse.ArgumentParser()
     a.add_argument("group")
     a.add_argument("--port", type=int, default=5004)
+    a.add_argument("--headers", action="store_true")
+    a.add_argument("--hours", type=int, choices=(24, 26, 72))
     args = a.parse_args()
     m = Monitor()
     try:
-        for dst, port, p in packets(sys.stdin.buffer):
+        for dst, port, p, size in packets(sys.stdin.buffer):
             if (dst, port) == (args.group, args.port):
+                if size != 1164:
+                    m.stats["invalidLength"] += 1
                 m.packet(p)
                 if m.stats["packets"] % 60000 == 0:
                     print(json.dumps(m.report()), flush=True)
     finally:
         print(json.dumps(m.report()))
+    if (not args.headers and m.stats["truncated"]) or (
+        args.hours and m.stats["packets"] < args.hours * 3600000 - 2000
+    ):
+        sys.exit(1)
     if not m.stats["packets"] or any(
         m.stats[k]
         for k in (
@@ -127,6 +135,7 @@ if __name__ == "__main__":
             "ssrc",
             "format",
             "payload",
+            "invalidLength",
             "short",
             "duplicate",
             "late",

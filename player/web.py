@@ -37,7 +37,9 @@ def create():
     async def lifespan(app):
         from player.mqtt import load
 
-        app.state.bridges = load(service)
+        app.state.bridges = (
+            [] if os.environ.get("PLAYER_DEMO") == "1" else load(service)
+        )
         for b in app.state.bridges:
             b.start()
         watcher = threading.Thread(
@@ -346,6 +348,7 @@ def create():
 
     @private.put("/mqtt/{client}")
     def broker(client: str, credentials: Credentials, config: Broker | None = None):
+        check(os.environ.get("PLAYER_DEMO") != "1")
         check(auth.verify(credentials.password.get_secret_value()))
         need(config is None or config.client == client)
         with mqtt_lock:

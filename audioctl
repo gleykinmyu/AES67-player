@@ -2,11 +2,13 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 base=state/v1
+original=(docker compose)
+if [[ -n ${ORIGINAL_PROJECT:-} ]];then original+=(-p "$ORIGINAL_PROJECT");fi
 compose=(docker compose -p aes67-v1 -f player/compose.yaml)
 export PLAYER_UID=${PLAYER_UID:-${SUDO_UID:-$(id -u)}} PLAYER_GID=${PLAYER_GID:-${SUDO_GID:-$(id -g)}}
 if [[ $PLAYER_UID == 0 ]];then export PLAYER_UID=65532 PLAYER_GID=65532;fi
 if [[ ${PLAYER_AGENT:-0} == 1 ]];then compose+=(-f player/agent.yaml);fi
-if [[ -n ${PLAYER_USB_ROOT:-} ]];then
+if [[ -n ${PLAYER_USB_ROOT:-} && ${1:-} != rollback ]];then
   mountpoint -q "$PLAYER_USB_ROOT"
   [[ ${PLAYER_USB_UUID:?} =~ ^[a-fA-F0-9-]+$ ]]
   [[ $(findmnt --noheadings -o UUID --target "$PLAYER_USB_ROOT") == "$PLAYER_USB_UUID" ]]
@@ -71,35 +73,42 @@ case "${1:-help}" in
  stop) require_window; "${compose[@]}" stop control engine;;
  live-check)
   "${live[@]}" config --quiet
-  test -f "$base/daemon.conf"; test -r "/dev/snd/pcmC${CARD}D0p"
+  test -f "$base/daemon.conf"; test -c "/dev/snd/pcmC${CARD}D0p"
   docker image inspect local/aes67:28ad64f >/dev/null
   python3 - "$base/status.json" "$AUDIO_IF" "${2:?untagged or vlan}" <<'PY'
 import ipaddress,json,socket,sys
 path,nic,mode=sys.argv[1:]
 socket.if_nametoindex(nic)
-assert mode in ('untagged','vlan') and ('.' in nic)==(mode=='vlan')
+if mode not in ('untagged','vlan') or ('.' in nic)!=(mode=='vlan'):
+    sys.exit("Тип интерфейса не совпадает с профилем")
+with open("state/v1/daemon.conf") as f: daemon=json.load(f)
+if any(daemon[k]!=v for k,v in dict(http_port=18067,rtp_port=5004,sample_rate=48000,tic_frame_size_at_1fs=48,interface_name="@NIC@",status_file="./status.json").items()):
+    sys.exit("Проверьте формат, интерфейс и порты демона")
 with open(path) as f:src,=json.load(f)['sources']
-assert ipaddress.ip_address(src['address']).is_multicast and src['map']==list(range(8))
+if not (ipaddress.IPv4Address(src["address"]).is_multicast and src["map"]==list(range(8)) and src["enabled"] and src["codec"]=="L24" and src["max_samples_per_packet"]==48 and src["payload_type"]==98):
+    sys.exit("Проверьте параметры L24 и карту каналов")
 PY
   ;;
  switch)
   require_window
   "$0" live-check "${2:?}"
-  [[ $(docker compose ps -q audio) ]] || { echo "Не обнаружен штатный контейнер";exit 2; }
-  docker compose stop audio
+  [[ $("${original[@]}" ps -q audio) ]] || { echo "Не обнаружен штатный контейнер";exit 2; }
+  docker image inspect "local/player-runtime:${PLAYER_VERSION:-dev}" "local/player-control:${PLAYER_VERSION:-dev}" >/dev/null
+  test -s "$base/data/active"; test -s "$base/data/admin.hash"; test -s "$base/cert/server.key"
+  "${original[@]}" stop audio
   "${live[@]}" up -d --no-build aes67 engine control || { "$0" rollback; exit 1; }
   for _ in {1..18};do
-    if "${compose[@]}" exec -T control python -c 'from player.ipc import call; s=call("status"); exit(not (s["ready"] and s["ptp"]=="locked" and s["frame"]>0))';then exit 0;fi
+    if "${compose[@]}" exec -T control python -c 'from player.ipc import call; s=call("status"); exit(not (s["ready"] and s["ptp"]=="locked" and s["frame"]>0 and s["revision"]>0 and not s["degraded"] and not s["fallback"]))';then exit 0;fi
     sleep 5
   done
   "$0" rollback
   exit 1;;
  rollback)
   require_window
-  "${live[@]}" stop engine aes67
-  docker compose start audio;;
+  docker compose -p aes67-v1 -f player/compose.yaml -f player/live.yaml stop control engine aes67
+  "${original[@]}" start audio;;
  monitor)
   [[ ${2:-} =~ ^(24|26|72)$ ]]
-  timeout -s INT "${2}h" tcpdump -U -pni "${AUDIO_IF:?}" -Q out -s 96 -w - "udp dst port 5004 and dst host ${GROUP:?}" | python3 -m player.rtp "$GROUP" || { code=("${PIPESTATUS[@]}"); [[ ${code[0]} == 124 && ${code[1]} == 0 ]]; };;
+  timeout -s INT "${2}h" tcpdump -U -pni "${AUDIO_IF:?}" -Q out -s 96 -w - "udp dst port 5004 and dst host ${GROUP:?}" | python3 -m player.rtp "$GROUP" --headers --hours "$2" || { code=("${PIPESTATUS[@]}"); [[ ${code[0]} == 124 && ${code[1]} == 0 ]]; };;
  *) echo "install | agent-install | check | status | config-source internal|backup|diagnostic | start | stop | reset-password | live-check untagged|vlan | switch untagged|vlan | rollback | monitor 24|26|72";;
 esac
