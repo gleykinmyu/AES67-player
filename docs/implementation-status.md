@@ -97,4 +97,4 @@ PASS относится только к указанному сценарию. P
 | N01 | BLOCKED | player/live.yaml, common/host_agent.py | Нужен изолированный trunk, Access и контроль VLAN с зеркала |
 | N02 | PARTIAL | R, ALSA null в QEMU | Без признака Lock команда отклонена, с ним принята, при потере музыка продолжилась. Реальный GM не подключался |
 | N03 | BLOCKED | player/transport.sh | Требуется согласованное окно и свободные входы Radius |
-| N04 | PARTIAL | T/bench.cpp, player/rtp.py | Длительный Null не подтверждает исходящий RTP, нагрузку VLAN и DSP |
+| N04 | PARTIAL | T/bench.cpp, player/rtp.py | Null 2 ч, длительность PASS, строгий бюджет Windows FAIL, 26 из 1 440 000 блоков дольше 5 мс. RTP, VLAN и DSP остаются открыты |
