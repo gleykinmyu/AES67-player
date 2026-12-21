@@ -1,0 +1,14 @@
+{
+  "type": "REAL AES67",
+  "path": "production player TX, 54-byte header capture",
+  "date_pi": "2026-12-21",
+  "packets": 62000,
+  "seq_errors": 0,
+  "timestamp_errors": 0,
+  "ssrc_changes": 0,
+  "interval_us_min_median_p95_p99_max": [899, 1000, 1002, 1006, 1101],
+  "over_2ms": 0,
+  "duration_s": 61.997594,
+  "kernel_drops": 0,
+  "status": "PASS"
+}

@@ -60,4 +60,6 @@ struct Mixer{
         if(rc!=MA_SUCCESS && rc!=MA_AT_END) throw runtime_error("read");
     }
 };
+#ifndef MA_TRIAL
 int main(int argc,char**argv){return serve<Mixer>(argc,argv);}
+#endif
