@@ -10,14 +10,19 @@ class Service:
         self.db = sqlite3.connect(
             home / "library.db", isolation_level=None, check_same_thread=False
         )
+        if self.db.execute("PRAGMA user_version").fetchone()[0] > 1:
+            self.db.close()
+            raise Error("NEWER_SCHEMA", 409)
         self.db.executescript("""
   PRAGMA journal_mode=WAL;
   PRAGMA synchronous=FULL;
+  BEGIN IMMEDIATE;
   CREATE TABLE IF NOT EXISTS revisions(id INTEGER PRIMARY KEY,body TEXT,confirmed INTEGER);
   CREATE TABLE IF NOT EXISTS draft(id INTEGER PRIMARY KEY CHECK(id=1),rev INTEGER,body TEXT);
   CREATE TABLE IF NOT EXISTS files(hash TEXT,storage TEXT,name TEXT,size INTEGER,PRIMARY KEY(hash,storage));
   CREATE TABLE IF NOT EXISTS analysis(hash TEXT,mode TEXT,body TEXT,PRIMARY KEY(hash,mode));
   PRAGMA user_version=1;
+  COMMIT;
   """)
         initial = Document().model_dump_json()
         self.db.execute("INSERT OR IGNORE INTO draft VALUES(1,0,?)", (initial,))

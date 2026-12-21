@@ -1,9 +1,9 @@
-import hashlib, time, secrets, os, threading, json
+import hashlib, time, secrets, os, threading, json, ipaddress, tempfile
 from collections import defaultdict, deque
 from argon2 import PasswordHasher
 from argon2.exceptions import VerificationError
 from fastapi import HTTPException
-from pydantic import BaseModel, Field, SecretStr
+from pydantic import BaseModel, Field, SecretStr, IPvAnyNetwork, ConfigDict
 
 hasher = PasswordHasher()
 
@@ -13,10 +13,12 @@ class Credentials(BaseModel):
 
 
 class Scope(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     name: str = Field(min_length=1, max_length=64)
     scenes: set[int] = Field(min_length=1)
     control: bool = False
-    expires: int = Field(ge=60, le=31536000, default=86400)
+    expires: int | None = Field(ge=60, le=31536000, default=86400)
+    networks: list[IPvAnyNetwork] = Field(default_factory=list, max_length=32)
 
 
 def digest(s):
@@ -36,15 +38,36 @@ class Auth:
         self.tokens = {}
         self.attempts = defaultdict(deque)
         self.lock = threading.RLock()
-        self.idle = 3600
-        self.absolute = 86400
+        self.idle = int(os.environ.get("PLAYER_IDLE", "3600"))
+        self.absolute = int(os.environ.get("PLAYER_ABSOLUTE", "86400"))
+        if not (1 <= self.idle <= self.absolute <= 31536000):
+            raise ValueError("Срок сессии")
         self.path = root / "admin.hash"
+        self.token_path = root / "tokens.json"
         if not self.path.exists():
             password = os.environ.get("PLAYER_PASSWORD")
             if not password or len(password) < 12:
                 raise RuntimeError("Задайте пароль администратора")
             self.change(password)
         self.password = self.path.read_text().strip()
+        if self.token_path.exists():
+            doc = json.loads(self.token_path.read_text(encoding="utf-8"))
+            if doc.get("generation") == digest(self.password):
+                self.tokens = doc["tokens"]
+
+    def store(self, tokens):
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=self.root, delete=False
+        ) as f:
+            json.dump(dict(generation=digest(self.password), tokens=tokens), f)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(f.name, self.token_path)
+        self.tokens = tokens
+
+    def revoke(self, key):
+        with self.lock:
+            self.store({k: v for k, v in self.tokens.items() if v["id"] != key})
 
     def change(self, password):
         check(len(password) >= 12, 422)
@@ -94,6 +117,7 @@ class Auth:
                 start=now,
                 last=now,
                 ip=ip,
+                client=req.headers.get("user-agent", "")[:180],
             )
             response.set_cookie(
                 "sid",
@@ -123,16 +147,31 @@ class Auth:
             self.session(req)
             return None
         check(os.getenv("PLAYER_TOKENS") == "1" and token.startswith("Bearer "))
-        item = self.tokens.get(digest(token[7:]))
-        check(item and time.time() < item["until"], 401)
-        check(not write or item["control"])
-        return item["scenes"]
+        with self.lock:
+            item = self.tokens.get(digest(token[7:]))
+            check(item and (item["until"] is None or time.time() < item["until"]), 401)
+            check(not write or item["control"])
+            if item["networks"]:
+                try:
+                    address = ipaddress.ip_address(req.client.host)
+                except ValueError:
+                    raise HTTPException(403, "Недоступный адрес")
+                check(
+                    any(
+                        address in ipaddress.ip_network(net) for net in item["networks"]
+                    )
+                )
+            return set(item["scenes"])
 
     def issue(self, scope):
         check(os.getenv("PLAYER_TOKENS") == "1")
         secret = secrets.token_urlsafe(32)
         key = digest(secret)
-        self.tokens[key] = dict(
-            scope.model_dump(), id=key[:16], until=time.time() + scope.expires
-        )
+        with self.lock:
+            item = dict(
+                scope.model_dump(mode="json"),
+                id=key[:16],
+                until=time.time() + scope.expires if scope.expires else None,
+            )
+            self.store({**self.tokens, key: item})
         return dict(secret=secret, id=key[:16])

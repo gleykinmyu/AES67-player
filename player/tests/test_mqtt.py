@@ -70,26 +70,26 @@ def test_broker(player, tmp_path):
     clients = []
     events = []
 
-    def launch():
-        broker = subprocess.Popen([exe("mosquitto"), "-c", "broker.conf"], cwd=tmp_path)
+    def launch(config="broker.conf"):
+        broker = subprocess.Popen([exe("mosquitto"), "-c", config], cwd=tmp_path)
         processes.append(broker)
         time.sleep(0.4)
         assert broker.poll() is None
         return broker
 
-    def client(name, pwd):
+    def client(name, pwd, address=port):
         c = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, protocol=mqtt.MQTTv5)
         c.username_pw_set(name, pwd)
         c.on_connect = lambda c, u, f, r, p: (
             c.subscribe("#") if not r.is_failure else events.append(("denied", ""))
         )
         c.on_message = lambda c, u, m: events.append((m.topic, m.payload.decode()))
-        c.connect("127.0.0.1", port)
+        c.connect("127.0.0.1", address)
         c.loop_start()
         clients.append(c)
         return c
 
-    bridge = None
+    bridge = second = None
     try:
         broker = launch()
         client("desk", "wrong")
@@ -127,6 +127,42 @@ def test_broker(player, tmp_path):
             return s.state()["scenes"][1]["messages"]
 
         assert status()["status"] == "stopped"
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            another = sock.getsockname()[1]
+        (tmp_path / "second.conf").write_text(
+            (tmp_path / "broker.conf")
+            .read_text()
+            .replace(f"listener {port}", f"listener {another}")
+        )
+        isolated = launch("second.conf")
+        observer = client("desk", pw, another)
+        second = Bridge(
+            s,
+            bridge.cfg.model_copy(
+                update=dict(
+                    client="restricted",
+                    port=another,
+                    scenes={2},
+                    prefix="other",
+                    wb=False,
+                    ha=False,
+                )
+            ),
+        )
+        second.start()
+        wait(lambda: second.online and observer.is_connected())
+        wait(lambda: (second.will, "online") in events)
+        observer.publish("other/player/scene/1/messages/cmd/play", "1", qos=1)
+        wait(
+            lambda: ("other/player/scene/1/messages/event/errorCode", "FORBIDDEN")
+            in events
+        )
+        assert status()["status"] == "stopped"
+        isolated.terminate()
+        isolated.wait()
+        wait(lambda: not second.online)
+        assert bridge.online
         ro = client("readonly", pw)
         wait(ro.is_connected)
         ro.publish(topic, "1")
@@ -161,6 +197,8 @@ def test_broker(player, tmp_path):
         wait(lambda: bridge.online)
         assert status()["status"] == "stopped"
     finally:
+        if second:
+            second.close()
         if bridge:
             bridge.close()
         for c in clients:

@@ -101,6 +101,7 @@ def create():
                 dict(
                     id=v["id"],
                     ip=v["ip"],
+                    client=v["client"],
                     current=k == req.cookies.get("sid"),
                     idle=int(time.monotonic() - v["last"]),
                 )
@@ -136,9 +137,7 @@ def create():
 
     @private.delete("/auth/tokens/{key}")
     def revoke_token(key: str):
-        for k, v in list(auth.tokens.items()):
-            if v["id"] == key:
-                auth.tokens.pop(k)
+        auth.revoke(key)
 
     @api.get("/state")
     def state(req: Request):
