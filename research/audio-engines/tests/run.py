@@ -175,7 +175,9 @@ def run(name):
                 y=e.render()
                 if base and key!="start": y=e.render()
                 elapsed=(e.received-t)/1e6
-                good=abs(peak(y)-.125*g)<.001 and peak(y[:,1:])==0
+                expected=tone(0,480)*g
+                if key=="start" and base: expected*=.5-.5*np.cos(np.linspace(0,np.pi,480))
+                good=match(y[:,0],expected) and peak(y[:,1:])==0
                 if good:lat[key].append(elapsed)
                 ok &= good
             e.stop(0)

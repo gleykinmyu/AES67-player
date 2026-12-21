@@ -87,7 +87,7 @@ struct Mixer{
     bool seek(unsigned i,unsigned long long frame){
         auto &d=*slots.at(i);
         d.data.clear(); d.pos=0;
-        return gst_element_seek_simple(d.p,GST_FORMAT_TIME,GstSeekFlags(GST_SEEK_FLAG_FLUSH|GST_SEEK_FLAG_ACCURATE),gst_util_uint64_scale(frame,GST_SECOND,48000));
+        return gst_element_seek_simple(d.p,GST_FORMAT_TIME,GstSeekFlags(GST_SEEK_FLAG_FLUSH|GST_SEEK_FLAG_ACCURATE),gst_util_uint64_scale_ceil(frame,GST_SECOND,48000));
     }
     void set(unsigned i,Gains gains){
         for(unsigned j=0;j<C;j++) g_object_set(vol.at(i*C+j),"volume",double(gains[j]),nullptr);

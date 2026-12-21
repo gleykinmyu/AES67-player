@@ -36,8 +36,13 @@ class Engine:
         self.p.stdin.write((" ".join(map(str,args))+"\n").encode())
         self.p.stdin.flush()
         if pcm:
-            b=self.p.stdout.read(15368)
-            if len(b)!=15368: raise RuntimeError("short block")
+            size=11528 if self.name=="base" else 15368
+            b=self.p.stdout.read(size)
+            if len(b)!=size: raise RuntimeError("short block")
+            if self.name=="base":
+                x=np.frombuffer(b,"u1",offset=8).reshape(-1,3).astype("i4")
+                y=((x[:,0]<<8)+(x[:,1]<<16)+(x[:,2]<<24)).astype("f4")/np.float32(2147483648)
+                return y.reshape(480,8)
             return np.frombuffer(b,"<f4",offset=8).reshape(480,8)
         return int(self.p.stdout.readline())
     def close(self):

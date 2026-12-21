@@ -1,5 +1,5 @@
 import os, sys, struct, time, math
-import numpy as np
+
 os.environ["AUDIO_CHANNELS"]="8"
 sys.path.insert(0,"../../experiments/eight/src")
 import player
@@ -12,9 +12,7 @@ for line in sys.stdin:
     if op=="quit": break
     if op=="render":
         raw=player.mix(voices,[],bytes(480*24))
-        x=np.frombuffer(raw,"u1").reshape(-1,3).astype("i4")
-        y=((x[:,0]<<8)+(x[:,1]<<16)+(x[:,2]<<24)).astype("f4")/np.float32(2147483648)
-        sys.stdout.buffer.write(struct.pack("<q",t)+y.tobytes())
+        sys.stdout.buffer.write(struct.pack("<q",t)+raw)
         sys.stdout.flush()
         continue
     i=int(args[0])
