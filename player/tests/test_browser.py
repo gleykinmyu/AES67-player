@@ -1,4 +1,4 @@
-import os, socket, secrets, subprocess, sys, time, shutil
+import json, os, socket, secrets, subprocess, sys, time, shutil
 from pathlib import Path
 import pytest
 
@@ -123,10 +123,6 @@ def test_ui(tmp_path, monkeypatch, player):
             page.on("dialog", lambda d: d.accept())
             click("Применить")
             expect(page.locator("#revision")).to_contain_text("№ 1")
-            for width in (1440, 390):
-                page.set_viewport_size({"width": width, "height": 850})
-                assert page.evaluate("document.body.scrollWidth<=window.innerWidth")
-                page.screenshot(path=artifacts / f"matrix-{width}.png", full_page=True)
             page.set_viewport_size({"width": 1280, "height": 800})
             click("MQTT")
             click("Добавить брокер")
@@ -161,6 +157,62 @@ def test_ui(tmp_path, monkeypatch, player):
             page.reload()
             login()
             assert call("status")["engine"] == a["engine"]
+            click("Система")
+            editor = page.locator("textarea")
+            d = json.loads(editor.input_value())
+            show = d["shows"]["main"]
+            names = [
+                "Музыка фойе",
+                "Звонки",
+                "Трансляция сцены",
+                "Объявления",
+                "Антракт",
+                "Финал",
+            ]
+            show["blocks"] = {
+                str(i): dict(
+                    kind="messages" if i in (1, 3) else "music",
+                    name=n,
+                    tracks=[dict(file=player[2], id=1)],
+                )
+                for i, n in enumerate(names)
+            }
+            show["assignments"] = {"1": dict(music="0", messages="1")}
+            d["routes"] = {
+                "main": [
+                    dict(
+                        block=str(i),
+                        output=c,
+                        effect="DUCK" if i == 0 else "OFF",
+                        gainDb=-6 if i == 2 else 0,
+                        mute=i == 5,
+                    )
+                    for c, pair in enumerate(
+                        [(0, 1), (0, 3), (2, 3), (1, 4), (2,), (4,), (1, 5), (3, 5)], 1
+                    )
+                    for i in pair
+                ]
+            }
+            editor.fill(json.dumps(d))
+            click("Проверить и сохранить JSON")
+            expect(page.locator("#toast")).to_contain_text("Проверено")
+            click("Матрица")
+            expect(page.locator("td")).to_have_count(48)
+            expect(page.locator("#toast")).to_be_hidden(timeout=8500)
+            for width in (1440, 390):
+                page.set_viewport_size({"width": width, "height": 850})
+                assert page.evaluate("document.body.scrollWidth<=window.innerWidth")
+                assert page.locator(".scroll").evaluate(
+                    "el=>el.scrollHeight<=el.clientHeight"
+                )
+                page.screenshot(path=artifacts / f"matrix-{width}.png", full_page=True)
+            click("Система")
+            show["blocks"]["0"]["name"] = "Вступление " * 11
+            editor.fill(json.dumps(d))
+            click("Проверить и сохранить JSON")
+            expect(page.locator("#toast")).to_contain_text("Проверено")
+            click("Матрица")
+            assert page.evaluate("document.body.scrollWidth<=window.innerWidth")
             assert not errors, errors
             browser.close()
     finally:

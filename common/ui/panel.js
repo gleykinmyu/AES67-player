@@ -115,7 +115,7 @@ function matrix(){
  if(!keys.length)return add(body,'p','muted','Добавьте источник в карточке сцены.')
  const layout=add(body,'div','layout'),table=add(add(layout,'div','scroll'),'table'),row=add(add(table,'thead'),'tr')
  add(row,'th','','Выходы ↓')
- keys.forEach(k=>add(add(row,'th'),'span','',s.blocks[k].name))
+ keys.forEach(k=>{const label=add(add(row,'th'),'span','',s.blocks[k].name);label.title=s.blocks[k].name})
  const t=add(table,'tbody')
  doc.outputs.forEach((o,i)=>{
   const tr=add(t,'tr');add(tr,'th','',o.name)
