@@ -6,6 +6,18 @@ button,input,select,textarea{font:inherit;padding:10px 13px;border:1px solid #40
 button{cursor:pointer;font-weight:600;overflow-wrap:anywhere}button:hover,button.on{background:#305051;border-color:#68b5a2}button:active{transform:scale(.98)}button:disabled{opacity:.45;cursor:default}
 #panic,.danger{background:#87352e;color:white;border-color:#b95349}.play{background:#7fe0c1;color:#0d2520;border-color:transparent}.play:hover{background:#a7f4dc}
 #health{margin-right:auto;font-size:13px}#health.ok{color:#7fe0c1}
+#signals{display:flex;gap:5px}
+#signals button{display:grid;text-align:left;gap:2px;font-size:13px;line-height:1.25;padding:6px 10px;min-width:98px}
+#signals small{font-weight:500;font-size:12px;color:inherit}
+[data-tone="ok"]{color:#7fe0c1}
+[data-tone="warn"]{color:#ffcc84}
+[data-tone="bad"]{color:#ff9c90}
+[data-tone="idle"]{color:#b7c9ca}
+[data-detail]:focus{outline:2px solid #7fe0c1;outline-offset:2px}
+@media(max-width:800px){
+ #signals{order:4;width:100%}#signals button{flex:1;min-width:0;padding:6px}
+ #health{order:5;width:100%}#panic{margin-left:auto}
+}
 article,dialog,#login{display:grid;gap:14px;border:1px solid #304345;background:#182628;border-radius:15px;padding:20px;min-width:0;overflow-wrap:anywhere}
 [hidden],dialog:not([open]){display:none!important}dialog,#login{width:min(440px,94vw)}dialog{max-height:92dvh;overflow:auto}dialog::backdrop{background:#050a0cc7}
 #login{margin:14vh auto;padding:32px}label{display:grid;gap:6px;margin:8px 0}input[type=checkbox]{min-height:18px;accent-color:#68d8b1;justify-self:start}

@@ -18,7 +18,12 @@ async function api(path,method='GET',payload){
  return value
 }
 const post=(path,data)=>api(path,'POST',data)
-function loggedOut(){connected=false;ws?.close();dialog.close();$('main').hidden=true;$('#login').hidden=false;csrf=null}
+let retry,expiry
+function loggedOut(){
+ connected=false;clearTimeout(retry);clearTimeout(expiry)
+ ws?.close();ws=null;state={}
+ dialog.close();$('main').hidden=true;$('#login').hidden=false;csrf=null
+}
 async function openPanel(auth){
  csrf=auth.csrf
  const d=await api('draft');active=await api('installation');files=await api('files')
@@ -29,22 +34,67 @@ async function openPanel(auth){
 }
 function listen(){
  if(!connected)return
- ws=new WebSocket('wss://'+location.host+'/ws/v1')
- ws.onopen=()=>ws.send(JSON.stringify({action:'subscribe',channels:['player','meters','health']}))
- ws.onmessage=e=>{state=JSON.parse(e.data);update()}
- ws.onclose=e=>{if(e.code===4401||e.code===4403)return loggedOut();$('#health').textContent='Нет связи';if(connected)setTimeout(listen,1500)}
+ const socket=ws=new WebSocket('wss://'+location.host+'/ws/v1')
+ socket.onopen=()=>socket.send(JSON.stringify({action:'subscribe',channels:['player','meters','health']}))
+ socket.onmessage=e=>{
+  if(socket!==ws)return
+  state=JSON.parse(e.data)
+  clearTimeout(expiry)
+  // A valid Runtime snapshot includes the continuously advancing frame counter.
+  if(!state.error)expiry=setTimeout(()=>{state={stale:true};update()},3000)
+  update()
+ }
+ socket.onclose=e=>{
+  if(socket!==ws)return
+  clearTimeout(expiry)
+  if(e.code===4401||e.code===4403)return loggedOut()
+  state={offline:true};update()
+  if(connected)retry=setTimeout(listen,1500)
+ }
+}
+const signals=[...document.querySelectorAll('[data-signal]')]
+for(const b of signals){
+ b.append(document.createElement('small'))
+ b.onclick=()=>{navigate('Диагностика');$('[data-detail="'+b.dataset.signal+'"]').focus()}
+}
+function signal(key,tone,label,detail){
+ const b=signals.find(x=>x.dataset.signal===key)
+ if(b.dataset.tone!==tone)b.dataset.tone=tone
+ if(b.lastChild.textContent!==label)b.lastChild.textContent=label
+ if(b.title!==detail)b.title=detail
+ if(screen!=='Диагностика')return
+ const card=$('[data-detail="'+key+'"]')
+ if(card.dataset.tone!==tone)card.dataset.tone=tone
+ if(card.lastChild.textContent!==detail)card.lastChild.textContent=detail
+}
+function updateHealth(){
+ const status=$('#health'),local=state.ptp==='disabled',locked=state.ptp==='locked'
+ const missing=state.offline?'Нет связи с панелью':state.stale?'Данные устарели':state.error?'Нет данных движка':!state.engine?'Подключение…':''
+ let text=missing
+ if(missing){
+  signal('engine',state.engine||state.error||state.offline?'bad':state.stale?'warn':'idle',state.stale?'Устарело':state.error||state.offline?'Нет связи':'Ожидание',missing)
+  signal('rtp','idle','Нет данных',missing)
+  signal('ptp','idle','Нет данных',missing)
+ }else{
+  const warning=state.xruns||state.drops||state.fallback||state.degraded||state.checkpointError
+  signal('engine',warning?'warn':'ok',warning?'Проверить':'На связи',
+   'Редакция '+state.revision+' · XRUN '+state.xruns+' · Потери '+state.drops+
+   (state.checkpointError?' · Ошибка сохранения позиции':'')+(state.degraded?' · Неполная конфигурация':'')+(state.fallback?' · Резервная конфигурация':''))
+  signal('rtp','idle',local?'Выкл.':'Нет данных',local?'Выбран локальный выход.':'Передача RTP и приём не проверены. Синхронизация PTP не подтверждает доставку звука.')
+  signal('ptp',local?'idle':locked?'ok':'warn',local?'Выкл.':locked?'Синхронно':'Проверить',
+   local?'Для локального выхода PTP отключён.':locked?'Синхронизация подтверждена движком.':'Синхронизация не подтверждена.')
+  text=state.configSource==='diagnostic'?'Только диагностика · нет конфигурации USB':!state.ready?'Выход не готов':local?'Локальный выход':'Выход готов'
+  if(state.configSource==='internal-backup')text+=' · внутренняя копия, только чтение'
+  if(state.configSource==='usb')text+=' · конфигурация USB'
+ }
+ status.classList.toggle('ok',!missing&&state.ready&&!state.fallback)
+ if(status.textContent!==text)status.textContent=text
 }
 function update(){
- const status=$('#health')
+ updateHealth()
  $('#endtest').hidden=!state.generator
  $('#endtest').textContent='Стоп тест CH'+state.generator
  $('#endtest').onclick=()=>post('generator/stop')
- status.className=state.ready?'ok':''
- status.textContent=state.error?'Нет связи с движком':state.ptp==='disabled'?'Локальный выход · PTP выкл.':state.ready?'PTP синхронизирован':'Выход не готов'
- if(state.configSource==='diagnostic') status.textContent='Только диагностика · нет конфигурации USB'
- if(state.configSource==='internal-backup') status.textContent+=' · внутренняя копия, только чтение'
- if(state.configSource==='usb') status.textContent+=' · конфигурация USB'
- if(state.fallback) status.className=''
  document.querySelectorAll('.meter').forEach((el,i)=>{
   const row=state.outputs?.[i],x=row?.post.peak||0
   el.querySelector('meter').value=Math.max(0,80+20*Math.log10(x))
@@ -897,6 +947,12 @@ function render(){
   })
  }
  if(screen==='Диагностика'){
+  const summary=add(body,'div','grid toolbar')
+  for(const b of signals){
+   const card=add(summary,'article')
+   card.tabIndex=-1;card.dataset.detail=b.dataset.signal
+   add(card,'h2','',b.firstChild.textContent);add(card,'div')
+  }
   const row=add(body,'div','line')
   row.append(button('Проверить готовность',async()=>{
    const report=await post('preflight')

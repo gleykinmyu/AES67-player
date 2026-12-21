@@ -1,14 +1,18 @@
 <!doctype html>
 <html lang="ru">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>AES67 · Звуковой сервер</title><link rel="stylesheet" href="panel.css?studio=4"><script type="module" src="panel.js?studio=4"></script></head>
+<title>AES67 · Звуковой сервер</title><link rel="stylesheet" href="panel.css?studio=5"><script type="module" src="panel.js?studio=5"></script></head>
 <body>
 <div id="toast" role="alert" hidden></div>
 <form id="login" hidden><b class="brand">AES67 / PLAYER</b><h1>Вход в панель</h1>
 <label>Пароль администратора<input name="password" type="password" autocomplete="current-password" required></label>
 <button class="play">Войти</button></form>
 <main hidden>
-<header><b class="brand">AES67 / PLAYER</b><span id="health">Подключение…</span><button class="danger" id="endtest" hidden></button><button id="panic">Стоп всё</button><button id="exit">Выйти</button></header>
+<header><b class="brand">AES67 / PLAYER</b>
+<div id="signals" role="group" aria-label="Открыть диагностику">
+<button data-signal="engine">Движок</button><button data-signal="rtp">AES67</button><button data-signal="ptp">PTP</button>
+</div>
+<span id="health" role="status">Подключение…</span><button class="danger" id="endtest" hidden></button><button id="panic">Стоп всё</button><button id="exit">Выйти</button></header>
 <nav></nav>
 <div class="bar"><span id="revision"></span><button id="cancel">Отменить изменения</button><button id="save">Сохранить черновик</button><button class="play" id="apply">Применить</button></div>
 <section id="body"></section>
