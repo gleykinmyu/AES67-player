@@ -155,3 +155,32 @@ def test_idle_socket(player, tmp_path, monkeypatch):
                 if event["type"] == "websocket.close":
                     break
             assert event["code"] == 4401
+
+
+def test_installation_reset(player, tmp_path, monkeypatch):
+    _, _, h = player
+    password = secrets.token_hex(16)
+    monkeypatch.setenv("PLAYER_PASSWORD", password)
+    origin = "https://localhost:8443"
+    with TestClient(
+        create(), base_url=origin + "/api/v1/", headers={"origin": origin}
+    ) as c:
+        login = c.post("auth/login", json=dict(password=password))
+        c.headers["x-csrf"] = login.json()["csrf"]
+        doc = c.get("draft").json()["document"]
+        doc["shows"]["main"]["name"] = "До сброса"
+        assert c.put("draft?version=0", json=doc).status_code == 200
+        reset = "installation/reset?confirm=true&version=1&revision=1"
+        assert c.post(reset, json=dict(password=password)).status_code == 409
+        assert c.post("apply?version=1").status_code == 200
+        assert c.post(reset, json=dict(password="wrong")).status_code == 403
+        media = (tmp_path / "media" / h).read_bytes()
+        assert c.post(reset, json=dict(password=password)).json() == dict(
+            revision=2, previous=1
+        )
+        assert c.get("installation").json()["shows"]["main"]["name"] != "До сброса"
+        assert (tmp_path / "media" / h).read_bytes() == media
+        restored = c.post("revisions/1/restore?version=2").json()
+        assert restored["document"] == doc
+        assert c.post("apply?version=3").status_code == 200
+        assert c.get("installation").json() == doc

@@ -369,6 +369,25 @@ function render(){
  if(screen==='Система'){
   securityPanel()
   const row=add(body,'div','line')
+  row.append(button('Сбросить инсталляцию',()=>{
+   const shows=Object.values(active.shows).map(s=>s.name).join(', ')
+   if(!$('#save').disabled)return note('Сохраните изменения или отмените черновик')
+   if(!confirm('Остановить воспроизведение и сбросить сцены, маршруты и шоу '+shows+'? Токены будут отозваны. Файлы, параметры устройства и MQTT сохранятся.'))return
+   form('Сброс инсталляции',{password:['Пароль администратора','','password']},async credentials=>{
+    await post('installation/reset?confirm=true&version='+version+'&revision='+revision,credentials)
+    location.reload()
+   })
+  }))
+  row.append(button('Вернуть редакцию',async()=>{
+   const versions=await api('revisions')
+   const choices=Object.fromEntries(versions.filter(x=>x!==revision).map(x=>[x,'Редакция '+x]))
+   if(!Object.keys(choices).length)return note('Нет предыдущих редакций')
+   form('Восстановить в черновик',{id:['Редакция',versions.find(x=>x!==revision),choices]},async v=>{
+    if(!confirm('Заменить текущий черновик? Звук изменится только после применения.'))return
+    await post('revisions/'+v.id+'/restore?version='+version)
+    location.reload()
+   })
+  }))
   add(row,'a','','Скачать конфигурацию').href='/api/v1/backup'
   add(row,'a','','OpenAPI').href='/openapi.json'
   const edit=add(body,'textarea');edit.value=JSON.stringify(doc,null,2);edit.ariaLabel='Документ установки'

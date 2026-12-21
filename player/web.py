@@ -203,6 +203,30 @@ def create():
     def active():
         return service.doc
 
+    @private.post("/installation/reset")
+    def reset_installation(
+        version: int, revision: int, credentials: Credentials, confirm: bool = False
+    ):
+        check(confirm and auth.verify(credentials.password.get_secret_value()))
+        with service.lock:
+            if version != service.draft()["version"] or revision != service.rev:
+                raise Error("CONFLICT", 409)
+            if Document.model_validate(service.draft()["document"]) != service.doc:
+                raise Error("PENDING_DRAFT", 409)
+            previous = service.doc
+            clean = Document(playerId=previous.playerId, nodeId=previous.nodeId)
+            service.save(version, clean)
+            try:
+                result = service.apply(version + 1, True)
+            except Exception:
+                if service.rev == revision:
+                    service.save(version + 1, previous)
+                raise
+            with auth.lock:
+                auth.store({})
+            monitor.record("INSTALLATION_RESET", "ok")
+            return dict(**result, previous=revision)
+
     @private.post("/showfiles/{key}/activate")
     def activate(key: str, scene: int, version: int, confirm: bool = False):
         return service.activate(key, scene, version, confirm)
