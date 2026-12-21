@@ -13,4 +13,4 @@ if [ ! -f "$base/ready" ]; then
   tar -C /usr --exclude=./lib/wsl --exclude=./lib/modules -cf - . | tar -C "$base/root/usr" --skip-old-files -xf -
   touch "$base/ready"
 fi
-exec "$base/root/usr/bin/bwrap" --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp --ro-bind "$base/root/usr" /usr --bind "$PWD" /tmp/bench --chdir /tmp/bench --setenv HOME /tmp --setenv OPENBLAS_NUM_THREADS 1 "$@"
+exec "$base/root/usr/bin/bwrap" --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp --ro-bind "$base/root/usr" /usr --bind "$PWD" /tmp/research/audio-engines --ro-bind "$PWD/../../experiments" /tmp/experiments --chdir /tmp/research/audio-engines --setenv HOME /tmp --setenv OPENBLAS_NUM_THREADS 1 "$@"
