@@ -156,75 +156,126 @@ void decode(const std::string &path, const std::string &mode,
     throw std::runtime_error("DECODE");
 }
 #endif
-Stream::Stream(std::string path, std::string mode) {
-  samples.reserve(24000);
-
-  worker = std::thread([this, path, mode] {
-    try {
-      do {
-        uint64_t offset = 0, version = epoch;
-        eof = false;
-        decode(path, mode, [&](const float *p, int n) {
-          while (n && !stop) {
-            if (samples.size() < 24000 && !ready) {
-              int take = std::min<int>(n, 24000 - samples.size());
-              samples.insert(samples.end(), p, p + take);
-              offset += take;
-              p += take;
-              n -= take;
-              if (samples.size() == 24000)
-                ready = true;
-            } else {
-              if (epoch != version)
-                return false;
-              int take = std::min(n, 480);
-              if (offset + take > requested && offset + take > 24000) {
-                Chunk chunk{version, offset, take};
-                std::copy_n(p, take, chunk.data);
-                while (!ring.push(chunk)) {
-                  if (stop || epoch != version)
-                    return false;
-                  std::this_thread::sleep_for(2ms);
-                }
-              }
-              offset += take;
-              p += take;
-              n -= take;
-            }
-          }
-          return !stop.load();
-        });
-        if (!ready) {
-          ready = true;
-          return;
-        }
-        if (stop)
-          return;
-        eof = true;
-        while (!stop && epoch == version)
-          std::this_thread::sleep_for(5ms);
-      } while (!stop);
-    } catch (...) {
-      failed = true;
-      ready = true;
-    }
-  });
-  while (!ready)
+Stream::Stream(std::string path, std::string mode)
+    : Stream([path, mode](const SampleSink &sink) { decode(path, mode, sink); },
+             5s) {}
+Stream::Stream(std::function<void(const SampleSink &)> reader,
+               std::chrono::milliseconds deadline) {
+  static std::atomic<int> workers{};
+  if (workers.fetch_add(1) >= 64) {
+    --workers;
+    throw std::runtime_error("STREAM_LIMIT");
+  }
+  try {
+    worker = std::thread([state = w, reader = std::move(reader)] {
+      state->pump(reader);
+      --workers;
+      state->done = true;
+    });
+  } catch (...) {
+    --workers;
+    throw;
+  }
+  auto end = std::chrono::steady_clock::now() + deadline;
+  while (!w->ready && std::chrono::steady_clock::now() < end)
     std::this_thread::sleep_for(1ms);
+  if (!w->ready || w->failed) {
+    cancel();
+    throw std::runtime_error(w->ready ? "DECODE" : "READ_TIMEOUT");
+  }
+  samples = std::move(w->prefix);
+}
+void Stream::cancel() {
+  w->stop = true;
+  if (!worker.joinable())
+    return;
+  // The reader owns its entire state even if removable storage stops
+  // responding.
+  if (w->done)
+    worker.join();
+  else
+    worker.detach();
+}
+void Stream::Worker::pump(
+    const std::function<void(const SampleSink &)> &decodeNext) {
+  try {
+    prefix.reserve(24000);
+    do {
+      uint64_t offset = 0, version = epoch;
+      eof = false;
+      Chunk chunk{version, 0, 0};
+      auto flush = [&] {
+        if (chunk.count && offset > requested && offset > 24000) {
+          while (!ring.push(chunk)) {
+            if (stop || epoch != version)
+              return false;
+            std::this_thread::sleep_for(2ms);
+          }
+          available = offset;
+        }
+        chunk.count = 0;
+        return true;
+      };
+      decodeNext([&](const float *p, int n) {
+        while (n && !stop) {
+          if (!ready && prefix.size() < 24000) {
+            int take = std::min<int>(n, 24000 - prefix.size());
+            prefix.insert(prefix.end(), p, p + take);
+            offset += take;
+            p += take;
+            n -= take;
+            if (prefix.size() == 24000)
+              ready = true;
+          } else {
+            if (epoch != version)
+              return false;
+            if (!chunk.count)
+              chunk.start = offset;
+            int take = std::min(n, 480 - chunk.count);
+            std::copy_n(p, take, chunk.data + chunk.count);
+            offset += take;
+            chunk.count += take;
+            if (chunk.count == 480 && !flush())
+              return false;
+            p += take;
+            n -= take;
+          }
+        }
+        return !stop.load();
+      });
+      if (!ready) {
+        ready = true;
+        return;
+      }
+      if (stop)
+        return;
+      if (epoch != version || !flush())
+        continue;
+      eof = true;
+      while (!stop && epoch == version)
+        std::this_thread::sleep_for(5ms);
+    } while (!stop);
+  } catch (...) {
+    failed = true;
+    ready = true;
+  }
 }
 bool Stream::read(uint64_t i, float &v) {
-  if (i < requested)
-    ++epoch;
-  requested = i;
+  if (i < w->requested) {
+    w->available = 0;
+    w->eof = false;
+    ++w->epoch;
+  }
+  w->requested = i;
   if (i < samples.size())
     return Source::read(i, v);
   for (int k = 0; k < 201; k++) {
-    if (current.epoch == epoch && i >= current.start &&
+    if (current.epoch == w->epoch && i >= current.start &&
         i < current.start + current.count) {
       v = current.data[i - current.start];
       return true;
     }
-    if (!ring.pop(current))
+    if (!w->ring.pop(current))
       break;
   }
   return false;

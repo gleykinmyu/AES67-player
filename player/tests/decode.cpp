@@ -9,14 +9,15 @@ int main(int argc, char **argv) {
   });
   assert(pcm.size() == 144000);
   player::Stream stream(argv[1], "mix");
-  for (int i = 0; i < pcm.size(); i++) {
-    float x;
-    int tries = 0;
-    while (!stream.read(i, x)) {
-      assert(++tries < 500);
-      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  for (int start : {0, 17000, 0})
+    for (int i = start; i < pcm.size(); i++) {
+      float x;
+      int tries = 0;
+      while (!stream.read(i, x)) {
+        assert(++tries < 500);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      }
+      assert(x == pcm[i]);
     }
-    assert(x == pcm[i]);
-  }
   std::cout << "PASS stream boundary " << pcm.size() << " frames\n";
 }

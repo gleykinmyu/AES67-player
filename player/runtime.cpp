@@ -233,12 +233,20 @@ struct Controller {
         continue;
       }
       auto &t = b.tracks.at(v.track);
+      uint64_t start = 0, total = 0;
+      for (int j = 0; j < b.tracks.size(); ++j) {
+        if (j == v.track)
+          start = total;
+        total += j == v.track && v.pinned ? v.length : b.tracks[j].length;
+      }
       auto j = level(current.levels[i]);
       j.update({{"status", !v.playing ? "stopped"
                            : v.paused ? "paused"
                                       : "playing"},
                 {"track", v.playing ? t.id : 0},
                 {"position", v.pos / 48000.},
+                {"playlistPosition", (start + v.pos) / 48000.},
+                {"playlistDuration", total / 48000.},
                 {"duration", (v.pinned ? v.length : t.length) / 48000.},
                 {"pendingReplacement", v.pinned != nullptr},
                 {"previousMedia", v.pinned ? v.pinned->path : ""},

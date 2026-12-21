@@ -100,7 +100,7 @@ prepare(const J &j, const Program *existing = nullptr, bool partial = false) {
         } else if (a.value("stream", false)) {
           require(++streams <= 32, "STREAM_LIMIT");
           auto stream = std::make_shared<Stream>(path, mode);
-          require(!stream->failed && !stream->samples.empty(), "DECODE");
+          require(!stream->samples.empty(), "DECODE");
           length = a.at("frames");
           require(length && length <= uint64_t(48000) * 86400 * 30, "DURATION");
           source = stream;

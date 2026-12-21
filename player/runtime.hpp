@@ -89,7 +89,7 @@ struct Voice {
   bool playing = false, paused = false;
   int track = 0, delay = 0;
   uint64_t pos = 0, id = 0;
-  audio::Ramp fade;
+  audio::Ramp fade, supply;
   bool started = false, changing = false;
   Command next{};
   uint64_t nextId = 0;
@@ -423,6 +423,13 @@ struct Runtime {
       auto &t = b.tracks[v.track];
       auto source = v.pinned ? v.pinned : t.source.get();
       auto length = v.pinned ? v.length : t.length;
+      if (!b.speech) {
+        auto remaining = source->buffered(v.pos);
+        if (remaining <= 480 && v.pos + remaining < length)
+          v.supply.set(0, static_cast<int>(remaining));
+        else if (remaining > 480 || v.pos + remaining >= length)
+          v.supply.set(1, 480);
+      }
       if (!source->read(v.pos, x)) {
         if (++v.missing >= 96000) {
           emit(Failed, v.id, i, v.track);
@@ -435,7 +442,8 @@ struct Runtime {
         emit(Started, v.id, i, v.track);
         v.started = true;
       }
-      x = audio::clean(x * (v.pinned ? v.gain : t.gain) * v.fade.next());
+      x = audio::clean(x * (v.pinned ? v.gain : t.gain) * v.fade.next() *
+                       v.supply.next());
       if (++v.pos == length) {
         if (v.changing) {
           v.fade.set(0, 0);
