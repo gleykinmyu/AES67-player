@@ -48,7 +48,7 @@ void Output::finish(int n) {
   }
   post.update(wet.data(), n);
 }
-void Engine::mix(int n) {
+void Engine::mix(int n, const std::array<float, Max> *duck) {
   for (auto &o : outputs)
     std::fill_n(o.sum.data(), n, 0);
   for (auto &b : buses) {
@@ -59,7 +59,8 @@ void Engine::mix(int n) {
   for (auto &r : routes)
     for (int i = 0; i < n; i++)
       outputs[r.out].sum[i] +=
-          buses[r.bus].data[i] * r.gain.next() * r.duck.next();
+          buses[r.bus].data[i] * r.gain.next() *
+          (duck ? duck[&r - routes.data()][i] : r.duck.next());
   for (size_t c = 0; c < outputs.size(); c++) {
     auto &o = outputs[c];
     o.finish(n);

@@ -1,0 +1,366 @@
+#pragma once
+#include "media.hpp"
+#include <string>
+#include <variant>
+namespace player {
+struct Track {
+  int id;
+  std::shared_ptr<Source> source;
+  uint64_t length;
+  float gain = 1;
+};
+struct Block {
+  std::string id, signature;
+  bool speech = false, loop = false;
+  int in = 480, out = 4800, wait = 0;
+  std::vector<Track> tracks;
+  float gain = 1;
+  bool mute = false;
+};
+struct Link {
+  int bus, out;
+  uint64_t triggers = 0;
+  float depth = .1f, gain = 1;
+  bool mute = false;
+  int attack = 9600, hold = 14400, release = 72000;
+};
+struct Level {
+  float gain = 1;
+  bool mute = false, bypass = false;
+  float ceiling = .89125094f;
+};
+struct Program {
+  std::vector<Block> blocks;
+  std::vector<Link> links;
+  std::array<Level, 8> outputs;
+  uint64_t revision = 0;
+};
+enum Action {
+  Play,
+  Random,
+  Pause,
+  Resume,
+  Stop,
+  Restart,
+  Shuffle,
+  Seek,
+  Gain,
+  Mute
+};
+struct Command {
+  int slot;
+  Action op;
+  int track = 0;
+  uint64_t position = 0;
+  float level = 1;
+};
+struct Swap {
+  Program *next;
+};
+struct Task {
+  uint64_t frame, revision, id;
+  std::variant<Command, Swap> payload;
+};
+enum EventType {
+  Applied,
+  Rejected,
+  Ignored,
+  Started,
+  Finished,
+  Stopped,
+  Interrupted,
+  Failed,
+  Cancelled
+};
+struct Event {
+  uint64_t frame, id;
+  int slot, track;
+  EventType type;
+  uint64_t seq;
+};
+struct Voice {
+  bool playing = false, paused = false;
+  int track = 0, delay = 0;
+  uint64_t pos = 0, id = 0;
+  audio::Ramp fade;
+  bool changing = false;
+  Command next{};
+  uint64_t nextId = 0;
+  int missing = 0;
+};
+struct Snapshot {
+  uint64_t frame = 0, revision = 0, seq = 0;
+  std::array<Voice, 64> voices;
+  std::array<Level, 72> levels;
+  std::array<audio::Meter, 64> buses;
+  std::array<audio::Meter, 8> pre, post;
+  std::array<float, 8> reduction;
+  std::array<uint64_t, 8> guards;
+};
+struct Runtime {
+  audio::Engine engine;
+  audio::Queue<Task> commands{1024};
+  audio::Queue<Event> events{2048};
+  audio::Queue<Snapshot> images{16};
+  std::atomic<bool> emergency = false;
+  Program *program = nullptr;
+  Snapshot state{};
+  std::array<int, 256> hold{};
+  std::array<Task, 1024> pending{};
+  size_t used = 0;
+  void emit(EventType type, uint64_t id, int slot = -1, int track = -1) {
+    events.push({state.frame, id, slot, track, type, ++state.seq});
+  }
+  void configure(Program *p) {
+    auto old = state.voices;
+    auto prev = state.levels;
+    state.voices = {};
+    hold = {};
+    auto routes = std::array<audio::Route, 256>{};
+    std::copy(engine.routes.begin(), engine.routes.end(), routes.begin());
+    engine.routes.clear();
+    std::array<int, 64> mapping;
+    mapping.fill(-1);
+    for (int i = 0; i < p->blocks.size(); i++) {
+      auto &b = p->blocks[i];
+      state.levels[i] = {b.gain, b.mute};
+      if (program)
+        for (int j = 0; j < program->blocks.size(); j++) {
+          auto &a = program->blocks[j];
+          if (a.id == b.id && a.signature == b.signature) {
+            mapping[i] = j;
+            state.voices[i] = old[j];
+            if (a.gain == b.gain && a.mute == b.mute)
+              state.levels[i] = prev[j];
+            break;
+          }
+        }
+      auto &l = state.levels[i];
+      engine.buses[i].gain.set(l.mute ? 0 : l.gain, program ? 240 : 0);
+    }
+    for (auto &r : p->links) {
+      audio::Route link{r.bus, r.out};
+      link.gain.set(0, 0);
+      if (program)
+        for (int j = 0; j < program->links.size(); j++)
+          if (routes[j].bus == mapping[r.bus] && routes[j].out == r.out) {
+            link.gain = routes[j].gain;
+            link.duck = routes[j].duck;
+            break;
+          }
+      link.gain.set(r.mute ? 0 : r.gain, program ? 240 : 0);
+      engine.routes.push_back(link);
+    }
+    for (int c = 0; c < 8; c++) {
+      auto &l = p->outputs[c];
+      auto &o = engine.outputs[c];
+      state.levels[c + 64] = l;
+      o.gain.set(l.mute ? 0 : l.gain, program ? 240 : 0);
+      o.ceiling = l.ceiling;
+      o.bypass = l.bypass;
+    }
+    program = p;
+    state.revision = p->revision;
+  }
+  void launch(Command cmd, uint64_t id) {
+    int i = cmd.slot;
+    auto &v = state.voices[i];
+    auto &b = program->blocks[i];
+    if (cmd.op == Stop) {
+      v = {};
+      return;
+    }
+    if (cmd.op == Pause) {
+      v.paused = true;
+      v.changing = false;
+      return;
+    }
+    bool replacing = v.playing;
+    v = {};
+    v.playing = true;
+    v.track = cmd.track;
+    v.pos = cmd.position;
+    v.id = id;
+    v.delay = replacing ? 0 : b.wait;
+    v.fade.set(0, 0);
+    v.fade.set(1, b.in);
+  }
+  void apply(Task t) {
+    if (auto s = std::get_if<Swap>(&t.payload)) {
+      configure(s->next);
+      emit(Applied, t.id);
+      return;
+    }
+    auto cmd = std::get<Command>(t.payload);
+    int i = cmd.slot;
+    if (!program || t.revision != state.revision || i < 0 || i >= 72 ||
+        (i >= program->blocks.size() && i < 64)) {
+      emit(Rejected, t.id);
+      return;
+    }
+    if (cmd.op == Gain || cmd.op == Mute) {
+      auto &l = state.levels[i];
+      if (cmd.op == Gain)
+        l.gain = cmd.level;
+      else
+        l.mute = cmd.level;
+      (i >= 64 ? engine.outputs[i - 64].gain : engine.buses[i].gain)
+          .set(l.mute ? 0 : l.gain, 240);
+      emit(Applied, t.id, i);
+      return;
+    }
+    if (i >= 64) {
+      emit(Rejected, t.id);
+      return;
+    }
+    auto &v = state.voices[i];
+    auto &b = program->blocks[i];
+    if (cmd.track < 0 || cmd.track >= b.tracks.size() ||
+        cmd.position >= b.tracks[cmd.track].length) {
+      emit(Rejected, t.id, i);
+      return;
+    }
+    if ((cmd.op == Pause && (!v.playing || v.paused)) ||
+        (cmd.op == Resume && !v.paused) || (cmd.op == Stop && !v.playing) ||
+        ((cmd.op == Play || cmd.op == Random) && v.playing && !v.paused &&
+         (!b.speech || (v.changing ? v.next.track : v.track) == cmd.track))) {
+      emit(Ignored, t.id, i);
+      return;
+    }
+    if (!v.playing) {
+      int all = 0, music = 0;
+      for (int j = 0; j < program->blocks.size(); ++j)
+        if (state.voices[j].playing) {
+          all++;
+          music += !program->blocks[j].speech;
+        }
+      if (all >= 32 || (!b.speech && music >= 24)) {
+        emit(Rejected, t.id, i);
+        return;
+      }
+    }
+    emit(Applied, t.id, i);
+    if (cmd.op == Resume) {
+      v.paused = false;
+      v.fade.set(1, b.in);
+      return;
+    }
+    if (v.playing && !v.paused) {
+      v.next = cmd;
+      v.nextId = t.id;
+      v.changing = true;
+      v.fade.set(0, b.out);
+    } else
+      launch(cmd, t.id);
+  }
+  void sample(int f) {
+    uint64_t triggers = 0;
+    for (int i = 0; i < program->blocks.size(); i++) {
+      auto &b = program->blocks[i];
+      auto &v = state.voices[i];
+      auto &x = engine.buses[i].data[f];
+      x = 0;
+      if (v.changing && (!v.fade.left || v.delay)) {
+        if (v.next.op != Pause)
+          emit(v.next.op == Stop ? Stopped : Interrupted, v.id, i, v.track);
+        launch(v.next, v.nextId);
+      }
+      if (!v.playing || v.paused)
+        continue;
+      if (b.speech)
+        triggers |= uint64_t(1) << i;
+      if (v.delay) {
+        --v.delay;
+        continue;
+      }
+      auto &t = b.tracks[v.track];
+      if (!t.source->read(v.pos, x)) {
+        if (++v.missing >= 96000) {
+          emit(Failed, v.id, i, v.track);
+          v = {};
+        }
+        continue;
+      }
+      v.missing = 0;
+      if (v.id && v.fade.value == 0 && !v.changing)
+        emit(Started, v.id, i, v.track);
+      x = audio::clean(x * t.gain * v.fade.next());
+      if (++v.pos == t.length) {
+        if (v.changing) {
+          v.fade.set(0, 0);
+          continue;
+        }
+        if (!b.speech && (v.track + 1 < b.tracks.size() || b.loop)) {
+          v.track = (v.track + 1) % b.tracks.size();
+          v.pos = 0;
+        } else {
+          emit(Finished, v.id, i, v.track);
+          v = {};
+        }
+      }
+    }
+    for (int j = 0; j < program->links.size(); j++) {
+      auto &r = program->links[j];
+      auto &a = engine.routes[j];
+      if (r.triggers & triggers) {
+        a.duck.set(r.depth, r.attack);
+        hold[j] = r.hold;
+      } else if (hold[j])
+        --hold[j];
+      else
+        a.duck.set(1, r.release);
+    }
+  }
+  void render(int n) {
+    Task task;
+    if (emergency.exchange(false)) {
+      for (size_t i = 0; i < used; i++)
+        emit(Cancelled, pending[i].id);
+      used = 0;
+      for (int i = 0; i < 1024 && commands.pop(task); i++)
+        emit(Cancelled, task.id);
+      state.voices = {};
+    }
+    for (int i = 0; i < 64 && commands.pop(task); i++) {
+      if (used == pending.size()) {
+        emit(Rejected, task.id);
+        continue;
+      }
+      pending[used++] = task;
+      std::push_heap(pending.begin(), pending.begin() + used, later);
+    }
+    int ops = 0;
+    for (auto &b : engine.buses)
+      std::fill_n(b.data.data(), n, 0);
+    for (int f = 0; f < n; f++, state.frame++) {
+      while (used && pending[0].frame <= state.frame && ops < 64) {
+        std::pop_heap(pending.begin(), pending.begin() + used, later);
+        auto &t = pending[--used];
+        if (++ops > 32)
+          emit(Rejected, t.id);
+        else
+          apply(t);
+      }
+      if (program)
+        sample(f);
+      for (int j = 0; j < engine.routes.size(); j++)
+        duck[j][f] = engine.routes[j].duck.next();
+    }
+    engine.mix(n, duck.data());
+    for (int j = 0; j < 8; j++) {
+      auto &o = engine.outputs[j];
+      state.pre[j] = o.pre;
+      state.post[j] = o.post;
+      state.guards[j] = o.guard;
+      state.reduction[j] = o.reduction;
+    }
+    for (int j = 0; j < 64; j++)
+      state.buses[j] = engine.buses[j].meter;
+    images.push(state);
+  }
+  std::vector<std::array<float, audio::Max>> duck{256};
+  static bool later(const Task &a, const Task &b) {
+    return a.frame == b.frame ? a.id > b.id : a.frame > b.frame;
+  }
+};
+} // namespace player

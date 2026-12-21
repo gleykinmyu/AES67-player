@@ -1,0 +1,213 @@
+#include "media.hpp"
+#include <chrono>
+#include <cstdio>
+#include <stdexcept>
+#ifdef __linux__
+extern "C" {
+#include <libavcodec/avcodec.h>
+#include <libavformat/avformat.h>
+#include <libswresample/swresample.h>
+}
+#endif
+namespace player {
+using namespace std::chrono_literals;
+#ifdef __linux__
+struct Decoder {
+  AVFormatContext *format = nullptr;
+  AVCodecContext *codec = nullptr;
+  SwrContext *swr = nullptr;
+  AVFrame *frame = av_frame_alloc();
+  AVPacket *packet = av_packet_alloc();
+  ~Decoder() {
+    av_frame_free(&frame);
+    av_packet_free(&packet);
+    swr_free(&swr);
+    avcodec_free_context(&codec);
+    avformat_close_input(&format);
+  }
+};
+static void check(int code) {
+  if (code < 0)
+    throw std::runtime_error("DECODE");
+}
+void decode(const std::string &path, const std::string &mode,
+            const SampleSink &send) {
+  Decoder d;
+  AVDictionary *options = nullptr;
+  av_dict_set(&options, "protocol_whitelist", "file", 0);
+  av_dict_set(&options, "format_whitelist", "wav,mp3,flac,aac,mov,ogg,aiff", 0);
+  int rc = avformat_open_input(&d.format, path.c_str(), nullptr, &options);
+  av_dict_free(&options);
+  check(rc);
+  check(avformat_find_stream_info(d.format, nullptr));
+  const AVCodec *decoder = nullptr;
+  int index =
+      av_find_best_stream(d.format, AVMEDIA_TYPE_AUDIO, -1, -1, &decoder, 0);
+  check(index);
+  auto c = d.codec = avcodec_alloc_context3(decoder);
+  if (!c || !d.frame || !d.packet)
+    throw std::bad_alloc();
+  check(avcodec_parameters_to_context(c, d.format->streams[index]->codecpar));
+  check(avcodec_open2(c, decoder, nullptr));
+  int channels = c->ch_layout.nb_channels;
+  if (channels < 1 || channels > 2 || c->sample_rate < 8000)
+    throw std::runtime_error("FORMAT");
+  AVChannelLayout mono = AV_CHANNEL_LAYOUT_MONO;
+  check(swr_alloc_set_opts2(&d.swr, &mono, AV_SAMPLE_FMT_FLT, 48000,
+                            &c->ch_layout, c->sample_fmt, c->sample_rate, 0,
+                            nullptr));
+  double w = mode == "equal" ? .7071067811865476 : .5;
+  double matrix[] = {channels == 1 || mode == "left" ? 1.
+                     : mode == "right"               ? 0.
+                                                     : w,
+                     mode == "right"  ? 1.
+                     : mode == "left" ? 0.
+                                      : w};
+  check(swr_set_matrix(d.swr, matrix, channels));
+  check(swr_init(d.swr));
+  std::vector<float> buffer;
+  auto convert = [&](AVFrame *f) {
+    int n = f ? f->nb_samples : 0;
+    int cap = swr_get_out_samples(d.swr, n);
+    check(cap);
+    buffer.resize(cap + 64);
+    auto out = reinterpret_cast<uint8_t *>(buffer.data());
+    int got = swr_convert(d.swr, &out, buffer.size(),
+                          f ? (const uint8_t **)f->extended_data : nullptr, n);
+    check(got);
+    return got && !send(buffer.data(), got) ? -1 : got;
+  };
+  auto receive = [&](AVPacket *p) {
+    check(avcodec_send_packet(c, p));
+    for (;;) {
+      int r = avcodec_receive_frame(c, d.frame);
+      if (r == AVERROR(EAGAIN) || r == AVERROR_EOF)
+        return true;
+      check(r);
+      if (convert(d.frame) < 0)
+        return false;
+      av_frame_unref(d.frame);
+    }
+  };
+  while ((rc = av_read_frame(d.format, d.packet)) >= 0) {
+    if (d.packet->stream_index == index && !receive(d.packet))
+      return;
+    av_packet_unref(d.packet);
+  }
+  if (rc != AVERROR_EOF)
+    check(rc);
+  if (receive(nullptr))
+    while (convert(nullptr) > 0) {
+    }
+}
+#else
+void decode(const std::string &path, const std::string &mode,
+            const SampleSink &send) {
+  if (path.find_first_not_of("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLM"
+                             "NOPQRSTUVWXYZ/_.-") != std::string::npos ||
+      path.starts_with("-"))
+    throw std::runtime_error("PATH");
+  std::string filter = mode == "left"    ? "c0"
+                       : mode == "right" ? "c1"
+                       : mode == "equal" ? "0.70710678*c0+0.70710678*c1"
+                                         : "0.5*c0+0.5*c1";
+  std::string cmd =
+      "ffmpeg -nostdin -loglevel error -protocol_whitelist file "
+      "-format_whitelist wav,mp3,flac,aac,mov,ogg,aiff -i " +
+      path + " -vn -af aformat=channel_layouts=stereo,pan=mono|c0=" + filter +
+      " -ar 48000 -f f32le -";
+  cmd.replace(cmd.find("aformat"), 7, "\"aformat");
+  cmd.insert(cmd.find(" -ar"), "\"");
+  auto pipe = _popen(cmd.c_str(), "rb");
+  if (!pipe)
+    throw std::runtime_error("FFMPEG");
+  float data[4096];
+  bool ok = true;
+  try {
+    while (auto n = fread(data, 4, 4096, pipe))
+      if (!send(data, n)) {
+        ok = false;
+        break;
+      }
+  } catch (...) {
+    _pclose(pipe);
+    throw;
+  }
+  if (_pclose(pipe) && ok)
+    throw std::runtime_error("DECODE");
+}
+#endif
+Stream::Stream(std::string path, std::string mode) {
+  samples.reserve(24000);
+
+  worker = std::thread([this, path, mode] {
+    try {
+      do {
+        uint64_t offset = 0, version = epoch;
+        eof = false;
+        decode(path, mode, [&](const float *p, int n) {
+          while (n && !stop) {
+            if (samples.size() < 24000 && !ready) {
+              int take = std::min<int>(n, 24000 - samples.size());
+              samples.insert(samples.end(), p, p + take);
+              offset += take;
+              p += take;
+              n -= take;
+              if (samples.size() == 24000)
+                ready = true;
+            } else {
+              if (epoch != version)
+                return false;
+              int take = std::min(n, 480);
+              if (offset + take > requested && offset + take > 24000) {
+                Chunk chunk{version, offset, take};
+                std::copy_n(p, take, chunk.data);
+                while (!ring.push(chunk)) {
+                  if (stop || epoch != version)
+                    return false;
+                  std::this_thread::sleep_for(2ms);
+                }
+              }
+              offset += take;
+              p += take;
+              n -= take;
+            }
+          }
+          return !stop.load();
+        });
+        if (!ready) {
+          ready = true;
+          return;
+        }
+        if (stop)
+          return;
+        eof = true;
+        while (!stop && epoch == version)
+          std::this_thread::sleep_for(5ms);
+      } while (!stop);
+    } catch (...) {
+      failed = true;
+      ready = true;
+    }
+  });
+  while (!ready)
+    std::this_thread::sleep_for(1ms);
+}
+bool Stream::read(uint64_t i, float &v) {
+  if (i < requested)
+    ++epoch;
+  requested = i;
+  if (i < samples.size())
+    return Source::read(i, v);
+  for (int k = 0; k < 201; k++) {
+    if (current.epoch == epoch && i >= current.start &&
+        i < current.start + current.count) {
+      v = current.data[i - current.start];
+      return true;
+    }
+    if (!ring.pop(current))
+      break;
+  }
+  return false;
+}
+} // namespace player

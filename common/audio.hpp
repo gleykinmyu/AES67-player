@@ -65,6 +65,6 @@ struct Engine {
       : buses(sources), outputs(channels), pcm(Max * channels * 3) {
     routes.reserve(links);
   }
-  void mix(int n);
+  void mix(int n, const std::array<float, Max> *duck = nullptr);
 };
 } // namespace audio

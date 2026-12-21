@@ -1,0 +1,83 @@
+#include "runtime.hpp"
+#include <cassert>
+#include <iostream>
+using namespace player;
+int main() {
+  auto source = std::make_shared<Source>();
+  source->samples.resize(4800, .125f);
+  Program p;
+  p.revision = 8;
+  Block b;
+  b.id = "music";
+  b.in = 0;
+  b.out = 5;
+  b.loop = true;
+  b.tracks = {{1, source, 4800}, {2, source, 4800}};
+  p.blocks.push_back(b);
+  b.id = "speech";
+  b.speech = true;
+  b.wait = 20;
+  p.blocks.push_back(b);
+  p.links = {{0, 0, 2, .1f, 1, false, 20, 10, 30}, {0, 1}, {1, 0}};
+  auto ptr = std::make_unique<Runtime>();
+  auto &r = *ptr;
+  r.configure(&p);
+  int id = 0;
+  auto run = [&](Command cmd, int n = 10, int delay = 0) {
+    assert(r.commands.push({r.state.frame + delay, 8, uint64_t(++id), cmd}));
+    r.render(n);
+  };
+  run({0, Play}, 10, 4);
+  assert(r.state.voices[0].pos == 6);
+  run({1, Play}, 20);
+  assert(r.engine.routes[0].duck.value == .1f &&
+         r.engine.routes[1].duck.value == 1);
+  assert(r.state.voices[1].pos == 0);
+  run({1, Play});
+  assert(r.state.voices[1].pos == 10);
+  for (int k = 0; k < 1000; k++) {
+    int t = (k + 1) % 2;
+    run({1, Play, t});
+    auto &v = r.state.voices[1];
+    assert(v.track == t && v.pos == 5 && r.engine.routes[0].duck.value == .1f);
+    Event e;
+    while (r.events.pop(e)) {
+    }
+  }
+  run({1, Stop}, 100);
+  assert(r.engine.routes[0].duck.value == 1);
+  for (auto op : {Play, Random, Pause, Resume, Stop, Restart, Shuffle})
+    for (int from = 0; from < 3; from++) {
+      auto &v = r.state.voices[0];
+      v = {};
+      v.playing = from != 0;
+      v.paused = from == 1;
+      v.pos = 123;
+      run({0, op, 0, uint64_t(op == Random || op == Shuffle ? 300 : 0)});
+      if (op == Stop || (!from && (op == Resume || op == Pause)))
+        assert(!v.playing);
+      else if (op == Pause)
+        assert(v.paused);
+      else {
+        assert(v.playing && !v.paused);
+        if (op == Resume && from == 1)
+          assert(v.pos == 133);
+        if (op == Play && from == 1)
+          assert(v.pos == 10);
+        if (op == Random && from != 2)
+          assert(v.pos == 310);
+      }
+    }
+  run({0, Seek, 0, 4799}, 7);
+  assert(r.state.voices[0].track == 1 && r.state.voices[0].pos == 1);
+  assert(r.commands.push({0, 7, 99, Command{0, Stop}}));
+  r.render(10);
+  assert(r.state.voices[0].playing);
+  for (int i = 0; i < 1024; i++)
+    assert(r.commands.push({999999, 8, 1, Command{1, Play}}));
+  assert(!r.commands.push({}));
+  r.emergency = true;
+  r.render(240);
+  assert(!r.used && !r.state.voices[0].playing && !r.commands.size());
+  std::cout << "PASS commands, timing, duck, replacement, overflow\n";
+}
