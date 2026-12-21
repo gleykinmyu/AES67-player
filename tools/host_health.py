@@ -1,23 +1,31 @@
 """Read-only external check for an existing player, with no Docker subprocess."""
 import argparse
+import http.client
 import json
 from pathlib import Path
+import ssl
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 
-def check(panel,opener,alsa):
+def transport(opener,alsa):
     result={}
     try:
         with opener.open('http://127.0.0.1:18067/api/ptp/status',timeout=2) as response:
             result['ptp']=json.load(response)['status']
-    except (OSError,ValueError,TypeError,KeyError):
+    except (OSError,ValueError,TypeError,KeyError,http.client.HTTPException):
         result['ptp']='unavailable'
     try:
         result['alsa']=alsa.read_text().split()[1]
     except (OSError,IndexError):
         result['alsa']='unavailable'
+    return result
+
+
+def check(panel,opener,alsa):
+    result=transport(opener,alsa)
     try:
         with opener.open(panel,timeout=2) as response:
             result['panel']=response.status
@@ -39,17 +47,46 @@ def check(panel,opener,alsa):
     return result
 
 
+def check_v1(panel, context, opener, alsa):
+    # A single TLS connection, no credentials, no redirects and no Docker API.
+    result = dict(transport(opener, alsa), profile='v1', panel=0, api=0)
+    conn = http.client.HTTPSConnection(panel.hostname, panel.port, timeout=2, context=context)
+    try:
+        conn.request('GET', '/')
+        response = conn.getresponse()
+        response.read()
+        result['panel'] = response.status
+        if response.status == 200:
+            conn.request('GET', '/api/v1/state')
+            response = conn.getresponse()
+            result['api'] = response.status
+            response.read()
+    except (OSError, http.client.HTTPException):
+        result['api'] = 0
+    finally:
+        conn.close()
+    result['ready'] = (result['ptp'] == 'locked' and result['alsa'] == 'RUNNING'
+                       and result['panel'] == 200 and result['api'] == 401)
+    return result
+
+
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('panel',help='local HTTP endpoint of the published panel')
     parser.add_argument('--watch',action='store_true')
+    parser.add_argument('--v1-ca', help='Trusted certificate for the v1 HTTPS endpoint')
     args=parser.parse_args()
+    if args.v1_ca:
+        panel = urllib.parse.urlsplit(args.panel)
+        if panel.scheme != 'https' or not panel.hostname or panel.username is not None:
+            parser.error('v1 requires an HTTPS origin without credentials')
+        context = ssl.create_default_context(cafile=args.v1_ca)
     opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
     path=Path('/proc/asound/RAVENNA/pcm0p/sub0/status')
     last=None
     next_log=0
     while True:
-        status=check(args.panel,opener,path)
+        status=(check_v1(panel,context,opener,path) if args.v1_ca else check(args.panel,opener,path))
         if last!=status or time.monotonic()>=next_log:
             print(json.dumps({**status,'time':time.time()}),flush=True)
             next_log=time.monotonic()+300

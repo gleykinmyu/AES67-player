@@ -23,6 +23,16 @@ live=("${compose[@]}" -f player/live.yaml)
 require_window() {
   [[ ${WINDOW_CONFIRMED:-} == yes ]] || { echo "Требуется согласованное окно переключения" >&2; exit 2; }
 }
+profile=/usr/local/sbin/aes67-panel-profile
+panel_profile() {
+  if [[ -x $profile ]];then
+    if [[ $EUID == 0 ]];then "$profile" "$1";else sudo -n "$profile" "$1";fi
+  fi
+}
+restore_panel() {
+  "${original[@]}" up -d --no-deps --no-build --pull never control
+  panel_profile legacy
+}
 case "${1:-help}" in
  check)
   uname -mrv; df -h .; docker compose version
@@ -64,7 +74,7 @@ case "${1:-help}" in
   fi
   systemctl daemon-reload
   systemctl enable --now player-agent.service;;
- status) "${compose[@]}" ps; "${compose[@]}" exec -T control python -c 'from player.ipc import call; s=call("status"); print({k:s[k] for k in ("revision","frame","ready","ptp","xruns","drops")})';;
+ status) "${compose[@]}" ps; PLAYER_HOME="$base/data" python3 -B -c 'from player.ipc import call; s=call("status"); print({k:s[k] for k in ("revision","frame","ready","ptp","xruns","drops")})';;
  config-source)
   require_window
   [[ -z $("${compose[@]}" ps -q engine) ]]
@@ -95,6 +105,8 @@ PY
   ;;
  switch)
   require_window
+  panel_profile check
+  test -r player/ipc.py && test -r player/wait_live.py || exit 2
   "$0" live-check "${2:?}"
   [[ $("${original[@]}" ps -q audio) ]] || { echo "Не обнаружен штатный контейнер";exit 2; }
   docker image inspect "local/player-runtime:${PLAYER_VERSION:-dev}" "local/player-control:${PLAYER_VERSION:-dev}" >/dev/null
@@ -102,25 +114,27 @@ PY
   "${live[@]}" run --rm --no-deps --entrypoint bash aes67 -ec 'test -r /config/status.json && test -r /config/daemon.conf && test -r /transport/run.sh && test -w /transport/state && command -v aes67-daemon && python3 -c "import json, urllib.request, pathlib"'
   "${original[@]}" stop audio
   "${live[@]}" up -d --no-build aes67 engine control || { "$0" rollback; exit 1; }
-  for _ in {1..18};do
-    if "${compose[@]}" exec -T control python -c 'from player.ipc import call; s=call("status"); exit(not (s["ready"] and s["ptp"]=="locked" and s["frame"]>0 and s["revision"]>0 and not s["degraded"] and not s["fallback"]))';then exit 0;fi
-    for service in engine aes67;do
-      id=$("${live[@]}" ps --all -q "$service")
-      if [[ -z $id ]] || [[ $(docker inspect -f '{{.RestartCount}}' "$id") != 0 ]];then
-        "$0" rollback
-        exit 1
-      fi
-    done
-    sleep 5
-  done
+  if PLAYER_HOME="$base/data" python3 -B -m player.wait_live \
+       "$("${live[@]}" ps -a -q engine)" "$("${live[@]}" ps -a -q aes67)";then
+    if [[ -x $profile ]];then
+      panel_profile v1
+      "${original[@]}" rm -sf control
+    fi
+    exit 0
+  fi
   "$0" rollback
   exit 1;;
  rollback)
   require_window
   CARD="${CARD:-0}" AUDIO_GID="${AUDIO_GID:-0}" AUDIO_IF="${AUDIO_IF:-unused}" docker compose -p aes67-v1 -f player/compose.yaml -f player/live.yaml stop control engine aes67
-  "${original[@]}" start audio;;
+  "${original[@]}" start audio
+  restore_panel;;
+ restore-panel)
+  require_window
+  [[ -n $("${original[@]}" ps --status running -q audio) ]] || exit 2
+  restore_panel;;
  monitor)
   [[ ${2:-} =~ ^(0[.]5|1|8|24|26|72)$ ]]
   timeout -s INT "${2}h" tcpdump -U -pni "${AUDIO_IF:?}" -Q out -s 96 -w - "udp dst port 5004 and dst host ${GROUP:?}" | python3 -m player.rtp "$GROUP" --headers --hours "$2" || { code=("${PIPESTATUS[@]}"); [[ ${code[0]} == 124 && ${code[1]} == 0 ]]; };;
- *) echo "install | agent-install | check | status | config-source internal|backup|diagnostic | start | stop | reset-password | live-check untagged|vlan | switch untagged|vlan | rollback | monitor 0.5|1|8|24|26|72";;
+ *) echo "install | agent-install | check | status | config-source internal|backup|diagnostic | start | stop | reset-password | live-check untagged|vlan | switch untagged|vlan | rollback | restore-panel | monitor 0.5|1|8|24|26|72";;
 esac

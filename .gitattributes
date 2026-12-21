@@ -2,4 +2,6 @@
 /install.sh text eol=lf
 /uninstall.sh text eol=lf
 /player/*.sh text eol=lf
+/tests/panel-rollback.sh text eol=lf
+/player/host-health-v1.conf text eol=lf
 /player/**/Dockerfile text eol=lf
