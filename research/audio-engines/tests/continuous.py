@@ -2,7 +2,7 @@
 from run import *
 import socket, tempfile, shutil
 def continuous(name,seconds,directory):
-    address=directory+"/control"
+    address="\0a67-"+Path(directory).name
     log=Path(directory)/"latest.json"
     stop=False
     def shutdown(*args):
@@ -64,19 +64,19 @@ def continuous(name,seconds,directory):
                 tmp.write_text(json.dumps(state))
                 tmp.replace(log)
         s.close()
-        Path(address).unlink(missing_ok=True)
+
 def client(directory,op):
     with socket.socket(socket.AF_UNIX,socket.SOCK_DGRAM) as s:
         s.settimeout(2)
         s.bind("\0a67-test-"+str(os.getpid()))
-        s.sendto(op.encode(),directory+"/control")
+        s.sendto(op.encode(),"\0a67-"+Path(directory).name)
         if op!="disconnect":print(s.recv(256).decode())
 def check(name):
     with tempfile.TemporaryDirectory() as d:
         proc=sp.Popen(["python3",__file__,"serve",name,"6",d])
         try:
             for _ in range(500):
-                if (Path(d)/"control").exists():break
+                if (Path(d)/"latest.json").exists():break
                 time.sleep(.01)
             observations=[]
             for cmd in ("full","disconnect","half","status","full"):

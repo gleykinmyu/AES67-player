@@ -3,7 +3,7 @@
 #include <initializer_list>
 #include <cstdlib>
 static void check(int rc){if(rc<0){fprintf(stderr,"%s\n",snd_strerror(rc));exit(1);}}
-int main(){
+int main(int argc,char**){
     for(int ms: {40,10,20,80,100}){
         snd_pcm_t *p;
         check(snd_pcm_open(&p,"null",SND_PCM_STREAM_PLAYBACK,0));
@@ -20,7 +20,10 @@ int main(){
         snd_pcm_uframes_t buf,period;
         check(snd_pcm_get_params(p,&buf,&period));
         char silence[48*24]={};
-        for(int i=0;i<1000;i++) if(snd_pcm_mmap_writei(p,silence,48)!=48) return 1;
+        for(int i=0;i<1000;i++){
+            if(argc>1 && fread(silence,1,sizeof(silence),stdin)!=sizeof(silence)) return 2;
+            if(snd_pcm_mmap_writei(p,silence,48)!=48) return 1;
+        }
         printf("%d,%lu,%lu\n",ms,buf,period);
         snd_pcm_close(p);
     }

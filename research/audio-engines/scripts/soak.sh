@@ -16,7 +16,7 @@ start)
 status|stop|results)
   run=$(cat "$dir/current")
   if [ "$1" = results ]; then cat "$run/latest.json"; exit; fi
-  if [ -S "$run/control" ]; then python3 tests/continuous.py client "$run" "$1"; fi
+  if [ -f "$run/latest.json" ] && kill -0 "$(cat "$dir/pid")" 2>/dev/null; then python3 tests/continuous.py client "$run" "$1"; fi
   if ! kill -0 "$(cat "$dir/pid")" 2>/dev/null; then
     echo "finished: $run"
     mv "$dir" "$run/metadata"
