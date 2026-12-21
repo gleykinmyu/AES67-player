@@ -1,0 +1,85 @@
+from fastapi.testclient import TestClient
+from player.web import create
+import secrets, time
+
+
+def test_admin(player, tmp_path, monkeypatch):
+    p, start, name = player
+    password = secrets.token_hex(16)
+    monkeypatch.setenv("PLAYER_PASSWORD", password)
+    monkeypatch.setenv("PLAYER_TOKENS", "1")
+    origin = "https://localhost:8443"
+    app = create()
+    with TestClient(app, base_url=origin, headers={"origin": origin}) as c:
+
+        def get(url):
+            return c.get("/api/v1/" + url)
+
+        def post(url, **kw):
+            return c.post("/api/v1/" + url, **kw)
+
+        assert get("state").status_code == 401
+        res = post("auth/login", json=dict(password=password))
+        assert res.status_code == 200, res.text
+        assert post("stopAll").status_code == 403
+        c.headers["x-csrf"] = res.json()["csrf"]
+        assert post("stopAll", headers={"origin": "https://invalid"}).status_code == 403
+        doc = get("draft").json()["document"]
+        doc["scenes"] = {2: "A", 4: "B", 6: "C"}
+        doc["active"] = {k: "main" for k in doc["scenes"]}
+        doc["shows"]["main"].update(
+            assignments={k: dict(music="m", messages="s") for k in doc["scenes"]},
+            blocks={
+                key: dict(name=kind, kind=kind, tracks=[dict(id=1, file=name)])
+                for key, kind in [("m", "music"), ("s", "messages")]
+            },
+        )
+        doc["shows"]["second"] = dict(name="Другое", assignments={2: {}})
+        doc["routes"] = {"main": [dict(block="m", output=1), dict(block="s", output=1)]}
+        for code in (200, 409):
+            r = c.put("/api/v1/draft?version=0", json=doc)
+            assert r.status_code == code, r.text
+        r = post("apply?version=1")
+        assert r.status_code == 200, r.text
+        assert post("scenes/2/music/play").status_code == 200
+        assert post("scenes/4/messages/1/play").status_code == 200
+        assert post("scenes/4/messages/2/play").json()["code"] == "MESSAGE_NOT_FOUND"
+        time.sleep(0.15)
+        s = get("state").json()["scenes"]
+        assert s["2"] == s["4"] == s["6"] and s["2"]["music"]["position"] > 0
+        token = post(
+            "auth/tokens", json=dict(name="test", scenes=[2], control=True)
+        ).json()
+        header = {"authorization": "Bearer " + token["secret"]}
+        assert post("scenes/2/music/stop", headers=header).status_code == 403
+        assert post("scenes/4/music/stop", headers=header).status_code == 403
+        assert list(c.get("/api/v1/state", headers=header).json()["scenes"]) == ["2"]
+        c.delete("/api/v1/auth/tokens/" + token["id"])
+        assert post("scenes/2/music/stop", headers=header).status_code == 401
+        assert post("showfiles/second/activate?scene=2&version=1").status_code == 200
+        assert (
+            get("state").json()["scenes"]["4"]["music"]["position"]
+            > s["4"]["music"]["position"]
+        )
+        assert post("files", files={"file": ("../bad", b"fake")}).status_code == 422
+        assert (
+            post(
+                "files",
+                files={"file": ("sound.wav", (tmp_path / "media" / name).read_bytes())},
+            ).status_code
+            == 200
+        )
+        assert get("files").json()[0]["used"] == ["main"]
+        assert post(f"files/{name}/delete").status_code == 409
+        assert (
+            post("backup/restore?version=2", json=get("backup").json()).status_code
+            == 200
+        )
+        with c.websocket_connect(
+            "wss://localhost:8443/ws/v1", headers={"origin": origin}
+        ) as ws:
+            ws.send_json(dict(action="subscribe", channels=["player"]))
+            assert ws.receive_json()["revision"] == 2
+            assert post("auth/logout").status_code == 200
+            assert ws.receive()["type"] == "websocket.close"
+        assert get("state").status_code == 401

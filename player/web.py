@@ -1,0 +1,283 @@
+import os, asyncio, secrets, json, time, io, zipfile, hashlib
+from pathlib import Path
+from contextlib import asynccontextmanager
+from fastapi import (
+    FastAPI,
+    APIRouter,
+    Request,
+    Response,
+    WebSocket,
+    UploadFile,
+    HTTPException,
+    Depends,
+    WebSocketDisconnect,
+)
+from fastapi.responses import JSONResponse, FileResponse
+from fastapi.exceptions import RequestValidationError
+from fastapi.staticfiles import StaticFiles
+from common.auth import Auth, Credentials, Scope, check
+from common.storage import Library, location, need
+from player.service import Service
+from player.model import Document
+from player.ipc import Error, call
+
+
+def create():
+    root = Path(os.getenv("PLAYER_HOME", ".")).resolve()
+    service = Service(root)
+    auth = Auth(root)
+    library = Library(service)
+
+    @asynccontextmanager
+    async def lifespan(app):
+        yield
+        library.workers.shutdown(wait=False, cancel_futures=True)
+
+    app = FastAPI(title="Управление AES67", version="1.0", lifespan=lifespan)
+    app.state.service = service
+    app.state.auth = auth
+    api = APIRouter(prefix="/api/v1")
+
+    def admin(req: Request):
+        return auth.session(req)
+
+    private = APIRouter(dependencies=[Depends(admin)])
+
+    @app.exception_handler(Error)
+    async def on_error(req, e):
+        return JSONResponse(
+            {
+                "code": e.code,
+                "detail": "Проверьте состояние, версию и параметры команды",
+            },
+            status_code=e.status,
+        )
+
+    @app.exception_handler(RequestValidationError)
+    async def validation(req, e):
+        return JSONResponse(
+            {
+                "code": "VALIDATION",
+                "detail": "Некорректные параметры",
+                "fields": [x["loc"] for x in e.errors()],
+            },
+            422,
+        )
+
+    @api.post("/auth/login")
+    def login(req: Request, response: Response, body: Credentials):
+        return auth.login(req, response, body)
+
+    @private.get("/auth/session")
+    def session(req: Request):
+        return {"csrf": admin(req)["csrf"]}
+
+    @private.get("/auth/sessions")
+    def sessions(req: Request):
+        with auth.lock:
+            return [
+                dict(
+                    id=v["id"],
+                    ip=v["ip"],
+                    current=k == req.cookies.get("sid"),
+                    idle=int(time.monotonic() - v["last"]),
+                )
+                for k, v in list(auth.sessions.items())
+                if auth.valid(k)
+            ]
+
+    @private.delete("/auth/sessions/{key}")
+    def revoke(key: str):
+        with auth.lock:
+            for k, v in list(auth.sessions.items()):
+                if key == v["id"]:
+                    auth.sessions.pop(k)
+
+    @private.post("/auth/logout")
+    def logout(req: Request, res: Response):
+        auth.sessions.pop(req.cookies.get("sid"), None)
+        res.delete_cookie("sid")
+
+    @private.post("/auth/password")
+    def password(old: Credentials, new: Credentials):
+        check(auth.verify(old.password.get_secret_value()))
+        auth.change(new.password.get_secret_value())
+
+    @private.post("/auth/tokens")
+    def issue(scope: Scope):
+        need(scope.scenes <= service.doc.scenes.keys())
+        return auth.issue(scope)
+
+    @private.get("/auth/tokens")
+    def tokens():
+        return list(auth.tokens.values())
+
+    @private.delete("/auth/tokens/{key}")
+    def revoke_token(key: str):
+        for k, v in list(auth.tokens.items()):
+            if v["id"] == key:
+                auth.tokens.pop(k)
+
+    @api.get("/state")
+    def state(req: Request):
+        return service.state(auth.permission(req))
+
+    def send(req, scene, kind, action, value):
+        allowed = auth.permission(req, True)
+        key = req.headers.get("idempotency-key", "")
+        need(len(key) <= 128)
+        if key:
+            key = (
+                hashlib.sha256(
+                    (req.headers.get("authorization") or req.cookies["sid"]).encode()
+                ).hexdigest()
+                + ":"
+                + key
+            )
+        return service.command(scene, kind, action, value, allowed, key)
+
+    @api.post("/scenes/{scene}/messages/{message}/play")
+    def message(req: Request, scene: int, message: int):
+        return send(req, scene, "messages", "play", message)
+
+    @api.post("/scenes/{scene}/{kind}/{action}")
+    def command(req: Request, scene: int, kind: str, action: str, value: float = 1):
+        need(kind in ("music", "messages"))
+        return send(req, scene, kind, action, value)
+
+    @private.post("/outputs/{channel}/{action}")
+    def output(req: Request, channel: int, action: str, value: float):
+        return send(req, channel, "output", action, value)
+
+    @private.post("/stopAll")
+    def stop():
+        return call("stopAll")
+
+    @private.get("/draft")
+    def draft():
+        return service.draft()
+
+    @private.put("/draft")
+    def save(version: int, doc: Document):
+        return service.save(version, doc)
+
+    @private.post("/apply")
+    def apply(version: int, confirm: bool = False):
+        return service.apply(version, confirm)
+
+    @private.get("/installation")
+    def active():
+        return service.doc
+
+    @private.post("/showfiles/{key}/activate")
+    def activate(key: str, scene: int, version: int, confirm: bool = False):
+        return service.activate(key, scene, version, confirm)
+
+    @private.get("/revisions")
+    def revisions():
+        return [
+            r[0]
+            for r in service.db.execute(
+                "select id from revisions where confirmed=1 order by id desc"
+            )
+        ]
+
+    @private.post("/revisions/{rev}/restore")
+    def restore(rev: int, version: int):
+        row = service.db.execute(
+            "select body from revisions where id=? and confirmed=1", (rev,)
+        ).fetchone()
+        need(row)
+        return service.save(version, Document.model_validate_json(row[0]))
+
+    @private.get("/files")
+    def files():
+        return library.list()
+
+    @private.post("/files")
+    def upload(file: UploadFile, storage: str = "media"):
+        return library.upload(file.filename, file.file, storage)
+
+    @private.get("/files/{key}")
+    def download(key: str, storage: str = "media"):
+        path = location(root, key, storage)
+        need(path.is_file())
+        return FileResponse(
+            path,
+            media_type="application/octet-stream",
+            headers={"X-Content-Type-Options": "nosniff"},
+        )
+
+    @private.post("/files/{key}/{action}")
+    def edit(
+        key: str,
+        action: str,
+        storage: str = "media",
+        name: str = "",
+        target: str = "media",
+        mode: str = "mix",
+    ):
+        if action == "analyse":
+            return {"job": library.analyse(key, storage, mode)}
+        return library.change(key, storage, action, name, target)
+
+    @private.get("/jobs")
+    def jobs():
+        return library.jobs.copy()
+
+    @private.get("/backup")
+    def backup():
+        return Response(
+            service.doc.model_dump_json(),
+            media_type="application/json",
+            headers={"Content-Disposition": "attachment; filename=installation.json"},
+        )
+
+    @private.post("/backup/restore")
+    def recover(doc: Document, version: int):
+        return service.save(version, doc)
+
+    @app.websocket("/ws/v1")
+    async def ws(socket: WebSocket):
+        sid = socket.cookies.get("sid")
+        if socket.headers.get("origin") != auth.origin or not auth.valid(sid):
+            return await socket.close(code=4403)
+        await socket.accept()
+        try:
+            sub = await asyncio.wait_for(socket.receive_json(), 5)
+            if sub.get("action") != "subscribe":
+                return await socket.close(code=4400)
+            channels = set(sub["channels"])
+            last = None
+            while auth.valid(sid):
+                try:
+                    data = await asyncio.to_thread(service.state)
+                    if "jobs" in channels:
+                        data["jobs"] = library.jobs.copy()
+                except Error as e:
+                    data = {"error": e.code}
+                if not auth.valid(sid):
+                    break
+                if data != last:
+                    await asyncio.wait_for(socket.send_json(data), 2)
+                last = data
+                await asyncio.sleep(0.05 if "meters" in channels else 0.25)
+            await socket.close(code=4401)
+        except (
+            WebSocketDisconnect,
+            RuntimeError,
+            asyncio.TimeoutError,
+            ValueError,
+            KeyError,
+        ):
+            pass
+
+    api.include_router(private)
+    app.include_router(api)
+    app.mount(
+        "/",
+        StaticFiles(
+            directory=Path(__file__).resolve().parents[1] / "common/ui", html=True
+        ),
+    )
+    return app

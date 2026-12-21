@@ -1,0 +1,220 @@
+import os, tempfile, hashlib, json, subprocess, shutil, uuid, re, threading
+from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
+from fastapi import HTTPException
+
+
+def need(condition):
+    if not condition:
+        raise HTTPException(422, "Проверьте имя, носитель и содержимое файла")
+
+
+def safe_name(name):
+    need(
+        name
+        and len(name) <= 200
+        and name not in (".", "..")
+        and not re.search(r"[\\/:\x00-\x1f]", name)
+    )
+    return name
+
+
+def volume(root, storage):
+    need(storage in ("ram", "media", "usb"))
+    path = root / storage
+    if storage == "media":
+        path.mkdir(exist_ok=True)
+    else:
+        need(path.is_mount())
+        if storage == "usb":
+            uuid = os.getenv("PLAYER_USB_UUID")
+            need(
+                uuid
+                and re.fullmatch("[a-fA-F0-9-]+", uuid)
+                and os.stat("/dev/disk/by-uuid/" + uuid).st_rdev == path.stat().st_dev
+            )
+    need(path.is_dir() and not path.is_symlink())
+    return path
+
+
+def location(root, key, storage):
+    need(re.fullmatch("[a-f0-9]{64}", key))
+    p = volume(root, storage) / key
+    need(not p.is_symlink())
+    return p
+
+
+class Library:
+    def __init__(self, service):
+        self.s = service
+        self.root = service.home
+        self.jobs = {}
+        self.workers = ThreadPoolExecutor(2)
+
+    def list(self):
+        with self.s.lock:
+            rows = self.s.db.execute(
+                "select hash,storage,name,size from files order by name"
+            ).fetchall()
+            return [
+                dict(
+                    file=h,
+                    storage=v,
+                    name=n,
+                    size=z,
+                    analysis=self.s.metadata(h, v, "mix"),
+                    used=self.users(h, v),
+                )
+                for h, v, n, z in rows
+            ]
+
+    def users(self, h, v):
+        users = set()
+        for doc in [self.s.doc.model_dump(), self.s.draft()["document"]]:
+            for name, show in doc["shows"].items():
+                for b in show["blocks"].values():
+                    if any(t["file"] == h and t["storage"] == v for t in b["tracks"]):
+                        users.add(name)
+        return sorted(users)
+
+    def upload(self, name, fp, storage):
+        safe_name(name)
+        directory = volume(self.root, storage)
+        sha = hashlib.sha256()
+        size = 0
+        with tempfile.NamedTemporaryFile(dir=directory, delete=False) as f:
+            path = Path(f.name)
+        try:
+            with path.open("wb") as f:
+                while piece := fp.read(1024 * 1024):
+                    size += len(piece)
+                    need(size <= 2**31)
+                    f.write(piece)
+                    sha.update(piece)
+                f.flush()
+                os.fsync(f.fileno())
+            need(size)
+            result = subprocess.run(
+                [
+                    "ffprobe",
+                    "-v",
+                    "error",
+                    "-protocol_whitelist",
+                    "file",
+                    "-format_whitelist",
+                    "wav,mp3,flac,aac,mov,ogg,aiff",
+                    "-select_streams",
+                    "a:0",
+                    "-show_entries",
+                    "stream=channels,sample_rate,codec_name,bits_per_sample:format=duration",
+                    "-of",
+                    "json",
+                    str(path),
+                ],
+                capture_output=True,
+                timeout=20,
+            )
+            info = json.loads(result.stdout or b"{}")
+            need(
+                not result.returncode
+                and info.get("streams")
+                and info["streams"][0]["channels"] in (1, 2)
+            )
+            digest = sha.hexdigest()
+            dest = location(self.root, digest, storage)
+            with self.s.lock:
+                if dest.exists():
+                    with dest.open("rb") as old:
+                        need(hashlib.file_digest(old, "sha256").hexdigest() == digest)
+                else:
+                    path.replace(dest)
+                self.s.db.execute(
+                    "insert or ignore into files values(?,?,?,?)",
+                    (digest, storage, name, size),
+                )
+            return dict(
+                file=digest,
+                name=name,
+                storage=storage,
+                info=info,
+                job=self.analyse(digest, storage, "mix"),
+            )
+        finally:
+            path.unlink(missing_ok=True)
+
+    def analyse(self, key, storage, mode):
+        need(mode in ("mix", "equal", "left", "right"))
+        path = location(self.root, key, storage)
+        job = uuid.uuid4().hex
+        self.jobs[job] = {"status": "queued", "file": key}
+
+        def run():
+            try:
+                self.jobs[job]["status"] = "running"
+                if os.getenv("ANALYSE"):
+                    data = json.loads(
+                        subprocess.check_output(
+                            [os.environ["ANALYSE"], str(path), mode], timeout=3600
+                        )
+                    )
+                else:
+                    # Windows test host has only FFmpeg CLI.
+                    need(mode == "mix")
+                    cmd = [
+                        "ffmpeg",
+                        "-nostdin",
+                        "-loglevel",
+                        "error",
+                        "-protocol_whitelist",
+                        "file",
+                        "-format_whitelist",
+                        "wav,mp3,flac,aac,mov,ogg,aiff",
+                        "-i",
+                        str(path),
+                        "-vn",
+                        "-ar",
+                        "48000",
+                        "-ac",
+                        "1",
+                        "-f",
+                        "f32le",
+                        "-",
+                    ]
+                    with subprocess.Popen(cmd, stdout=subprocess.PIPE) as p:
+                        total = sum(map(len, iter(lambda: p.stdout.read(65536), b"")))
+                        need(not p.wait() and total)
+                        data = {"frames": total // 4}
+                with self.s.lock:
+                    self.s.db.execute(
+                        "insert or replace into analysis values(?,?,?)",
+                        (key, mode, json.dumps(data)),
+                    )
+                self.jobs[job].update(status="completed", result=data)
+            except Exception:
+                self.jobs[job]["status"] = "failed"
+
+        self.workers.submit(run)
+        return job
+
+    def change(self, key, storage, action, name, target):
+        path = location(self.root, key, storage)
+        with self.s.lock:
+            if action == "rename":
+                self.s.db.execute(
+                    "update files set name=? where hash=? and storage=?",
+                    (safe_name(name), key, storage),
+                )
+            elif action == "copy":
+                need(storage != target)
+                with path.open("rb") as f:
+                    return self.upload(name, f, target)
+            elif action == "delete":
+                if self.users(key, storage):
+                    raise HTTPException(409, "Файл используется")
+                path.unlink()
+                self.s.db.execute(
+                    "delete from files where hash=? and storage=?", (key, storage)
+                )
+            else:
+                need(False)
+        return {"ok": True}
