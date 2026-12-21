@@ -56,3 +56,15 @@ summary{color:#a9d7d1;cursor:pointer;padding:8px 0}
  .bar button{font-size:13px;padding:5px;min-height:48px;height:100%}
  .scenes article,.slot{scroll-margin-top:140px}
 }
+
+.message-heading{margin-top:22px}
+.message-info,.source-note{margin-bottom:14px}
+.messages-list{display:grid;gap:10px}
+.messages-list .message-row{margin:0;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr) minmax(0,1fr);align-items:center}
+.message-row h3{margin:2px 0}
+.message-row .line{justify-content:flex-end}
+.message-file{display:grid;gap:4px}
+@media(max-width:900px){
+ .messages-list .message-row{grid-template-columns:1fr;gap:10px}
+ .message-row .line{justify-content:flex-start}
+}
