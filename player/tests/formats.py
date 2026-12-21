@@ -55,4 +55,7 @@ if __name__ == "__main__":
                 and data["truePeak"] >= data["peak"]
                 and data["lufs"] < 0
             )
-            assert abs(data["frames"] - 144000) < 4096
+            if f.suffix == ".aac":
+                assert abs(data["frames"] - 144000) < 4096
+            else:
+                assert data["frames"] == 144000

@@ -65,6 +65,13 @@ void decode(const std::string &path, const std::string &mode,
                                       : w};
   check(swr_set_matrix(d.swr, matrix, channels));
   check(swr_init(d.swr));
+  // MP4 edit lists describe the valid part of the final AAC packet.
+  auto track = d.format->streams[index];
+  int64_t limit = INT64_MAX;
+  if (c->codec_id == AV_CODEC_ID_AAC && track->duration > 0 &&
+      std::string_view(d.format->iformat->name).starts_with("mov"))
+    limit =
+        av_rescale_q(track->duration, track->time_base, AVRational{1, 48000});
   std::vector<float> buffer;
   auto convert = [&](AVFrame *f) {
     int n = f ? f->nb_samples : 0;
@@ -75,6 +82,8 @@ void decode(const std::string &path, const std::string &mode,
     int got = swr_convert(d.swr, &out, buffer.size(),
                           f ? (const uint8_t **)f->extended_data : nullptr, n);
     check(got);
+    got = static_cast<int>(std::min<int64_t>(got, limit));
+    limit -= got;
     return got && !send(buffer.data(), got) ? -1 : got;
   };
   auto receive = [&](AVPacket *p) {
@@ -107,16 +116,26 @@ void decode(const std::string &path, const std::string &mode,
                              "NOPQRSTUVWXYZ/_.-") != std::string::npos ||
       path.starts_with("-"))
     throw std::runtime_error("PATH");
-  std::string filter = mode == "left"    ? "c0"
-                       : mode == "right" ? "c1"
+  auto probe = "ffprobe -v error -protocol_whitelist file -format_whitelist "
+               "wav,mp3,flac,aac,mov,ogg,aiff -select_streams a:0 "
+               "-show_entries stream=channels -of csv=p=0 " +
+               path;
+  auto fp = _popen(probe.c_str(), "r");
+  if (!fp)
+    throw std::runtime_error("PROBE");
+  int channels = 0;
+  int read = std::fscanf(fp, "%d", &channels);
+  if (_pclose(fp) || read != 1 || channels < 1 || channels > 2)
+    throw std::runtime_error("FORMAT");
+  std::string filter = channels == 1 || mode == "left" ? "c0"
+                       : mode == "right"               ? "c1"
                        : mode == "equal" ? "0.70710678*c0+0.70710678*c1"
                                          : "0.5*c0+0.5*c1";
-  std::string cmd =
-      "ffmpeg -nostdin -loglevel error -protocol_whitelist file "
-      "-format_whitelist wav,mp3,flac,aac,mov,ogg,aiff -i " +
-      path + " -vn -af aformat=channel_layouts=stereo,pan=mono|c0=" + filter +
-      " -ar 48000 -f f32le -";
-  cmd.replace(cmd.find("aformat"), 7, "\"aformat");
+  std::string cmd = "ffmpeg -nostdin -loglevel error -protocol_whitelist file "
+                    "-format_whitelist wav,mp3,flac,aac,mov,ogg,aiff -i " +
+                    path + " -vn -af \"pan=mono|c0=" + filter +
+                    " -ar 48000 -f f32le -";
+
   cmd.insert(cmd.find(" -ar"), "\"");
   auto pipe = _popen(cmd.c_str(), "rb");
   if (!pipe)
