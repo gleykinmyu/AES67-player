@@ -118,6 +118,7 @@ class Monitor:
             self.flag("PTP", data["ptp"] not in ("locked", "disabled"), "critical")
             self.flag("FALLBACK", data["fallback"], "warning")
             self.flag("MEDIA", data["degraded"])
+            self.flag("CHECKPOINT", state.get("checkpointError", False))
             same = data["engine"] == previous.get("engine")
             self.flag("XRUN", same and data["xruns"] > previous.get("xruns", 0))
             self.flag("CAPTURE", same and data["drops"] > previous.get("drops", 0))

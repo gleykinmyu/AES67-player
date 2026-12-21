@@ -47,8 +47,16 @@ struct Server {
     require(::bind(fd, (sockaddr *)&a, sizeof(a)) == 0 && listen(fd, 16) == 0,
             "BIND");
   }
-  template <class F> void serve(F fn) {
+  template <class F, class Idle> void serve(F fn, Idle idle) {
     for (;;) {
+      idle();
+      fd_set inputSet;
+      FD_ZERO(&inputSet);
+      FD_SET(fd, &inputSet);
+      timeval interval{0, 100000};
+      if (select(static_cast<int>(fd) + 1, &inputSet, nullptr, nullptr,
+                 &interval) <= 0)
+        continue;
       auto peer = accept(fd, nullptr, nullptr);
       if (peer == Socket(-1))
         continue;

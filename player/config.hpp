@@ -186,9 +186,9 @@ inline uint32_t crc(const std::string &s) {
   }
   return ~v;
 }
-inline void stage(const J &j) {
+inline void stage(const J &j, const char *name = "candidate") {
   auto text = J{{"config", j}, {"crc", crc(j.dump())}}.dump();
-  auto f = fopen("candidate", "wb");
+  auto f = fopen(name, "wb");
   require(f, "WRITE");
   bool ok = fwrite(text.data(), 1, text.size(), f) == text.size() && !fflush(f);
 #ifdef __linux__
@@ -198,8 +198,8 @@ inline void stage(const J &j) {
 #endif
   require(!fclose(f) && ok, "WRITE");
 }
-inline void commit() {
-  if (fs::exists("active")) {
+inline void commit(bool retain = true) {
+  if (retain && fs::exists("active")) {
     fs::copy_file("active", "backup.tmp", fs::copy_options::overwrite_existing);
     fs::rename("backup.tmp", "previous");
   }

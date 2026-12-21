@@ -64,6 +64,66 @@ struct Controller {
       std::this_thread::sleep_for(1ms);
     }
   }
+  J saved;
+  bool checkpointError = false;
+  bool bootPending = true;
+  Clock::time_point nextCheck{};
+  void savePlayback() {
+    if (current.revision != active->revision || !current.revision)
+      return;
+    J playing = J::array(), levels = J::array();
+    for (int i = 0; i < active->blocks.size(); ++i) {
+      auto &v = current.voices[i];
+      if (!active->blocks[i].speech && v.playing && !v.paused)
+        playing.push_back(active->blocks[i].id);
+    }
+    for (auto &l : current.levels)
+      levels.push_back({l.gain, l.mute});
+    J doc = {{"revision", current.revision},
+             {"playing", playing},
+             {"levels", levels}};
+    if (saved == doc)
+      return;
+    stage(doc, "playback.tmp");
+    fs::rename("playback.tmp", "playback");
+    saved = doc;
+  }
+  void tick() {
+    drain();
+    if (!active->revision || current.revision != active->revision ||
+        Clock::now() < nextCheck)
+      return;
+    nextCheck = Clock::now() + 500ms;
+    if (bootPending) {
+      if (!locked() || !healthy)
+        return;
+      bootPending = false;
+      for (int i = 0; i < active->blocks.size(); ++i) {
+        auto &b = active->blocks[i];
+        if (b.speech || b.tracks.empty())
+          continue;
+        auto policy = config.at("blocks").at(b.id).value("startup", "stop");
+        bool was = saved.contains("playing") &&
+                   std::find(saved["playing"].begin(), saved["playing"].end(),
+                             b.id) != saved["playing"].end();
+        if (policy == "always" ||
+            (was && (policy == "restore" || policy == "random"))) {
+          if (!current.voices[i].playing)
+            handle({{"op", "command"},
+                    {"revision", active->revision},
+                    {"action", policy == "random" ? "random" : "play"},
+                    {"block", b.id}});
+        }
+      }
+      return;
+    }
+    try {
+      savePlayback();
+      checkpointError = false;
+    } catch (...) {
+      checkpointError = true;
+    }
+  }
   void restore() {
     for (auto path : {"active", "previous"})
       if (fs::exists(path)) {
@@ -84,6 +144,30 @@ struct Controller {
                 {"links", J::array()}};
     }
     rt.configure(active.get());
+    try {
+      if (fs::exists("playback")) {
+        auto snapshot = readConfig("playback");
+        if (snapshot.at("revision") == active->revision &&
+            snapshot.at("levels").size() == 72) {
+          saved = snapshot;
+          for (int i = 0; i < 72; ++i) {
+            const auto &v = saved.at("levels").at(i);
+            float gain = v.at(0);
+            bool mute = v.at(1);
+            if (!(gain > 0 && gain <= (i < 64 ? 4 : 1)))
+              continue;
+            auto &l = rt.state.levels[i];
+            l.gain = gain;
+            l.mute = mute;
+            (i < 64 ? rt.engine.buses[i].gain : rt.engine.outputs[i - 64].gain)
+                .set(mute ? 0 : gain, 0);
+          }
+        }
+      }
+    } catch (...) {
+      checkpointError = true;
+      saved = nullptr;
+    }
   }
   J status(uint64_t since) {
     drain();
@@ -149,6 +233,7 @@ struct Controller {
             {"generator",
              current.generator.frames ? current.generator.channel + 1 : 0},
             {"degraded", active->degraded},
+            {"checkpointError", checkpointError},
             {"fallback", fallback},
             {"renderUs", processing.load()},
             {"wakeUs", late.load()},
@@ -162,6 +247,7 @@ struct Controller {
       return status(j.value("since", current.seq));
     if (op == "stopAll") {
       rt.emergency = true;
+      bootPending = false;
       return {{"status", "accepted"}};
     }
     if (op == "generator") {
@@ -187,13 +273,14 @@ struct Controller {
       stage(candidate);
       swap(p.get());
       try {
-        commit();
+        commit(!fallback);
       } catch (...) {
         swap(active.get());
         throw;
       }
       active = std::move(p);
       config = candidate;
+      bootPending = false;
       fallback = false;
       history.clear();
       return {{"revision", active->revision}};
@@ -297,7 +384,7 @@ int main(int argc, char **argv) {
           std::this_thread::sleep_until(tick);
       }
     });
-    server.serve([&](J j) { return c->handle(j); });
+    server.serve([&](J j) { return c->handle(j); }, [&] { c->tick(); });
   } catch (...) {
     std::cerr << "Ошибка запуска Runtime\n";
     return 1;
