@@ -45,7 +45,7 @@ for m in modes:
             harmonics=q[f:-1:f//2] if f else []
             if f in (0,1000) and v==6:
                 for j in np.argsort(q)[-40:]:spectra.append([m,f,j*2,db(q[j])])
-                if f: 
+                if f:
                     for j,k in enumerate(y[:144]):waveforms.append([m,j,k])
             if f:q[f//2]=0
             else:q[[30,3500]]=0
