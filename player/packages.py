@@ -1,6 +1,6 @@
 """Portable, content-addressed show and installation packages."""
 
-import hashlib, json, os, shutil, tempfile, zipfile
+import hashlib, json, os, shutil, tempfile, zipfile, uuid
 from pathlib import Path
 from pydantic import BaseModel, Field, ValidationError
 from common.storage import location, safe_name
@@ -8,6 +8,34 @@ from player.model import Document, Digest, Name, Key
 from player.ipc import Error
 
 MAX_BYTES = 2**31
+
+
+def enqueue(service, library, fp, version, as_name):
+    job = uuid.uuid4().hex
+    staging = tempfile.TemporaryFile(dir=service.home)
+    try:
+        while piece := fp.read(1024 * 1024):
+            check(staging.tell() + len(piece) <= MAX_BYTES + 2**23, "LIMIT")
+            staging.write(piece)
+        staging.seek(0)
+        entry = library.jobs[job] = dict(kind="import", status="queued")
+
+        def worker():
+            with staging:
+                entry["status"] = "running"
+                try:
+                    result = import_package(
+                        service, library, staging, version, True, as_name
+                    )
+                    entry.update(status="completed", version=result["version"])
+                except Exception as exc:
+                    entry.update(status="failed", code=getattr(exc, "code", "PACKAGE"))
+
+        library.workers.submit(worker)
+    except BaseException:
+        staging.close()
+        raise
+    return dict(job=job)
 
 
 class Manifest(BaseModel):

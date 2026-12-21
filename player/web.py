@@ -276,8 +276,13 @@ def create():
         version: int,
         confirm: bool = False,
         as_name: str | None = None,
+        background: bool = False,
     ):
-        from player.packages import import_package
+        from player.packages import import_package, enqueue
+
+        if background:
+            need(confirm)
+            return enqueue(service, library, file.file, version, as_name)
 
         return import_package(service, library, file.file, version, confirm, as_name)
 

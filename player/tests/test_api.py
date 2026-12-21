@@ -93,6 +93,19 @@ def test_admin(player, tmp_path, monkeypatch):
         assert data.content[:2] == b"PK"
         res = post("packages?version=3", files={"file": ("show.zip", data.content)})
         assert res.json()["conflicts"] == ["SHOW"]
+        result = post(
+            "packages?version=3&confirm=true&background=true&as_name=imported",
+            files={"file": ("show.zip", data.content)},
+        )
+        job = result.json()["job"]
+        for _ in range(100):
+            entry = get("jobs").json()[job]
+            if entry["status"] in ("completed", "failed"):
+                break
+            time.sleep(0.05)
+        assert entry["status"] == "completed" and entry["version"] == 4
+        assert "imported" in get("draft").json()["document"]["shows"]
+        assert "imported" not in get("installation").json()["shows"]
         secret = secrets.token_hex(24)
         body = dict(
             credentials=dict(password="wrong"),

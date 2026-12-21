@@ -262,8 +262,9 @@ function projects(){
   }
   if(info.missing.length||info.conflicts.length)return note('Недоступно файлов '+info.missing.length+'. Конфликты '+info.conflicts.join(', '))
   if(!confirm('Импортировать в черновик? Файлов в пакете '+info.files))return
-  const d=await post(path+'&confirm=true',data)
-  doc=d.document;saved=structuredClone(doc);version=d.version;files=await api('files');render()
+  await post(path+'&confirm=true&background=true',data)
+  note('Импорт запущен. Результат появится в разделе «Проекты».')
+  render()
  }
 
  const row=add(body,'div','line')
@@ -296,7 +297,22 @@ function render(){
  if(screen==='Обзор')overview()
  if(screen==='Матрица')matrix()
  if(screen==='Сцены')scenePage()
- if(screen==='Проекты')projects()
+ if(screen==='Проекты'){
+  projects()
+  const jobs=add(body,'div','grid')
+  const poll=async()=>{
+   if(!jobs.isConnected||!connected)return
+   const tasks=Object.values(await api('jobs')).filter(j=>j.kind==='import')
+   jobs.replaceChildren()
+   for(const t of tasks.slice(-5)){
+    const card=add(jobs,'article')
+    add(card,'p','',t.status==='completed'?'Импорт в черновик '+t.version:t.status==='failed'?'Ошибка импорта · '+t.code:'Выполняется импорт…')
+    if(t.version>version)card.append(button('Обновить черновик',()=>{if($('#save').disabled||confirm('Отменить несохранённые изменения?'))location.reload()}))
+   }
+   if(tasks.some(t=>['queued','running'].includes(t.status)))setTimeout(poll,1000)
+  }
+  poll()
+ }
  if(screen==='Файлы')filePage()
  if(screen==='Аудио'){
   const options=Object.fromEntries(doc.outputs.map((o,i)=>[i+1,o.name]))
