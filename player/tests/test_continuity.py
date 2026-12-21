@@ -120,3 +120,36 @@ def test_scene_id_survives_deletion_and_restart(player, tmp_path):
     d.scenes[65535] = "Last"
     assert s.save(2, d)["nextSceneId"] is None
     s.db.close()
+
+
+def test_empty_message_block_and_ids(player, tmp_path):
+    from pydantic import ValidationError
+
+    s = Service(tmp_path)
+    doc = Document.model_validate(
+        dict(
+            messages={11: "Bell"},
+            shows=dict(
+                main=dict(
+                    name="Main",
+                    blocks=dict(cue=dict(kind="messages", name="Bell", tracks=[])),
+                    assignments={1: dict(messages="cue")},
+                )
+            ),
+            routes={"main": [dict(block="cue", output=1)]},
+        )
+    )
+    s.save(0, doc)
+    s.apply(1)
+    assert not call("status")["blocks"] and not s.preflight()["checks"]["routes"]
+    with pytest.raises(Error, match="MESSAGE_NOT_ASSIGNED"):
+        s.command(1, "messages", "play", 11)
+    doc.messages.clear()
+    s.save(1, doc)
+    s.db.close()
+    s = Service(tmp_path)
+    assert s.draft()["nextMessageId"] == 12
+    doc.shows["main"].blocks["cue"].kind = "music"
+    with pytest.raises(ValidationError):
+        Document.model_validate(doc.model_dump())
+    s.db.close()

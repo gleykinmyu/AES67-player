@@ -139,6 +139,11 @@ def test_ui(tmp_path, monkeypatch, player):
             click("Сцены")
             click("Создать блок музыки")
             page.locator("#editor .play").click()
+            click("Настройки блока")
+            for key in ("inMs", "outMs"):
+                page.locator(f"dialog input[name={key}]").fill("20")
+            page.locator("dialog input[name=loop]").check()
+            submit.click()
             click("Матрица")
             cell.click()
             click("Готово")
@@ -184,19 +189,79 @@ def test_ui(tmp_path, monkeypatch, player):
             expect(item).to_contain_text("Музыка.wav")
             assert page.evaluate("document.body.scrollWidth<=window.innerWidth")
             page.screenshot(path=artifacts / "messages-390.png", full_page=True)
-            click("Сцены")
+            click("Удалить из справочника")
+            expect(page.locator("#toast")).to_contain_text("Сначала снимите")
+            click("Матрица назначений")
+            cells = page.locator(".assignments td button")
+            expect(cells).to_have_count(3)
+            cells.last.click()
+            expect(page.locator("dialog audio")).to_be_visible()
+            click("Снять назначение")
+            expect(cells.last).to_contain_text("Назначить")
+            cells.last.click()
+            page.locator("dialog [name=gainDb]").fill("-5")
+            submit.click()
+            expect(cells.last).to_contain_text("-5 дБ")
             assert page.evaluate("document.body.scrollWidth<=window.innerWidth")
+            click("Матрица")
+            page.locator("td button").first.click()
+            page.locator("dialog select[name=effect]").select_option("DUCK")
+            page.locator("dialog select[name=trigger]").select_option("MANUAL")
+            page.locator("dialog input[name^=src_]").check()
+            submit.click()
+            click("Сцены")
             click("Применить")
             expect(page.locator("#revision")).to_contain_text("№ 2")
             assert len(call("status")["blocks"]) == 2
             page.evaluate("window.scrollTo(0,0)")
             page.screenshot(path=artifacts / "scenes-390.png", full_page=True)
+            click("Проекты")
+            click("Дублировать")
+            page.locator("dialog input[name=name]").fill("Второе шоу")
+            submit.click()
+            click("Сцены")
             on_second("Удалить сцену")
+            expect(page.locator("dialog input[type=checkbox]")).to_have_count(2)
+            submit.click()
+            click("Инспектор блоков")
+            expect(page.locator(".inspector")).to_have_count(1)
+            click("Сообщения")
+            expect(page.locator(".message-row")).to_have_count(3)
+            click("Удалить из справочника")
+            expect(page.locator(".message-row")).to_have_count(2)
+            click("Отменить изменения")
+            click("Сцены")
+            on_second("Удалить сцену")
+            expect(page.locator("dialog")).to_contain_text("Общие блоки сохранятся")
+            drop = page.locator("dialog input[type=checkbox]")
+            expect(drop).to_be_checked()
+            drop.uncheck()
+            submit.click()
             expect(second).to_have_count(0)
             assert len(call("status")["blocks"]) == 2
+            click("Инспектор блоков")
+            expect(page.locator(".inspector")).to_have_count(2)
+            page.get_by_label("Только без сцены").check()
+            expect(page.locator(".inspector:visible")).to_have_count(1)
+            page.get_by_label("Только без сцены").uncheck()
+            page.locator(".inspector summary").first.click()
+            click("Дублировать")
+            expect(page.locator(".inspector")).to_have_count(3)
+            copy = page.locator(".inspector").last
+            copy.get_by_role("button", name="Назначить сцене").click()
+            submit.click()
+            expect(copy.locator("summary")).not_to_contain_text("Без сцены")
+            copy.get_by_role("button", name="Удалить блок").click()
+            expect(page.locator(".inspector")).to_have_count(2)
+            page.get_by_label("Только без сцены").check()
+            expect(page.locator(".inspector:visible")).to_have_count(2)
             click("Отменить изменения")
+            click("Карточки сцен")
             expect(second).to_be_visible()
             on_second("Удалить сцену")
+            submit.click()
+            click("Инспектор блоков")
+            expect(page.locator(".inspector")).to_have_count(1)
             click("Применить")
             expect(page.locator("#revision")).to_contain_text("№ 3")
             assert len(call("status")["blocks"]) == 1
@@ -213,6 +278,7 @@ def test_ui(tmp_path, monkeypatch, player):
             expect(page.locator("dialog input[name=tls]")).to_be_checked()
             click("Отмена")
             click("Система")
+            page.locator("summary", has_text="Расширенные настройки").click()
             expect(page.get_by_text("Текущая сессия", exact=True)).to_be_visible()
             click("Создать токен")
             expect(page.locator("dialog input[name=control]")).not_to_be_checked()
@@ -220,11 +286,24 @@ def test_ui(tmp_path, monkeypatch, player):
             page.locator("textarea").fill("{}")
             click("Проверить и сохранить JSON")
             expect(page.locator("#toast")).to_contain_text("Проверено")
+            page.locator("summary", has_text="Расширенные настройки").click()
             page.locator("textarea").fill('{"scenes":{"0":"bad"}}')
             click("Проверить и сохранить JSON")
             expect(page.locator("#toast")).to_contain_text("Проверьте")
             click("Обзор")
+            for width in (390, 1280):
+                page.set_viewport_size({"width": width, "height": 850})
+                assert page.evaluate("document.body.scrollWidth<=window.innerWidth")
+                page.screenshot(
+                    path=artifacts / f"overview-{width}.png", full_page=True
+                )
+            click("Отключить звук")
+            click("Включить звук")
             click("Играть")
+            click("Пауза")
+            click("Продолжить")
+            expect(page.get_by_role("button", name="Пауза", exact=True)).to_be_visible()
+            page.locator(".timeline input").first.press("ArrowRight")
             time.sleep(0.4)
             a = call("status")
             server.kill()
@@ -242,6 +321,7 @@ def test_ui(tmp_path, monkeypatch, player):
             login()
             assert call("status")["engine"] == a["engine"]
             click("Система")
+            page.locator("summary", has_text="Расширенные настройки").click()
             editor = page.locator("textarea")
             d = json.loads(editor.input_value())
             show = d["shows"]["main"]
@@ -295,13 +375,31 @@ def test_ui(tmp_path, monkeypatch, player):
                 )
                 page.screenshot(path=artifacts / f"matrix-{width}.png", full_page=True)
             click("Система")
+            page.locator("summary", has_text="Расширенные настройки").click()
             show["blocks"]["0"]["name"] = "Вступление " * 11
             editor.fill(json.dumps(d))
             click("Проверить и сохранить JSON")
             expect(page.locator("#toast")).to_contain_text("Проверено")
             click("Матрица")
             assert page.evaluate("document.body.scrollWidth<=window.innerWidth")
-            click("Аудио")
+            for tab in (
+                "Обзор",
+                "Сцены",
+                "Сообщения",
+                "Матрица",
+                "Файлы",
+                "Проекты",
+                "MQTT",
+                "Диагностика",
+                "Система",
+                "Аудио",
+            ):
+                click(tab)
+                assert page.evaluate(
+                    "document.body.scrollWidth<=window.innerWidth"
+                ), tab
+            click("Настроить выход")
+            click("Отмена")
             for duration in (1, 10):
                 click("Проверка выхода")
                 page.locator("dialog input[name=seconds]").fill(str(duration))

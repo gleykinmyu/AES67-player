@@ -22,6 +22,7 @@ class Service:
   CREATE TABLE IF NOT EXISTS files(hash TEXT,storage TEXT,name TEXT,size INTEGER,PRIMARY KEY(hash,storage));
   CREATE TABLE IF NOT EXISTS analysis(hash TEXT,mode TEXT,body TEXT,PRIMARY KEY(hash,mode));
   CREATE TABLE IF NOT EXISTS scene_sequence(id INTEGER PRIMARY KEY CHECK(id=1),highest INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS message_sequence(id INTEGER PRIMARY KEY CHECK(id=1),highest INTEGER NOT NULL);
   PRAGMA user_version=1;
   COMMIT;
   """)
@@ -30,15 +31,23 @@ class Service:
         if not self.db.execute("select count(*) from revisions").fetchone()[0]:
             self.db.execute("insert into revisions values(0,?,1)", (initial,))
         # Keep the high-water mark after revision pruning and across clients.
-        previous = self.db.execute("select highest from scene_sequence").fetchone()
-        highest = previous[0] if previous else 0
+        highest = {"scenes": 0, "messages": 0}
         for (body,) in self.db.execute(
             "select body from revisions union all select body from draft"
         ):
-            highest = max(
-                highest, max(map(int, json.loads(body).get("scenes", {})), default=0)
-            )
-        self.db.execute("insert or replace into scene_sequence values(1,?)", (highest,))
+            document = json.loads(body)
+            for field in highest:
+                highest[field] = max(
+                    highest[field], max(map(int, document.get(field, {})), default=0)
+                )
+        self.db.execute(
+            "insert into scene_sequence values(1,?) on conflict(id) do update set highest=max(highest,excluded.highest)",
+            (highest["scenes"],),
+        )
+        self.db.execute(
+            "insert into message_sequence values(1,?) on conflict(id) do update set highest=max(highest,excluded.highest)",
+            (highest["messages"],),
+        )
         self.sync()
 
     def sync(self):
@@ -64,10 +73,14 @@ class Service:
             highest = self.db.execute("select highest from scene_sequence").fetchone()[
                 0
             ]
+            message_highest = self.db.execute(
+                "select highest from message_sequence"
+            ).fetchone()[0]
             return dict(
                 version=rev,
                 document=json.loads(body),
                 activeRevision=self.rev,
+                nextMessageId=message_highest + 1 if message_highest < 65535 else None,
                 nextSceneId=highest + 1 if highest < 65535 else None,
             )
 
@@ -83,6 +96,10 @@ class Service:
                 self.db.execute(
                     "update scene_sequence set highest=max(highest,?)",
                     (max(doc.scenes, default=0),),
+                )
+                self.db.execute(
+                    "update message_sequence set highest=max(highest,?)",
+                    (max(doc.messages, default=0),),
                 )
                 self.db.commit()
             except Exception:
@@ -217,6 +234,8 @@ class Service:
                 )
             ):
                 raise Error("ACTION")
+            if kind == "messages" and not b.tracks:
+                raise Error("MESSAGE_NOT_ASSIGNED")
             if validate:
                 return dict(action=action, **params)
             return call("command", action=action, **params)
@@ -249,7 +268,7 @@ class Service:
         }
         for uid, scenes in self.doc.users().items():
             show, key = uid.split(":")
-            if not any(
+            if not self.doc.shows[show].blocks[key].tracks or not any(
                 r.block == key and not r.mute for r in self.doc.routes.get(show, [])
             ):
                 checks["routes"] = False

@@ -53,7 +53,7 @@ class Track(Strict):
 class Block(Strict):
     kind: Literal["music", "messages"]
     name: Name
-    tracks: list[Track] = Field(min_length=1, max_length=4096)
+    tracks: list[Track] = Field(max_length=4096)
     gainDb: Gain = 0
     mute: bool = False
     normalize: bool = False
@@ -66,6 +66,8 @@ class Block(Strict):
     def unique(self):
         if len({t.id for t in self.tracks}) != len(self.tracks):
             raise ValueError("ID")
+        if self.kind == "music" and not self.tracks:
+            raise ValueError("EMPTY_PLAYLIST")
         if self.kind == "messages" and self.startup != "stop":
             raise ValueError("START")
         return self
@@ -184,6 +186,8 @@ class Document(Strict):
         for uid, scenes in self.users().items():
             show, key = uid.split(":")
             b = self.shows[show].blocks[key]
+            if not b.tracks:
+                continue
             data = b.model_dump(exclude_none=True)
             for t in data["tracks"]:
                 meta = metadata(t["file"], t["storage"], t["mode"])

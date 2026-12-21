@@ -113,7 +113,6 @@
               "$ref": "#/components/schemas/Track"
             },
             "maxItems": 4096,
-            "minItems": 1,
             "title": "Tracks",
             "type": "array"
           }
