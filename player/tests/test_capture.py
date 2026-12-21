@@ -29,3 +29,44 @@ def test_headers_and_pcm():
     assert run(capture(96), "--headers") == (0, None)
     assert run(capture(96), "--headers", "--hours", "24") == (1, None)
     assert run(capture(96, 230), "--headers") == (1, None)
+
+
+def test_arrival_clock_and_media_are_independent():
+    from player.rtp import Monitor
+
+    for ppm in (-100, -50, -10, -1, 1, 10, 50, 100):
+        m = Monitor()
+        for i in range(2001):
+            us = round(i * 1000 * (1 + ppm / 1e6))
+            if i == 1000:
+                us -= 5000
+            m.arrival(us)
+            m.packet(
+                struct.pack(
+                    "!BBHII",
+                    128,
+                    98,
+                    (65530 + i) % 65536,
+                    (2**32 - 96 + 48 * i) % 2**32,
+                    7,
+                )
+            )
+        assert (
+            not m.stats["gaps"]
+            and not m.stats["timestamp"]
+            and m.stats["clockBackwards"] == 1
+        )
+    for gap in range(1, 101):
+        m = Monitor()
+        for i in (0, gap + 1):
+            m.packet(
+                struct.pack(
+                    "!BBHII",
+                    128,
+                    98,
+                    (65535 + i) % 65536,
+                    (2**32 - 48 + 48 * i) % 2**32,
+                    1,
+                )
+            )
+        assert m.stats["gaps"] == gap and not m.stats["timestamp"]

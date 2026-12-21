@@ -108,7 +108,7 @@ PY
   docker compose -p aes67-v1 -f player/compose.yaml -f player/live.yaml stop control engine aes67
   "${original[@]}" start audio;;
  monitor)
-  [[ ${2:-} =~ ^(24|26|72)$ ]]
+  [[ ${2:-} =~ ^(0[.]5|1|8|24|26|72)$ ]]
   timeout -s INT "${2}h" tcpdump -U -pni "${AUDIO_IF:?}" -Q out -s 96 -w - "udp dst port 5004 and dst host ${GROUP:?}" | python3 -m player.rtp "$GROUP" --headers --hours "$2" || { code=("${PIPESTATUS[@]}"); [[ ${code[0]} == 124 && ${code[1]} == 0 ]]; };;
- *) echo "install | agent-install | check | status | config-source internal|backup|diagnostic | start | stop | reset-password | live-check untagged|vlan | switch untagged|vlan | rollback | monitor 24|26|72";;
+ *) echo "install | agent-install | check | status | config-source internal|backup|diagnostic | start | stop | reset-password | live-check untagged|vlan | switch untagged|vlan | rollback | monitor 0.5|1|8|24|26|72";;
 esac
