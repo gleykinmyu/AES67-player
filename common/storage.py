@@ -31,7 +31,7 @@ def volume(root, storage):
             need(
                 uuid
                 and re.fullmatch("[a-fA-F0-9-]+", uuid)
-                and os.stat("/dev/disk/by-uuid/" + uuid).st_rdev == path.stat().st_dev
+                and os.getenv("PLAYER_USB_DEV") == str(path.stat().st_dev)
             )
     need(path.is_dir() and not path.is_symlink())
     return path

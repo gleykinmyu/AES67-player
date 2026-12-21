@@ -1,0 +1,19 @@
+[Unit]
+Description=AES67 Host Agent
+After=NetworkManager.service
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/aes67-player/agent.conf
+ExecStart=/usr/bin/python3 -I /usr/local/lib/aes67-player/host_agent.py
+RuntimeDirectory=player-agent
+RuntimeDirectoryMode=0750
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

@@ -154,15 +154,15 @@ function scenePage(){
    })))
    function track(existing){
     if(!files.length)return note('Сначала загрузите файл')
-    const fields={file:['Файл',files[0].file,Object.fromEntries(files.map(f=>[f.file,f.name]))],gainDb:gain(0),stream:['Потоковое чтение',kind==='music','checkbox'],mode:['Каналы','mix',{mix:'Моно',left:'Левый',right:'Правый',equal:'Равная мощность'}]}
+    const fields={file:['Файл',files[0].file+'@'+files[0].storage,Object.fromEntries(files.map(f=>[f.file+'@'+f.storage,f.name+' · '+f.storage]))],gainDb:gain(0),stream:['Потоковое чтение',kind==='music','checkbox'],mode:['Каналы','mix',{mix:'Моно',left:'Левый',right:'Правый',equal:'Равная мощность'}]}
     if(!existing)fields.name=['Название',label+' · '+name]
     if(kind==='messages')fields.id=['Назначение','',doc.messages]
     form(existing?'Добавить запись':'Создать блок',fields,v=>{
      const key=existing?k:'b'+crypto.randomUUID().replaceAll('-','')
      const target=existing?block:{kind,tracks:[],name:v.name}
      const id=kind==='messages'?Number(v.id):1+Math.max(0,...target.tracks.map(t=>t.id))
-     const {file,gainDb,mode,stream}=v
-     target.tracks=target.tracks.filter(t=>t.id!==id);target.tracks.push({id,file,gainDb,mode,stream,storage:files.find(f=>f.file===file).storage})
+     const {gainDb,mode,stream}=v;const [file,storage]=v.file.split("@")
+     target.tracks=target.tracks.filter(t=>t.id!==id);target.tracks.push({id,file,gainDb,mode,stream,storage})
      s.blocks[key]=target;a[kind]=key;s.assignments[scene]=a
     })
    }
@@ -187,10 +187,13 @@ function scenePage(){
 
 async function filePage(){
  const upload=add(body,'input');upload.type='file';upload.multiple=true
+ const storage=add(body,'select');storage.ariaLabel='Хранилище'
+ storage.add(new Option('Внутренний диск','media'))
+ api('storage').then(list=>list.filter(x=>x.available&&x.storage!=='media').forEach(x=>storage.add(new Option(x.temporary?'RAM · временно':'USB',x.storage))))
  const search=add(body,'input');search.placeholder='Поиск файла'
  const grid=add(body,'div','grid')
  async function send(list){
-  for(const f of list){const data=new FormData();data.append('file',f);await post('files',data)}
+  for(const f of list){const data=new FormData();data.append('file',f);await post('files?storage='+storage.value,data)}
   files=await api('files');render();note('Файлы загружены')
  }
  upload.onchange=()=>send(upload.files)

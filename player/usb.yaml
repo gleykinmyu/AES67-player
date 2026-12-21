@@ -1,0 +1,17 @@
+services:
+  engine:
+    volumes:
+      - type: bind
+        source: ${PLAYER_USB_ROOT:?mounted volume}
+        target: /data/usb
+        read_only: true
+        bind: {create_host_path: false}
+  control:
+    environment:
+      PLAYER_USB_UUID: ${PLAYER_USB_UUID:?volume UUID}
+      PLAYER_USB_DEV: ${PLAYER_USB_DEV:?device ID}
+    volumes:
+      - type: bind
+        source: ${PLAYER_USB_ROOT:?mounted volume}
+        target: /data/usb
+        bind: {create_host_path: false}

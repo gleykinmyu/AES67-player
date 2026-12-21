@@ -17,7 +17,8 @@ from fastapi.responses import JSONResponse, FileResponse
 from fastapi.exceptions import RequestValidationError
 from fastapi.staticfiles import StaticFiles
 from common.auth import Auth, Credentials, Scope, check
-from common.storage import Library, location, need
+from common.storage import Library, location, need, volume
+from common.host_client import request as agent
 from player.service import Service
 from player.model import Document, Schedule
 from player.ipc import Error, call
@@ -361,6 +362,43 @@ def create():
     @private.post("/generator/stop")
     def generator_stop():
         return call("generator", stop=True)
+
+    @private.get("/device")
+    def device():
+        return agent("status")
+
+    @private.get("/storage")
+    def storage():
+        import shutil
+
+        result = []
+        for key in ("media", "ram", "usb"):
+            try:
+                path = volume(root, key)
+                result.append(
+                    dict(
+                        storage=key,
+                        available=True,
+                        temporary=key == "ram",
+                        free=shutil.disk_usage(path).free,
+                    )
+                )
+            except (HTTPException, OSError):
+                result.append(dict(storage=key, available=False))
+        return result
+
+    @private.post("/network/plan")
+    def plan(profile: dict):
+        return agent("plan", profile=profile)
+
+    @private.post("/network/stage")
+    def stage(profile: dict, credentials: Credentials):
+        check(auth.verify(credentials.password.get_secret_value()))
+        return agent("stage", profile=profile)
+
+    @private.post("/network/confirm")
+    def confirm(name: str):
+        return agent("confirm", name=name)
 
     @private.get("/diagnostics")
     def diagnostics():

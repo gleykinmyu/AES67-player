@@ -10,6 +10,13 @@ x-defaults: &defaults
   logging:
     driver: json-file
     options: {max-size: 5m, max-file: "3"}
+volumes:
+  ram:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "size=256m,uid=${PLAYER_UID:-1000},gid=${PLAYER_GID:-1000},mode=0700"
 services:
   engine:
     <<: *defaults
@@ -20,7 +27,7 @@ services:
     volumes:
       - ../state/v1/data:/data
       - ../state/v1/data/media:/data/media:ro
-      - ../state/v1/ram:/data/ram:ro
+      - ram:/data/ram:ro
   control:
     <<: *defaults
     image: local/player-control:${PLAYER_VERSION:-dev}
@@ -32,7 +39,7 @@ services:
     volumes:
       - ../state/v1/data:/data
       - ../state/v1/cert:/cert:ro
-      - ../state/v1/ram:/data/ram
+      - ram:/data/ram
   broker:
     image: eclipse-mosquitto:2
     profiles: [broker]
