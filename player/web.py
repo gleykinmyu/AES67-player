@@ -30,7 +30,14 @@ def create():
 
     @asynccontextmanager
     async def lifespan(app):
+        from player.mqtt import load
+
+        app.state.bridges = load(service)
+        for b in app.state.bridges:
+            b.start()
         yield
+        for b in app.state.bridges:
+            b.close()
         library.workers.shutdown(wait=False, cancel_futures=True)
 
     app = FastAPI(title="Управление AES67", version="1.0", lifespan=lifespan)
@@ -271,6 +278,13 @@ def create():
             KeyError,
         ):
             pass
+
+    @private.get("/mqtt")
+    def mqtt_status():
+        return [
+            dict(client=b.cfg.client, online=b.online, error=b.error)
+            for b in app.state.bridges
+        ]
 
     api.include_router(private)
     app.include_router(api)
