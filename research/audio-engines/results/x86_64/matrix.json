@@ -1,0 +1,1228 @@
+[
+ {
+  "engine": "base",
+  "id": "T01",
+  "title": "Без файлов",
+  "status": "PASS",
+  "type": "OFFLINE PCM",
+  "detail": ""
+ },
+ {
+  "engine": "base",
+  "id": "T02",
+  "title": "Тишина",
+  "status": "PASS",
+  "type": "OFFLINE PCM",
+  "detail": 0.0
+ },
+ {
+  "engine": "base",
+  "id": "T03",
+  "title": "Один WAV",
+  "status": "PASS",
+  "type": "OFFLINE PCM",
+  "detail": 1.7439058782098282e-05
+ },
+ {
+  "engine": "base",
+  "id": "T04",
+  "title": "Восемь WAV в один поток",
+  "status": "PASS",
+  "type": "OFFLINE PCM",
+  "detail": 1.867921187521937e-05
+ },
+ {
+  "engine": "base",
+  "id": "T05",
+  "title": "16 в 8",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "base",
+  "id": "T06",
+  "title": "Один в 8",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "base",
+  "id": "T07",
+  "title": "Восемь в один",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "base",
+  "id": "T08",
+  "title": "Уровни маршрутов",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "base",
+  "id": "T09",
+  "title": "Музыка и сообщения",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "base",
+  "id": "T10",
+  "title": "Ducking одного пути",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "base",
+  "id": "T11",
+  "title": "Два триггера",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "base",
+  "id": "T12",
+  "title": "EOS сообщения",
+  "status": "PASS",
+  "type": "OFFLINE PCM",
+  "detail": ""
+ },
+ {
+  "engine": "base",
+  "id": "T13",
+  "title": "Плавная замена",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "base",
+  "id": "T14",
+  "title": "Повтор",
+  "status": "PASS",
+  "type": "OFFLINE PCM",
+  "detail": ""
+ },
+ {
+  "engine": "base",
+  "id": "T15",
+  "title": "Случайная позиция 120 мин",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "base",
+  "id": "T16",
+  "title": "Пауза",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "base",
+  "id": "T17",
+  "title": "Громкость",
+  "status": "PASS",
+  "type": "OFFLINE PCM",
+  "detail": ""
+ },
+ {
+  "engine": "base",
+  "id": "T18",
+  "title": "Добавление",
+  "status": "PASS",
+  "type": "OFFLINE PCM",
+  "detail": ""
+ },
+ {
+  "engine": "base",
+  "id": "T19",
+  "title": "Удаление",
+  "status": "PASS",
+  "type": "OFFLINE PCM",
+  "detail": ""
+ },
+ {
+  "engine": "base",
+  "id": "T20",
+  "title": "Смена пути",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "base",
+  "id": "T21",
+  "title": "Конец списка",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "base",
+  "id": "T22",
+  "title": "Повтор списка",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "base",
+  "id": "T23",
+  "title": "Разные форматы",
+  "status": "FAIL",
+  "type": "OFFLINE PCM",
+  "detail": "WAV -> FLAC -> MP3"
+ },
+ {
+  "engine": "base",
+  "id": "T24",
+  "title": "Нет файла",
+  "status": "PASS",
+  "type": "OFFLINE PCM",
+  "detail": ""
+ },
+ {
+  "engine": "base",
+  "id": "T25",
+  "title": "Повреждённый WAV",
+  "status": "PASS",
+  "type": "OFFLINE PCM",
+  "detail": ""
+ },
+ {
+  "engine": "base",
+  "id": "T26",
+  "title": "Обрыв чтения (усечение)",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "base",
+  "id": "T27",
+  "title": "Перезапуск клиента",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "base",
+  "id": "T28",
+  "title": "Обрыв соединения",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "base",
+  "id": "T29",
+  "title": "Отключение мониторинга",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "base",
+  "id": "T30",
+  "title": "Восстановление управления",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "base",
+  "id": "T31",
+  "title": "Мягкий лимитер",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "base",
+  "id": "T32",
+  "title": "LUFS",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "base",
+  "id": "T33",
+  "title": "1000 циклов",
+  "status": "PASS",
+  "type": "OFFLINE PCM",
+  "detail": 3000
+ },
+ {
+  "engine": "base",
+  "id": "T34",
+  "title": "Утечки",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": "RSS only"
+ },
+ {
+  "engine": "base",
+  "id": "T35",
+  "title": "CPU",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "base",
+  "id": "T36",
+  "title": "Запись tmpfs",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "base",
+  "id": "T37",
+  "title": "XRUN",
+  "status": "BLOCKED",
+  "type": "REALTIME ALSA LOOPBACK",
+  "detail": "no loopback"
+ },
+ {
+  "engine": "base",
+  "id": "T38",
+  "title": "Перенастройка",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "gst",
+  "id": "T01",
+  "title": "Без файлов",
+  "status": "PASS",
+  "type": "OFFLINE PCM",
+  "detail": ""
+ },
+ {
+  "engine": "gst",
+  "id": "T02",
+  "title": "Тишина",
+  "status": "PASS",
+  "type": "OFFLINE PCM",
+  "detail": 0.0
+ },
+ {
+  "engine": "gst",
+  "id": "T03",
+  "title": "Один WAV",
+  "status": "PASS",
+  "type": "OFFLINE PCM",
+  "detail": 1.7439058782098282e-05
+ },
+ {
+  "engine": "gst",
+  "id": "T04",
+  "title": "Восемь WAV в один поток",
+  "status": "PASS",
+  "type": "OFFLINE PCM",
+  "detail": 1.867921187521937e-05
+ },
+ {
+  "engine": "gst",
+  "id": "T05",
+  "title": "16 в 8",
+  "status": "PASS",
+  "type": "OFFLINE PCM",
+  "detail": 3.448720776699776e-05
+ },
+ {
+  "engine": "gst",
+  "id": "T06",
+  "title": "Один в 8",
+  "status": "PASS",
+  "type": "OFFLINE PCM",
+  "detail": 1.7439058782098282e-05
+ },
+ {
+  "engine": "gst",
+  "id": "T07",
+  "title": "Восемь в один",
+  "status": "PASS",
+  "type": "OFFLINE PCM",
+  "detail": 2.0
+ },
+ {
+  "engine": "gst",
+  "id": "T08",
+  "title": "Уровни маршрутов",
+  "status": "PASS",
+  "type": "OFFLINE PCM",
+  "detail": ""
+ },
+ {
+  "engine": "gst",
+  "id": "T09",
+  "title": "Музыка и сообщения",
+  "status": "PASS",
+  "type": "OFFLINE PCM",
+  "detail": ""
+ },
+ {
+  "engine": "gst",
+  "id": "T10",
+  "title": "Ducking одного пути",
+  "status": "PASS",
+  "type": "OFFLINE PCM",
+  "detail": 5.9825990058604006e-05
+ },
+ {
+  "engine": "gst",
+  "id": "T11",
+  "title": "Два триггера",
+  "status": "PASS",
+  "type": "OFFLINE PCM",
+  "detail": ""
+ },
+ {
+  "engine": "gst",
+  "id": "T12",
+  "title": "EOS сообщения",
+  "status": "PASS",
+  "type": "OFFLINE PCM",
+  "detail": ""
+ },
+ {
+  "engine": "gst",
+  "id": "T13",
+  "title": "Плавная замена",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "gst",
+  "id": "T14",
+  "title": "Повтор",
+  "status": "PASS",
+  "type": "OFFLINE PCM",
+  "detail": ""
+ },
+ {
+  "engine": "gst",
+  "id": "T15",
+  "title": "Случайная позиция 120 мин",
+  "status": "PASS",
+  "type": "OFFLINE PCM",
+  "detail": [
+   40154594,
+   21406,
+   21406,
+   0.102294921875
+  ]
+ },
+ {
+  "engine": "gst",
+  "id": "T16",
+  "title": "Пауза",
+  "status": "PASS",
+  "type": "OFFLINE PCM",
+  "detail": 0.0
+ },
+ {
+  "engine": "gst",
+  "id": "T17",
+  "title": "Громкость",
+  "status": "PASS",
+  "type": "OFFLINE PCM",
+  "detail": ""
+ },
+ {
+  "engine": "gst",
+  "id": "T18",
+  "title": "Добавление",
+  "status": "PASS",
+  "type": "OFFLINE PCM",
+  "detail": ""
+ },
+ {
+  "engine": "gst",
+  "id": "T19",
+  "title": "Удаление",
+  "status": "PASS",
+  "type": "OFFLINE PCM",
+  "detail": ""
+ },
+ {
+  "engine": "gst",
+  "id": "T20",
+  "title": "Смена пути",
+  "status": "PASS",
+  "type": "OFFLINE PCM",
+  "detail": ""
+ },
+ {
+  "engine": "gst",
+  "id": "T21",
+  "title": "Конец списка",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "gst",
+  "id": "T22",
+  "title": "Повтор списка",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "gst",
+  "id": "T23",
+  "title": "Разные форматы",
+  "status": "PASS",
+  "type": "OFFLINE PCM",
+  "detail": "WAV -> FLAC -> MP3"
+ },
+ {
+  "engine": "gst",
+  "id": "T24",
+  "title": "Нет файла",
+  "status": "PASS",
+  "type": "OFFLINE PCM",
+  "detail": ""
+ },
+ {
+  "engine": "gst",
+  "id": "T25",
+  "title": "Повреждённый WAV",
+  "status": "PASS",
+  "type": "OFFLINE PCM",
+  "detail": ""
+ },
+ {
+  "engine": "gst",
+  "id": "T26",
+  "title": "Обрыв чтения (усечение)",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "gst",
+  "id": "T27",
+  "title": "Перезапуск клиента",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "gst",
+  "id": "T28",
+  "title": "Обрыв соединения",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "gst",
+  "id": "T29",
+  "title": "Отключение мониторинга",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "gst",
+  "id": "T30",
+  "title": "Восстановление управления",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "gst",
+  "id": "T31",
+  "title": "Мягкий лимитер",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "gst",
+  "id": "T32",
+  "title": "LUFS",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "gst",
+  "id": "T33",
+  "title": "1000 циклов",
+  "status": "PASS",
+  "type": "OFFLINE PCM",
+  "detail": 3000
+ },
+ {
+  "engine": "gst",
+  "id": "T34",
+  "title": "Утечки",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": "RSS only"
+ },
+ {
+  "engine": "gst",
+  "id": "T35",
+  "title": "CPU",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "gst",
+  "id": "T36",
+  "title": "Запись tmpfs",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "gst",
+  "id": "T37",
+  "title": "XRUN",
+  "status": "BLOCKED",
+  "type": "REALTIME ALSA LOOPBACK",
+  "detail": "no loopback"
+ },
+ {
+  "engine": "gst",
+  "id": "T38",
+  "title": "Перенастройка",
+  "status": "PASS",
+  "type": "OFFLINE PCM",
+  "detail": ""
+ },
+ {
+  "engine": "ma",
+  "id": "T01",
+  "title": "Без файлов",
+  "status": "PASS",
+  "type": "OFFLINE PCM",
+  "detail": ""
+ },
+ {
+  "engine": "ma",
+  "id": "T02",
+  "title": "Тишина",
+  "status": "PASS",
+  "type": "OFFLINE PCM",
+  "detail": 0.0
+ },
+ {
+  "engine": "ma",
+  "id": "T03",
+  "title": "Один WAV",
+  "status": "PASS",
+  "type": "OFFLINE PCM",
+  "detail": 1.7439058782098282e-05
+ },
+ {
+  "engine": "ma",
+  "id": "T04",
+  "title": "Восемь WAV в один поток",
+  "status": "PASS",
+  "type": "OFFLINE PCM",
+  "detail": 1.867921187521937e-05
+ },
+ {
+  "engine": "ma",
+  "id": "T05",
+  "title": "16 в 8",
+  "status": "PASS",
+  "type": "OFFLINE PCM",
+  "detail": 3.448720776699776e-05
+ },
+ {
+  "engine": "ma",
+  "id": "T06",
+  "title": "Один в 8",
+  "status": "PASS",
+  "type": "OFFLINE PCM",
+  "detail": 1.7439058782098282e-05
+ },
+ {
+  "engine": "ma",
+  "id": "T07",
+  "title": "Восемь в один",
+  "status": "PASS",
+  "type": "OFFLINE PCM",
+  "detail": 2.0
+ },
+ {
+  "engine": "ma",
+  "id": "T08",
+  "title": "Уровни маршрутов",
+  "status": "PASS",
+  "type": "OFFLINE PCM",
+  "detail": ""
+ },
+ {
+  "engine": "ma",
+  "id": "T09",
+  "title": "Музыка и сообщения",
+  "status": "PASS",
+  "type": "OFFLINE PCM",
+  "detail": ""
+ },
+ {
+  "engine": "ma",
+  "id": "T10",
+  "title": "Ducking одного пути",
+  "status": "PASS",
+  "type": "OFFLINE PCM",
+  "detail": 5.9825990058604006e-05
+ },
+ {
+  "engine": "ma",
+  "id": "T11",
+  "title": "Два триггера",
+  "status": "PASS",
+  "type": "OFFLINE PCM",
+  "detail": ""
+ },
+ {
+  "engine": "ma",
+  "id": "T12",
+  "title": "EOS сообщения",
+  "status": "PASS",
+  "type": "OFFLINE PCM",
+  "detail": ""
+ },
+ {
+  "engine": "ma",
+  "id": "T13",
+  "title": "Плавная замена",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "ma",
+  "id": "T14",
+  "title": "Повтор",
+  "status": "PASS",
+  "type": "OFFLINE PCM",
+  "detail": ""
+ },
+ {
+  "engine": "ma",
+  "id": "T15",
+  "title": "Случайная позиция 120 мин",
+  "status": "PASS",
+  "type": "OFFLINE PCM",
+  "detail": [
+   40154594,
+   21406,
+   21406,
+   0.102294921875
+  ]
+ },
+ {
+  "engine": "ma",
+  "id": "T16",
+  "title": "Пауза",
+  "status": "PASS",
+  "type": "OFFLINE PCM",
+  "detail": 0.0
+ },
+ {
+  "engine": "ma",
+  "id": "T17",
+  "title": "Громкость",
+  "status": "PASS",
+  "type": "OFFLINE PCM",
+  "detail": ""
+ },
+ {
+  "engine": "ma",
+  "id": "T18",
+  "title": "Добавление",
+  "status": "PASS",
+  "type": "OFFLINE PCM",
+  "detail": ""
+ },
+ {
+  "engine": "ma",
+  "id": "T19",
+  "title": "Удаление",
+  "status": "PASS",
+  "type": "OFFLINE PCM",
+  "detail": ""
+ },
+ {
+  "engine": "ma",
+  "id": "T20",
+  "title": "Смена пути",
+  "status": "PASS",
+  "type": "OFFLINE PCM",
+  "detail": ""
+ },
+ {
+  "engine": "ma",
+  "id": "T21",
+  "title": "Конец списка",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "ma",
+  "id": "T22",
+  "title": "Повтор списка",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "ma",
+  "id": "T23",
+  "title": "Разные форматы",
+  "status": "PASS",
+  "type": "OFFLINE PCM",
+  "detail": "WAV -> FLAC -> MP3"
+ },
+ {
+  "engine": "ma",
+  "id": "T24",
+  "title": "Нет файла",
+  "status": "PASS",
+  "type": "OFFLINE PCM",
+  "detail": ""
+ },
+ {
+  "engine": "ma",
+  "id": "T25",
+  "title": "Повреждённый WAV",
+  "status": "PASS",
+  "type": "OFFLINE PCM",
+  "detail": ""
+ },
+ {
+  "engine": "ma",
+  "id": "T26",
+  "title": "Обрыв чтения (усечение)",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "ma",
+  "id": "T27",
+  "title": "Перезапуск клиента",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "ma",
+  "id": "T28",
+  "title": "Обрыв соединения",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "ma",
+  "id": "T29",
+  "title": "Отключение мониторинга",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "ma",
+  "id": "T30",
+  "title": "Восстановление управления",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "ma",
+  "id": "T31",
+  "title": "Мягкий лимитер",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "ma",
+  "id": "T32",
+  "title": "LUFS",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "ma",
+  "id": "T33",
+  "title": "1000 циклов",
+  "status": "PASS",
+  "type": "OFFLINE PCM",
+  "detail": 3000
+ },
+ {
+  "engine": "ma",
+  "id": "T34",
+  "title": "Утечки",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": "RSS only"
+ },
+ {
+  "engine": "ma",
+  "id": "T35",
+  "title": "CPU",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "ma",
+  "id": "T36",
+  "title": "Запись tmpfs",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "ma",
+  "id": "T37",
+  "title": "XRUN",
+  "status": "BLOCKED",
+  "type": "REALTIME ALSA LOOPBACK",
+  "detail": "no loopback"
+ },
+ {
+  "engine": "ma",
+  "id": "T38",
+  "title": "Перенастройка",
+  "status": "PASS",
+  "type": "OFFLINE PCM",
+  "detail": ""
+ },
+ {
+  "engine": "liq",
+  "id": "T01",
+  "title": "Без файлов",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "liq",
+  "id": "T02",
+  "title": "Тишина",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "liq",
+  "id": "T03",
+  "title": "Один WAV",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "liq",
+  "id": "T04",
+  "title": "Восемь WAV в один поток",
+  "status": "FAIL",
+  "type": "OFFLINE PCM",
+  "detail": "8 mono files; single WAV probe: 1"
+ },
+ {
+  "engine": "liq",
+  "id": "T05",
+  "title": "16 в 8",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "liq",
+  "id": "T06",
+  "title": "Один в 8",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "liq",
+  "id": "T07",
+  "title": "Восемь в один",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "liq",
+  "id": "T08",
+  "title": "Уровни маршрутов",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "liq",
+  "id": "T09",
+  "title": "Музыка и сообщения",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "liq",
+  "id": "T10",
+  "title": "Ducking одного пути",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "liq",
+  "id": "T11",
+  "title": "Два триггера",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "liq",
+  "id": "T12",
+  "title": "EOS сообщения",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "liq",
+  "id": "T13",
+  "title": "Плавная замена",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "liq",
+  "id": "T14",
+  "title": "Повтор",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "liq",
+  "id": "T15",
+  "title": "Случайная позиция 120 мин",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "liq",
+  "id": "T16",
+  "title": "Пауза",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "liq",
+  "id": "T17",
+  "title": "Громкость",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "liq",
+  "id": "T18",
+  "title": "Добавление",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "liq",
+  "id": "T19",
+  "title": "Удаление",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "liq",
+  "id": "T20",
+  "title": "Смена пути",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "liq",
+  "id": "T21",
+  "title": "Конец списка",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "liq",
+  "id": "T22",
+  "title": "Повтор списка",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "liq",
+  "id": "T23",
+  "title": "Разные форматы",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "liq",
+  "id": "T24",
+  "title": "Нет файла",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "liq",
+  "id": "T25",
+  "title": "Повреждённый WAV",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "liq",
+  "id": "T26",
+  "title": "Обрыв чтения (усечение)",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "liq",
+  "id": "T27",
+  "title": "Перезапуск клиента",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "liq",
+  "id": "T28",
+  "title": "Обрыв соединения",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "liq",
+  "id": "T29",
+  "title": "Отключение мониторинга",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "liq",
+  "id": "T30",
+  "title": "Восстановление управления",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "liq",
+  "id": "T31",
+  "title": "Мягкий лимитер",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "liq",
+  "id": "T32",
+  "title": "LUFS",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "liq",
+  "id": "T33",
+  "title": "1000 циклов",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "liq",
+  "id": "T34",
+  "title": "Утечки",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "liq",
+  "id": "T35",
+  "title": "CPU",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "liq",
+  "id": "T36",
+  "title": "Запись tmpfs",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ },
+ {
+  "engine": "liq",
+  "id": "T37",
+  "title": "XRUN",
+  "status": "BLOCKED",
+  "type": "REALTIME ALSA LOOPBACK",
+  "detail": "no loopback"
+ },
+ {
+  "engine": "liq",
+  "id": "T38",
+  "title": "Перенастройка",
+  "status": "NOT TESTED",
+  "type": "",
+  "detail": ""
+ }
+]

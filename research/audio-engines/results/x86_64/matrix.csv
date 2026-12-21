@@ -1,0 +1,153 @@
+engine,id,title,status,type,detail
+base,T01,Без файлов,PASS,OFFLINE PCM,
+base,T02,Тишина,PASS,OFFLINE PCM,0.0
+base,T03,Один WAV,PASS,OFFLINE PCM,1.7439058782098282e-05
+base,T04,Восемь WAV в один поток,PASS,OFFLINE PCM,1.867921187521937e-05
+base,T05,16 в 8,NOT TESTED,,
+base,T06,Один в 8,NOT TESTED,,
+base,T07,Восемь в один,NOT TESTED,,
+base,T08,Уровни маршрутов,NOT TESTED,,
+base,T09,Музыка и сообщения,NOT TESTED,,
+base,T10,Ducking одного пути,NOT TESTED,,
+base,T11,Два триггера,NOT TESTED,,
+base,T12,EOS сообщения,PASS,OFFLINE PCM,
+base,T13,Плавная замена,NOT TESTED,,
+base,T14,Повтор,PASS,OFFLINE PCM,
+base,T15,Случайная позиция 120 мин,NOT TESTED,,
+base,T16,Пауза,NOT TESTED,,
+base,T17,Громкость,PASS,OFFLINE PCM,
+base,T18,Добавление,PASS,OFFLINE PCM,
+base,T19,Удаление,PASS,OFFLINE PCM,
+base,T20,Смена пути,NOT TESTED,,
+base,T21,Конец списка,NOT TESTED,,
+base,T22,Повтор списка,NOT TESTED,,
+base,T23,Разные форматы,FAIL,OFFLINE PCM,WAV -> FLAC -> MP3
+base,T24,Нет файла,PASS,OFFLINE PCM,
+base,T25,Повреждённый WAV,PASS,OFFLINE PCM,
+base,T26,Обрыв чтения (усечение),NOT TESTED,,
+base,T27,Перезапуск клиента,NOT TESTED,,
+base,T28,Обрыв соединения,NOT TESTED,,
+base,T29,Отключение мониторинга,NOT TESTED,,
+base,T30,Восстановление управления,NOT TESTED,,
+base,T31,Мягкий лимитер,NOT TESTED,,
+base,T32,LUFS,NOT TESTED,,
+base,T33,1000 циклов,PASS,OFFLINE PCM,3000
+base,T34,Утечки,NOT TESTED,,RSS only
+base,T35,CPU,NOT TESTED,,
+base,T36,Запись tmpfs,NOT TESTED,,
+base,T37,XRUN,BLOCKED,REALTIME ALSA LOOPBACK,no loopback
+base,T38,Перенастройка,NOT TESTED,,
+gst,T01,Без файлов,PASS,OFFLINE PCM,
+gst,T02,Тишина,PASS,OFFLINE PCM,0.0
+gst,T03,Один WAV,PASS,OFFLINE PCM,1.7439058782098282e-05
+gst,T04,Восемь WAV в один поток,PASS,OFFLINE PCM,1.867921187521937e-05
+gst,T05,16 в 8,PASS,OFFLINE PCM,3.448720776699776e-05
+gst,T06,Один в 8,PASS,OFFLINE PCM,1.7439058782098282e-05
+gst,T07,Восемь в один,PASS,OFFLINE PCM,2.0
+gst,T08,Уровни маршрутов,PASS,OFFLINE PCM,
+gst,T09,Музыка и сообщения,PASS,OFFLINE PCM,
+gst,T10,Ducking одного пути,PASS,OFFLINE PCM,5.9825990058604006e-05
+gst,T11,Два триггера,PASS,OFFLINE PCM,
+gst,T12,EOS сообщения,PASS,OFFLINE PCM,
+gst,T13,Плавная замена,NOT TESTED,,
+gst,T14,Повтор,PASS,OFFLINE PCM,
+gst,T15,Случайная позиция 120 мин,PASS,OFFLINE PCM,"[40154594, 21406, 21406, 0.102294921875]"
+gst,T16,Пауза,PASS,OFFLINE PCM,0.0
+gst,T17,Громкость,PASS,OFFLINE PCM,
+gst,T18,Добавление,PASS,OFFLINE PCM,
+gst,T19,Удаление,PASS,OFFLINE PCM,
+gst,T20,Смена пути,PASS,OFFLINE PCM,
+gst,T21,Конец списка,NOT TESTED,,
+gst,T22,Повтор списка,NOT TESTED,,
+gst,T23,Разные форматы,PASS,OFFLINE PCM,WAV -> FLAC -> MP3
+gst,T24,Нет файла,PASS,OFFLINE PCM,
+gst,T25,Повреждённый WAV,PASS,OFFLINE PCM,
+gst,T26,Обрыв чтения (усечение),NOT TESTED,,
+gst,T27,Перезапуск клиента,NOT TESTED,,
+gst,T28,Обрыв соединения,NOT TESTED,,
+gst,T29,Отключение мониторинга,NOT TESTED,,
+gst,T30,Восстановление управления,NOT TESTED,,
+gst,T31,Мягкий лимитер,NOT TESTED,,
+gst,T32,LUFS,NOT TESTED,,
+gst,T33,1000 циклов,PASS,OFFLINE PCM,3000
+gst,T34,Утечки,NOT TESTED,,RSS only
+gst,T35,CPU,NOT TESTED,,
+gst,T36,Запись tmpfs,NOT TESTED,,
+gst,T37,XRUN,BLOCKED,REALTIME ALSA LOOPBACK,no loopback
+gst,T38,Перенастройка,PASS,OFFLINE PCM,
+ma,T01,Без файлов,PASS,OFFLINE PCM,
+ma,T02,Тишина,PASS,OFFLINE PCM,0.0
+ma,T03,Один WAV,PASS,OFFLINE PCM,1.7439058782098282e-05
+ma,T04,Восемь WAV в один поток,PASS,OFFLINE PCM,1.867921187521937e-05
+ma,T05,16 в 8,PASS,OFFLINE PCM,3.448720776699776e-05
+ma,T06,Один в 8,PASS,OFFLINE PCM,1.7439058782098282e-05
+ma,T07,Восемь в один,PASS,OFFLINE PCM,2.0
+ma,T08,Уровни маршрутов,PASS,OFFLINE PCM,
+ma,T09,Музыка и сообщения,PASS,OFFLINE PCM,
+ma,T10,Ducking одного пути,PASS,OFFLINE PCM,5.9825990058604006e-05
+ma,T11,Два триггера,PASS,OFFLINE PCM,
+ma,T12,EOS сообщения,PASS,OFFLINE PCM,
+ma,T13,Плавная замена,NOT TESTED,,
+ma,T14,Повтор,PASS,OFFLINE PCM,
+ma,T15,Случайная позиция 120 мин,PASS,OFFLINE PCM,"[40154594, 21406, 21406, 0.102294921875]"
+ma,T16,Пауза,PASS,OFFLINE PCM,0.0
+ma,T17,Громкость,PASS,OFFLINE PCM,
+ma,T18,Добавление,PASS,OFFLINE PCM,
+ma,T19,Удаление,PASS,OFFLINE PCM,
+ma,T20,Смена пути,PASS,OFFLINE PCM,
+ma,T21,Конец списка,NOT TESTED,,
+ma,T22,Повтор списка,NOT TESTED,,
+ma,T23,Разные форматы,PASS,OFFLINE PCM,WAV -> FLAC -> MP3
+ma,T24,Нет файла,PASS,OFFLINE PCM,
+ma,T25,Повреждённый WAV,PASS,OFFLINE PCM,
+ma,T26,Обрыв чтения (усечение),NOT TESTED,,
+ma,T27,Перезапуск клиента,NOT TESTED,,
+ma,T28,Обрыв соединения,NOT TESTED,,
+ma,T29,Отключение мониторинга,NOT TESTED,,
+ma,T30,Восстановление управления,NOT TESTED,,
+ma,T31,Мягкий лимитер,NOT TESTED,,
+ma,T32,LUFS,NOT TESTED,,
+ma,T33,1000 циклов,PASS,OFFLINE PCM,3000
+ma,T34,Утечки,NOT TESTED,,RSS only
+ma,T35,CPU,NOT TESTED,,
+ma,T36,Запись tmpfs,NOT TESTED,,
+ma,T37,XRUN,BLOCKED,REALTIME ALSA LOOPBACK,no loopback
+ma,T38,Перенастройка,PASS,OFFLINE PCM,
+liq,T01,Без файлов,NOT TESTED,,
+liq,T02,Тишина,NOT TESTED,,
+liq,T03,Один WAV,NOT TESTED,,
+liq,T04,Восемь WAV в один поток,FAIL,OFFLINE PCM,8 mono files; single WAV probe: 1
+liq,T05,16 в 8,NOT TESTED,,
+liq,T06,Один в 8,NOT TESTED,,
+liq,T07,Восемь в один,NOT TESTED,,
+liq,T08,Уровни маршрутов,NOT TESTED,,
+liq,T09,Музыка и сообщения,NOT TESTED,,
+liq,T10,Ducking одного пути,NOT TESTED,,
+liq,T11,Два триггера,NOT TESTED,,
+liq,T12,EOS сообщения,NOT TESTED,,
+liq,T13,Плавная замена,NOT TESTED,,
+liq,T14,Повтор,NOT TESTED,,
+liq,T15,Случайная позиция 120 мин,NOT TESTED,,
+liq,T16,Пауза,NOT TESTED,,
+liq,T17,Громкость,NOT TESTED,,
+liq,T18,Добавление,NOT TESTED,,
+liq,T19,Удаление,NOT TESTED,,
+liq,T20,Смена пути,NOT TESTED,,
+liq,T21,Конец списка,NOT TESTED,,
+liq,T22,Повтор списка,NOT TESTED,,
+liq,T23,Разные форматы,NOT TESTED,,
+liq,T24,Нет файла,NOT TESTED,,
+liq,T25,Повреждённый WAV,NOT TESTED,,
+liq,T26,Обрыв чтения (усечение),NOT TESTED,,
+liq,T27,Перезапуск клиента,NOT TESTED,,
+liq,T28,Обрыв соединения,NOT TESTED,,
+liq,T29,Отключение мониторинга,NOT TESTED,,
+liq,T30,Восстановление управления,NOT TESTED,,
+liq,T31,Мягкий лимитер,NOT TESTED,,
+liq,T32,LUFS,NOT TESTED,,
+liq,T33,1000 циклов,NOT TESTED,,
+liq,T34,Утечки,NOT TESTED,,
+liq,T35,CPU,NOT TESTED,,
+liq,T36,Запись tmpfs,NOT TESTED,,
+liq,T37,XRUN,BLOCKED,REALTIME ALSA LOOPBACK,no loopback
+liq,T38,Перенастройка,NOT TESTED,,
