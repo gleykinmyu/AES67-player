@@ -85,6 +85,19 @@ def test_ui(tmp_path, monkeypatch, player):
             login()
             page.reload()
             expect(page.locator("main")).to_be_visible()
+            click("Сцены")
+            click("Создать блок сообщений")
+            submit = page.locator("#editor .play")
+            expect(submit).to_be_disabled()
+            page.locator("dialog [type=file]").set_input_files(
+                {
+                    "name": "Музыка.wav",
+                    "mimeType": "audio/wav",
+                    "buffer": (tmp_path / "media" / player[2]).read_bytes(),
+                }
+            )
+            expect(submit).to_be_enabled()
+            click("Отмена")
             click("Файлы")
             page.locator("[type=file]").set_input_files(
                 {
@@ -94,6 +107,7 @@ def test_ui(tmp_path, monkeypatch, player):
                 }
             )
             expect(page.locator("article h2")).to_have_text("Музыка.wav")
+            expect(page.locator("#toast")).to_have_text("Файлы загружены")
             prompts = []
 
             def cancel_delete(dialog):
@@ -110,8 +124,8 @@ def test_ui(tmp_path, monkeypatch, player):
             preview.evaluate("a => a.pause()")
             assert not call("status")["blocks"]
             click("Сцены")
-            click("+ Создать")
-            click("Готово")
+            click("Создать блок музыки")
+            page.locator("#editor .play").click()
             click("Матрица")
             cell = page.locator("td button").first
             cell.click()
@@ -120,19 +134,61 @@ def test_ui(tmp_path, monkeypatch, player):
             cell.click()
             click("Готово")
             expect(cell).to_have_text("✓")
-            click("Отменить")
+            click("Отменить изменения")
             expect(page.locator("td")).to_have_count(0)
             click("Сцены")
-            click("+ Создать")
-            click("Готово")
+            click("Создать блок музыки")
+            page.locator("#editor .play").click()
             click("Матрица")
             cell.click()
             click("Готово")
-            click("Сохранить")
+            click("Сохранить черновик")
             expect(page.locator("#save")).to_be_disabled()
             page.on("dialog", lambda d: d.accept())
             click("Применить")
             expect(page.locator("#revision")).to_contain_text("№ 1")
+            page.set_viewport_size({"width": 1280, "height": 800})
+            page.set_viewport_size({"width": 390, "height": 844})
+            click("Сцены")
+            click("+ Добавить сцену")
+            page.locator("dialog input[name=name]").fill("Балкон")
+            submit.click()
+            second = page.locator('[data-scene-id="2"]')
+
+            def on_second(label):
+                second.get_by_role("button", name=label, exact=True).click()
+
+            on_second("Выбрать существующий блок")
+            submit.click()
+            on_second("Создать блок сообщений")
+            page.locator("dialog select[name=output]").select_option("2")
+            submit.click()
+            on_second("Добавить сообщение")
+            page.locator("dialog input[name=messageName]").fill("Объявление")
+            submit.click()
+            expect(second).to_contain_text("Объявление")
+            assert page.evaluate("document.body.scrollWidth<=window.innerWidth")
+            click("Применить")
+            expect(page.locator("#revision")).to_contain_text("№ 2")
+            assert len(call("status")["blocks"]) == 2
+            page.evaluate("window.scrollTo(0,0)")
+            page.screenshot(path=artifacts / "scenes-390.png", full_page=True)
+            on_second("Удалить сцену")
+            expect(second).to_have_count(0)
+            assert len(call("status")["blocks"]) == 2
+            click("Отменить изменения")
+            expect(second).to_be_visible()
+            on_second("Удалить сцену")
+            click("Применить")
+            expect(page.locator("#revision")).to_contain_text("№ 3")
+            assert len(call("status")["blocks"]) == 1
+            page.reload()
+            expect(page.locator("main")).to_be_visible()
+            click("Сцены")
+            expect(second).to_have_count(0)
+            click("+ Добавить сцену")
+            expect(page.locator("dialog input[name=id]")).to_have_value("3")
+            click("Отмена")
             page.set_viewport_size({"width": 1280, "height": 800})
             click("MQTT")
             click("Добавить брокер")

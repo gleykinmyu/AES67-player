@@ -102,3 +102,21 @@ def test_normalization_and_seek(player, tmp_path):
     assert peaks[0] > 0 and peaks[1] / peaks[0] == pytest.approx(10**0.3, rel=0.03)
     assert peaks[2] == pytest.approx(peaks[0], rel=0.03)
     assert path.read_bytes() == original
+
+
+def test_scene_id_survives_deletion_and_restart(player, tmp_path):
+    s = Service(tmp_path)
+    d = Document()
+    d.scenes[42] = "Balcony"
+    assert s.save(0, d)["nextSceneId"] == 43
+    del d.scenes[42]
+    s.save(1, d)
+    d.scenes[43] = "Conflict"
+    with pytest.raises(Error, match="CONFLICT"):
+        s.save(1, d)
+    s.db.close()
+    s = Service(tmp_path)
+    assert s.draft()["nextSceneId"] == 43
+    d.scenes[65535] = "Last"
+    assert s.save(2, d)["nextSceneId"] is None
+    s.db.close()

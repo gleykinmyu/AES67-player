@@ -1,8 +1,9 @@
 const $=s=>document.querySelector(s), body=$('#body'), dialog=$('dialog')
+let sceneFloor=1
 let csrf,doc,saved,active,version,revision,screen='Обзор',show,files=[],state={},ws,timer,connected=false
 const esc=x=>String(x??'').replace(/[&<>"']/g,s=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[s]))
 const pages=['Обзор','Сцены','Матрица','Файлы','Проекты','Аудио','MQTT','Диагностика','Система']
-const errors={CONFLICT:'Черновик изменён в другом окне. Обновите страницу.',SHARED_CONFIRM:'Подтвердите изменение общего блока',ENGINE:'Нет связи с движком',VALIDATION:'Проверьте значения и привязки',DECODE:'Не удалось декодировать файл'}
+const errors={ANALYSIS_REQUIRED:'Анализ файла ещё не завершён. Дождитесь длительности в разделе «Файлы» или отключите потоковое чтение.',CONFLICT:'Черновик изменён в другом окне. Обновите страницу.',SHARED_CONFIRM:'Подтвердите изменение общего блока',ENGINE:'Нет связи с движком',VALIDATION:'Проверьте значения и привязки',DECODE:'Не удалось декодировать файл'}
 function note(text){$('#toast').textContent=text;$('#toast').hidden=false;clearTimeout(timer);timer=setTimeout(()=>$('#toast').hidden=true,5500)}
 window.addEventListener('unhandledrejection',e=>{e.preventDefault();note(e.reason.message)})
 async function api(path,method='GET',payload){
@@ -18,6 +19,7 @@ function loggedOut(){connected=false;ws?.close();dialog.close();$('main').hidden
 async function openPanel(auth){
  csrf=auth.csrf
  const d=await api('draft');active=await api('installation');files=await api('files')
+ sceneFloor=d.nextSceneId??65536
  version=d.version;revision=d.activeRevision;doc=d.document;saved=structuredClone(doc);show=Object.keys(doc.shows)[0]
  $('#login').hidden=true;$('main').hidden=false;connected=true
  render();listen()
@@ -57,12 +59,13 @@ function refresh(){
 }
 async function save(){
  const d=await api('draft?version='+version,'PUT',doc)
+ sceneFloor=d.nextSceneId??65536
  version=d.version;saved=structuredClone(d.document);doc=d.document;refresh()
 }
 $('#cancel').onclick=()=>{doc=structuredClone(saved);render()}
-$('#save').onclick=async()=>{await save();note('Черновик сохранён')}
+$('#save').onclick=async()=>{await save();render();note('Черновик сохранён. Чтобы изменить звук, нажмите «Применить».')}
 $('#apply').onclick=async()=>{
- const groups=Object.values(doc.shows).flatMap(s=>Object.keys(s.blocks).map(k=>[k,Object.keys(s.assignments).filter(i=>Object.values(s.assignments[i]).includes(k))])).filter(([,users])=>users.length>1)
+ const groups=Object.values(doc.shows).flatMap(s=>Object.keys(s.blocks).map(k=>[s.blocks[k].name,Object.keys(s.assignments).filter(i=>Object.values(s.assignments[i]).includes(k))])).filter(([,users])=>users.length>1)
  const text=groups.map(([k,users])=>k+' · '+users.map(i=>doc.scenes[i]).join(', ')).join('\n')
  if(!confirm('Применить настройки?\n'+(text?'Общие блоки\n'+text:'')))return
  if(!$('#save').disabled)await save()
@@ -72,8 +75,15 @@ $('#login').onsubmit=async e=>{e.preventDefault();const password=e.target.passwo
 $('#exit').onclick=async()=>{await post('auth/logout');loggedOut()}
 $('#panic').onclick=()=>post('stopAll')
 $('#dismiss').onclick=()=>dialog.close()
-dialog.addEventListener('close',()=>{for(const p of dialog.querySelectorAll('input[type=password]'))p.value=''})
-function form(title,fields,done){
+dialog.addEventListener('close',()=>{if(!dialog.open){$('#fields').replaceChildren();$('#editor').onsubmit=null}})
+function invalid(text){
+ const error=$('#formError');error.textContent=text;error.hidden=false
+ error.scrollIntoView({block:'nearest'});return false
+}
+function form(title,fields,done,submitLabel='Готово'){
+ const submit=$('#editor .play')
+ submit.textContent=submitLabel;submit.disabled=false
+ $('#formError').hidden=true
  dialog.querySelector('h2').textContent=title
  $('#fields').innerHTML=Object.entries(fields).map(([name,[label,val,type='text',min,max]])=>{
   const attrs=' name="'+name+'" '
@@ -85,9 +95,13 @@ function form(title,fields,done){
   e.preventDefault();const values={}
   for(const [key,item] of Object.entries(fields)){
    const v=e.target.elements.namedItem(key)
+   if(v.disabled)continue
+   if(v.type==='number'&&['id','messageId'].includes(key)&&!Number.isInteger(v.valueAsNumber))return invalid('ID должен быть целым числом.')
+   if(['name','messageName'].includes(key)&&(!v.value.trim()||v.value.trim().length>128))return invalid('Введите название от 1 до 128 символов.')
    values[key]=item[2]==='checkbox'?v.checked:item[2]==='number'?v.valueAsNumber:v.value
   }
-  done(values);dialog.close();render()
+  if(done(values)===false)return
+  dialog.close();render()
  }
  dialog.showModal()
 }
@@ -112,7 +126,10 @@ function route(k,c){
 }
 function matrix(){
  const s=doc.shows[show],keys=Object.keys(s.blocks),links=doc.routes[show]||[]
- if(!keys.length)return add(body,'p','muted','Добавьте источник в карточке сцены.')
+ if(!keys.length){
+  add(body,'p','muted','Для подключения выхода создайте блок музыки или сообщений в карточке сцены.')
+  return body.append(button('Перейти к сценам',()=>{screen='Сцены';render()}))
+ }
  const layout=add(body,'div','layout'),table=add(add(layout,'div','scroll'),'table'),row=add(add(table,'thead'),'tr')
  add(row,'th','','Выходы ↓')
  keys.forEach(k=>{const label=add(add(row,'th'),'span','',s.blocks[k].name);label.title=s.blocks[k].name})
@@ -136,62 +153,198 @@ function matrix(){
  if(!targets.length)add(group,'small','','Нет источников')
  for(const r of targets)group.append(button(s.blocks[r.block].name+' · '+(r.mute?'Выкл.':(r.gainDb||0)+' дБ'),()=>route(r.block,i+1)))
  })
- add(body,'p','muted','✓ Подключено　 D Приглушение　 M Тишина при речи　 × Отключён звук')
+ add(body,'p','muted','· Выберите ячейку для подключения　 ✓ Подключено　 D Приглушение　 M Тишина при речи　 × Отключён звук')
 }
 function entries(obj){return Object.entries(obj)}
-function nextId(obj){return Math.max(0,...Object.keys(obj).map(Number))+1}
+const uid=prefix=>prefix+Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('')
+function nextId(obj){
+ const n=Math.max(0,...Object.keys(obj).map(Number))+1
+ return n<=65535?n:''
+}
+function revealScene(scene,kind){
+ requestAnimationFrame(()=>{
+  const card=document.querySelector('[data-scene-id="'+scene+'"]')
+  const target=kind?card?.querySelector('[data-slot="'+kind+'"]'):card
+  target?.scrollIntoView({block:'start'})
+ })
+}
+function editScene(scene){
+ const creating=scene===undefined
+ const proposal=Math.max(sceneFloor,nextId(doc.scenes)||65536)
+ const fields=creating?{id:['Номер сцены (ID)',proposal<=65535?proposal:'','number',1,65535]}:{}
+ fields.name=['Название сцены',doc.scenes[scene]||'']
+ form(creating?'Новая сцена':'Переименовать сцену',fields,v=>{
+  if(creating){
+   if(doc.scenes[v.id])return invalid('Этот номер уже занят. Укажите другой ID.')
+   if(v.id<sceneFloor&&!confirm('Этот ID мог использоваться раньше. Существующие команды и токены с таким ID получат доступ к новой сцене. Продолжить?'))return false
+   scene=v.id
+   revealScene(scene)
+   doc.shows[show].assignments[scene]={}
+   doc.active[scene]=show
+  }
+  doc.scenes[scene]=v.name.trim()
+  if(creating)note('Сцена добавлена в черновик. Создайте блок или выберите существующий.')
+ },creating?'Создать сцену':'Переименовать')
+}
+function removeScene(id){
+ const usage=Object.values(doc.shows).filter(s=>s.assignments[id]).map(s=>s.name)
+ const warning='Удалить сцену «'+doc.scenes[id]+'» (ID '+id+') из всех шоу?'+
+  (usage.length?'\nЗатронутые шоу — '+usage.join(', '):'')+
+  '\nБлоки и файлы сохранятся. После применения блоки без других активных сцен остановятся. Команды на эту сцену перестанут работать.'
+ if(!confirm(warning))return
+ delete doc.scenes[id]
+ delete doc.active[id]
+ for(const s of Object.values(doc.shows))delete s.assignments[id]
+ note('Сцена удалена из черновика. До сохранения её можно вернуть кнопкой «Отменить изменения».')
+ render()
+}
+const fileOptions=()=>Object.fromEntries(files.map(f=>[f.file+'@'+f.storage,f.name+' · '+({media:'Диск',usb:'USB',ram:'RAM'}[f.storage]||f.storage)]))
+function trackForm(scene,kind,append){
+ const s=doc.shows[show],a=s.assignments[scene]||{},k=a[kind],current=s.blocks[k],music=kind==='music'
+ const label=music?'Музыка':'Сообщения'
+ const fields={}
+ if(!append)fields.name=['Название блока',(label+' · '+doc.scenes[scene]).slice(0,128)]
+ const used=new Set(append?current.tracks.map(t=>String(t.id)):[])
+ const available=entries(doc.messages).filter(([id])=>!used.has(id))
+ if(!music){
+  fields.message=['Сообщение из справочника',available[0]?.[0]||'new',{...Object.fromEntries(available.map(([id,name])=>[id,name+' · ID '+id])),new:'＋ Новое сообщение'}]
+  fields.messageName=['Название нового сообщения','']
+  fields.messageId=['Номер сообщения (ID)',nextId(doc.messages),'number',1,65535]
+ }
+ const options=fileOptions()
+ fields.file=['Аудиофайл',Object.keys(options)[0]||'',Object.keys(options).length?options:{'':'Загрузите файл ниже'}]
+ if(!append)fields.output=['Выход для этого блока','',{'':'Выбрать позже в матрице',...Object.fromEntries(doc.outputs.map((o,i)=>[i+1,o.name]))}]
+ Object.assign(fields,{gainDb:['Уровень записи, дБ',0,'number',-80,12],stream:['Потоковое чтение длинного файла',music,'checkbox'],mode:['Сведение каналов','mix',{mix:'Моно',left:'Левый',right:'Правый',equal:'Равная мощность'}]})
+ const title=append?(music?'Добавить трек':'Добавить сообщение'):(music?'Создать блок музыки':'Создать блок сообщений')
+ form(title,fields,v=>{
+  if(!v.file)return invalid('Выберите файл из списка или загрузите новый.')
+  const key=append?k:uid('b')
+  const target=append?current:{kind,tracks:[],name:v.name.trim()}
+  const id=music?nextId(Object.fromEntries(target.tracks.map(t=>[t.id,true]))):Number(v.message==='new'?v.messageId:v.message)
+  if(!music&&v.message==='new'&&doc.messages[id])return invalid('Этот номер уже есть в справочнике. Выберите существующее сообщение или другой ID.')
+  if(!id||target.tracks.length>=4096)return invalid('Достигнут предел списка записей.')
+  if(!append&&current&&!confirm('Назначить новый блок вместо «'+current.name+'»? Старый блок останется в шоу.'))return false
+  if(!music&&v.message==='new')doc.messages[id]=v.messageName.trim()
+  const [file,storage]=v.file.split('@')
+  target.tracks.push({id,file,storage,gainDb:v.gainDb,mode:v.mode,stream:v.stream})
+  s.blocks[key]=target
+  a[kind]=key
+  s.assignments[scene]=a
+  if(v.output)(doc.routes[show]??=[]).push({block:key,output:Number(v.output)})
+  revealScene(scene,kind)
+  note(append?'Запись добавлена в черновик. Нажмите «Применить».':v.output?'Блок подключён в черновике. Нажмите «Применить», затем откройте «Обзор».':'Блок создан. Выберите выход на карточке или в матрице, затем нажмите «Применить».')
+ },title)
+ const elements=$('#editor').elements
+ if(!music){
+  const sync=()=>{for(const input of [elements.messageName,elements.messageId]){
+   input.disabled=elements.message.value!=='new'
+   input.parentElement.hidden=input.disabled
+  }}
+  elements.message.onchange=sync;sync()
+ }
+ const selector=elements.file
+ selector.required=true
+ const picker=document.createElement('input')
+ picker.type='file';picker.accept='audio/*,.wav,.flac,.ogg,.aac,.m4a,.opus,.aiff'
+ const area=document.createElement('div')
+ selector.parentElement.after(area)
+ const upload=button('Загрузить с устройства',()=>picker.click())
+ upload.type='button';picker.hidden=true;area.append(upload,picker)
+ const submit=$('#editor .play')
+ const update=()=>{submit.disabled=!selector.value||upload.disabled}
+ selector.onchange=update;update()
+ picker.onchange=async()=>{
+  const f=picker.files[0];if(!f)return
+  const data=new FormData();data.append('file',f)
+  upload.disabled=true;upload.textContent='Загрузка…';update()
+  try{
+   const result=await post('files?storage=media',data)
+   files=await api('files')
+   if(!area.isConnected||!dialog.open)return
+   selector.replaceChildren(...entries(fileOptions()).map(([key,name])=>new Option(name,key)))
+   selector.value=result.file+'@'+result.storage
+   $('#formError').hidden=true
+  }catch(e){if(area.isConnected)invalid(e.message)}
+  finally{picker.value='';upload.disabled=false;upload.textContent='Загрузить с устройства';if(area.isConnected)update()}
+ }
+ const details=add($('#fields'),'details')
+ add(details,'summary','','Уровень и чтение файла')
+ for(const key of ['gainDb','stream','mode'])details.append(elements[key].parentElement)
+}
 function scenePage(){
  const s=doc.shows[show],tools=add(body,'div','line')
- for(const [field,title] of [['scenes','Сцена'],['messages','Сообщение']])tools.append(button('+ '+title,()=>form(title,{id:['ID',nextId(doc[field]),'number',1,65535],name:['Название','']},v=>{
-  if(doc[field][v.id])return note('ID уже занят')
-  doc[field][v.id]=v.name
-  if(field==='scenes'){s.assignments[v.id]={};doc.active[v.id]=show}
- })))
- const grid=add(body,'div','grid')
+ tools.append(button('+ Добавить сцену',()=>editScene(),'play'))
+ const guide=add(body,'p','muted','В сцене можно назначить один блок музыки и один блок сообщений. Выберите файл и выход, нажмите «Применить». Запуск и остановка доступны в «Обзоре».')
+ if(!Object.keys(doc.scenes).length)guide.textContent='Пока нет сцен. Добавьте сцену, затем выберите для неё музыку или сообщения.'
+ const grid=add(body,'div','grid scenes')
  for(const [scene,name] of entries(doc.scenes)){
   const card=add(grid,'article'),a=s.assignments[scene]||{}
-  add(card,'h2','',scene+' · '+name)
+  card.dataset.sceneId=scene
+  const head=add(card,'div','line')
+  add(head,'h2','',scene+' · '+name)
+  head.append(button('Переименовать',()=>editScene(scene)),button('Удалить сцену',()=>removeScene(scene),'remove'))
+  if(doc.active[scene]!==show)add(card,'small','warning','Для этой сцены выбрано другое шоу. Сменить шоу можно в разделе «Проекты».')
   for(const [kind,label] of [['music','Музыка'],['messages','Сообщения']]){
-   const k=a[kind],block=s.blocks[k]
-   const line=add(card,'div','line');add(line,'strong','',label)
-   line.append(button(block?.name||'Назначить',()=>form('Назначить блок',{key:['Блок',k||'',{'':'Не назначен',...Object.fromEntries(entries(s.blocks).filter(([,b])=>b.kind===kind).map(([k,b])=>[k,b.name]))}]},v=>{
-    a[kind]=v.key||null;s.assignments[scene]=a
-   })))
-   function track(existing){
-    if(!files.length)return note('Сначала загрузите файл')
-    const fields={file:['Файл',files[0].file+'@'+files[0].storage,Object.fromEntries(files.map(f=>[f.file+'@'+f.storage,f.name+' · '+f.storage]))],gainDb:gain(0),stream:['Потоковое чтение',kind==='music','checkbox'],mode:['Каналы','mix',{mix:'Моно',left:'Левый',right:'Правый',equal:'Равная мощность'}]}
-    if(!existing)fields.name=['Название',label+' · '+name]
-    if(kind==='messages')fields.id=['Назначение','',doc.messages]
-    form(existing?'Добавить запись':'Создать блок',fields,v=>{
-     const key=existing?k:'b'+crypto.randomUUID().replaceAll('-','')
-     const target=existing?block:{kind,tracks:[],name:v.name}
-     const id=kind==='messages'?Number(v.id):1+Math.max(0,...target.tracks.map(t=>t.id))
-     const {gainDb,mode,stream}=v;const [file,storage]=v.file.split("@")
-     target.tracks=target.tracks.filter(t=>t.id!==id);target.tracks.push({id,file,gainDb,mode,stream,storage})
-     s.blocks[key]=target;a[kind]=key;s.assignments[scene]=a
-    })
+   const k=a[kind],block=s.blocks[k],music=kind==='music'
+   const section=add(card,'section','slot')
+   section.dataset.slot=kind
+   add(section,'h3','',label)
+   const available=entries(s.blocks).filter(([id,b])=>b.kind===kind&&id!==k)
+   const line=add(section,'div','line')
+   const create=button(music?'Создать блок музыки':'Создать блок сообщений',()=>trackForm(scene,kind,false),block?'':'play')
+   const pick=button('Выбрать существующий блок',()=>form('Выбрать блок для сцены «'+name+'»',{key:['Общий блок',available[0][0],Object.fromEntries(available.map(([id,b])=>[id,b.name]))]},v=>{
+    a[kind]=v.key;s.assignments[scene]=a
+    note('Блок назначен. Связанные сцены управляют одним воспроизведением.')
+   },'Назначить блок'))
+   if(!block){
+    line.append(create)
+    if(available.length)line.append(pick)
+    add(section,'small','',music?'Плейлист для фонового воспроизведения.':'Каждое сообщение запускается отдельно по имени или ID.')
+    continue
    }
-   line.append(button('+ Создать',()=>track(false)))
-   if(!block)continue
+   add(line,'strong','',block.name)
    const users=entries(s.assignments).filter(([,v])=>v[kind]===k).map(([i])=>doc.scenes[i])
-   add(card,'small','',users.join(' · '))
-   const buttons=add(card,'div','line')
-   buttons.append(button('Настроить',()=>form(block.name,{name:['Имя',block.name],gainDb:gain(block.gainDb),mute:mute(block.mute),normalize:['Нормализация',block.normalize,'checkbox'],...(kind==='music'?{loop:['Цикл',block.loop,'checkbox']}:{})},v=>Object.assign(block,v))),button('+ Файл',()=>track(true)),button('Копия',()=>{
-    const id='b'+crypto.randomUUID().replaceAll('-','');s.blocks[id]={...structuredClone(block),name:block.name+' · копия'};a[kind]=id
-   }))
+   if(users.length>1)add(section,'small','warning','Общий блок. Изменения затронут сцены — '+users.join(', '))
+   const buttons=add(section,'div','line')
+   buttons.append(button(music?'Добавить трек':'Добавить сообщение',()=>trackForm(scene,kind,true),'play'),
+    button('Настройки блока',()=>form(block.name,{name:['Название блока',block.name],gainDb:gain(block.gainDb),mute:mute(block.mute),normalize:['Нормализация',block.normalize,'checkbox'],...(music?{loop:['Повторять плейлист',block.loop,'checkbox']}:{})},v=>Object.assign(block,v))))
    block.tracks.forEach((t,i)=>{
-    const choices=Object.fromEntries(files.map(f=>[f.file+'@'+f.storage,f.name+' · '+f.storage]))
-    const row=add(card,'div','line');add(row,'small','',(kind==='messages'?doc.messages[t.id]+' · ':'')+(files.find(f=>f.file===t.file)?.name||'Недоступно'))
-    if(files.length)row.append(button('Заменить',()=>form('Новая версия со следующего запуска',{file:['Файл',t.file+'@'+t.storage,choices]},v=>{
+    const row=add(section,'div','line track')
+    const f=files.find(f=>f.file===t.file&&f.storage===t.storage)
+    add(row,'small','',(music?(i+1)+'. ':doc.messages[t.id]+' · ID '+t.id+' · ')+(f?.name||'Файл недоступен'))
+    if(files.length)row.append(button('Заменить файл',()=>form('Замена со следующего запуска',{file:['Аудиофайл',t.file+'@'+t.storage,fileOptions()]},v=>{
      const [file,storage]=v.file.split('@');Object.assign(t,{file,storage})
-    })))
-    if(i)row.append(button('↑',()=>{block.tracks.splice(i-1,0,...block.tracks.splice(i,1));render()}))
-    if(block.tracks.length>1)row.append(button('×',()=>{block.tracks.splice(i,1);render()}))
+    },'Заменить файл')))
+    if(i)row.append(button('Выше',()=>{block.tracks.splice(i-1,0,...block.tracks.splice(i,1));render()}))
+    if(block.tracks.length>1)row.append(button('Убрать из блока',()=>{block.tracks.splice(i,1);render()}))
    })
-   const links=add(card,'div','line')
-   doc.outputs.forEach((o,i)=>links.append(button(o.name,()=>route(k,i+1),doc.routes[show]?.some(r=>r.block===k&&r.output===i+1)?'on':'')))
+   const routes=doc.routes[show]?.filter(r=>r.block===k)||[]
+   add(section,'small',routes.length?'':'warning',routes.length?'Выходы блока · нажмите для настройки':'Нет выхода. Выберите канал, чтобы направить на него звук.')
+   const links=add(section,'div','line channels')
+   doc.outputs.forEach((o,i)=>{
+    const r=routes.find(r=>r.output===i+1)
+    const b=button((r?(r.mute?'× ':'✓ '):'')+o.name,()=>route(k,i+1),r?'on':'')
+    b.setAttribute('aria-pressed',String(!!r));links.append(b)
+   })
+   const details=add(section,'details')
+   add(details,'summary','','Сменить или отвязать блок')
+   const actions=add(details,'div','line')
+   if(available.length)actions.append(pick)
+   actions.append(create,button('Создать независимую копию',()=>{
+    const id=uid('b');s.blocks[id]={...structuredClone(block),name:block.name.slice(0,118)+' · копия'};a[kind]=id
+    render();note('Копия назначена. Выберите выход для нового блока.')
+   }),button('Отвязать от сцены',()=>{a[kind]=null;render();note('Блок и файлы сохранены в шоу.')}))
   }
  }
+ const dictionary=add(body,'details','dictionary')
+ add(dictionary,'summary','','Справочник сообщений · '+Object.keys(doc.messages).length)
+ add(dictionary,'p','muted','Это общие названия и номера для всех шоу. Аудиофайл назначается в блоке сообщений внутри сцены.')
+ dictionary.append(button('Добавить название в справочник',()=>form('Новое название',{id:['Номер сообщения (ID)',nextId(doc.messages),'number',1,65535],name:['Название','']},v=>{
+  if(doc.messages[v.id])return invalid('ID уже занят')
+  doc.messages[v.id]=v.name.trim()
+  note('Название добавлено. Назначьте ему файл в блоке сообщений.')
+ },'Добавить название')))
+ for(const [id,name] of entries(doc.messages))add(dictionary,'p','',id+' · '+name)
 }
 
 async function filePage(){
@@ -239,6 +392,7 @@ async function filePage(){
  search.oninput=draw;draw()
 }
 function overview(){
+ if(!Object.keys(active.active).length)body.append(button('Перейти к созданию сцен',()=>{screen='Сцены';render()}))
  const grid=add(body,'div','grid'),outputs=add(grid,'article')
  add(outputs,'h2','','Выходы · дБFS')
  const meters=add(outputs,'div','meters')
@@ -251,14 +405,19 @@ function overview(){
   const card=add(grid,'article')
   add(card,'h2','',active.scenes[id]);add(card,'small','',active.shows[k].name)
   const a=active.shows[k].assignments[id]
-  if(!a.music&&!a.messages)add(card,'p','muted','Откройте «Файлы», загрузите запись и создайте блок в разделе «Сцены». Затем выберите выход в матрице.')
+  if(!a.music&&!a.messages)add(card,'p','muted','В этой сцене пока нет блоков.')
+  card.append(button('Настроить сцену',()=>{
+   if(!doc.scenes[id]||!doc.shows[k])return note('Эта сцена или шоу отсутствует в черновике.')
+   show=k;screen='Сцены';render()
+   document.querySelector('[data-scene-id="'+id+'"]')?.scrollIntoView({block:'start'})
+  }))
   for(const kind of ['music','messages']){
    const block=active.shows[k].blocks[a[kind]]
    if(!block)continue
    add(card,'strong','',block.name);Object.assign(add(card,'small').dataset,{scene:id,kind})
    const row=add(card,'div','line'),path='scenes/'+id+'/'+kind+'/'
    if(kind==='messages')for(const t of block.tracks)row.append(button(active.messages[t.id],()=>post(path+t.id+'/play'),'play'))
-   else for(const [op,title] of entries({play:'Играть',pause:'Пауза',resume:'Продолжить',random:'Случайно',restart:'С начала',reshuffle:'Сменить позицию'}))row.append(button(title,()=>post(path+op),op==='play'?'play':''))
+   else for(const [op,title] of entries({play:'Играть',pause:'Пауза',resume:'Продолжить',random:'Старт со случайного места',restart:'С начала',reshuffle:'Перейти в случайное место'}))row.append(button(title,()=>post(path+op),op==='play'?'play':''))
    row.append(button('Стоп',()=>post(path+'stop')))
   }
  }
@@ -290,7 +449,7 @@ function projects(){
 
  const row=add(body,'div','line')
  for(const copy of [false,true])row.append(button(copy?'Дублировать':'Новое шоу',()=>form('Шоу',{name:['Название','']},v=>{
-  const key='s'+crypto.randomUUID().replaceAll('-','')
+  const key=uid('s')
   doc.shows[key]=copy?{...structuredClone(doc.shows[show]),name:v.name}:{name:v.name,assignments:Object.fromEntries(Object.keys(doc.scenes).map(k=>[k,{}])),blocks:{}}
   doc.routes[key]=copy?structuredClone(doc.routes[show]||[]):[];show=key
  })))
@@ -393,7 +552,7 @@ function render(){
   const edit=add(body,'textarea');edit.value=JSON.stringify(doc,null,2);edit.ariaLabel='Документ установки'
   body.append(button('Проверить и сохранить JSON',async()=>{
    const result=await api('draft?version='+version,'PUT',JSON.parse(edit.value))
-   version=result.version;doc=result.document;saved=structuredClone(doc);render();note('Проверено и сохранено')
+   sceneFloor=result.nextSceneId??65536;version=result.version;doc=result.document;saved=structuredClone(doc);render();note('Проверено и сохранено')
   }))
  }
  update();refresh()

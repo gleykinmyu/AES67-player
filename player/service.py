@@ -21,6 +21,7 @@ class Service:
   CREATE TABLE IF NOT EXISTS draft(id INTEGER PRIMARY KEY CHECK(id=1),rev INTEGER,body TEXT);
   CREATE TABLE IF NOT EXISTS files(hash TEXT,storage TEXT,name TEXT,size INTEGER,PRIMARY KEY(hash,storage));
   CREATE TABLE IF NOT EXISTS analysis(hash TEXT,mode TEXT,body TEXT,PRIMARY KEY(hash,mode));
+  CREATE TABLE IF NOT EXISTS scene_sequence(id INTEGER PRIMARY KEY CHECK(id=1),highest INTEGER NOT NULL);
   PRAGMA user_version=1;
   COMMIT;
   """)
@@ -28,6 +29,16 @@ class Service:
         self.db.execute("INSERT OR IGNORE INTO draft VALUES(1,0,?)", (initial,))
         if not self.db.execute("select count(*) from revisions").fetchone()[0]:
             self.db.execute("insert into revisions values(0,?,1)", (initial,))
+        # Keep the high-water mark after revision pruning and across clients.
+        previous = self.db.execute("select highest from scene_sequence").fetchone()
+        highest = previous[0] if previous else 0
+        for (body,) in self.db.execute(
+            "select body from revisions union all select body from draft"
+        ):
+            highest = max(
+                highest, max(map(int, json.loads(body).get("scenes", {})), default=0)
+            )
+        self.db.execute("insert or replace into scene_sequence values(1,?)", (highest,))
         self.sync()
 
     def sync(self):
@@ -50,15 +61,33 @@ class Service:
     def draft(self):
         with self.lock:
             rev, body = self.db.execute("select rev,body from draft").fetchone()
-            return dict(version=rev, document=json.loads(body), activeRevision=self.rev)
+            highest = self.db.execute("select highest from scene_sequence").fetchone()[
+                0
+            ]
+            return dict(
+                version=rev,
+                document=json.loads(body),
+                activeRevision=self.rev,
+                nextSceneId=highest + 1 if highest < 65535 else None,
+            )
 
     def save(self, version, doc):
         with self.lock:
-            if not self.db.execute(
-                "update draft set rev=rev+1,body=? where rev=?",
-                (doc.model_dump_json(), version),
-            ).rowcount:
-                raise Error("CONFLICT", 409)
+            self.db.execute("begin immediate")
+            try:
+                if not self.db.execute(
+                    "update draft set rev=rev+1,body=? where rev=?",
+                    (doc.model_dump_json(), version),
+                ).rowcount:
+                    raise Error("CONFLICT", 409)
+                self.db.execute(
+                    "update scene_sequence set highest=max(highest,?)",
+                    (max(doc.scenes, default=0),),
+                )
+                self.db.commit()
+            except Exception:
+                self.db.rollback()
+                raise
             return self.draft()
 
     def metadata(self, key, storage, mode):

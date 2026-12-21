@@ -30,3 +30,29 @@ audio{width:100%}a{color:#7fe0c1}pre{white-space:pre-wrap;overflow-wrap:anywhere
 @media(max-width:650px){.scroll{max-height:75vh}.layout{gap:10px}}
 
 .group button,article,small{overflow-wrap:anywhere}.group button{white-space:normal}.layout article{min-width:0}
+
+.scenes{grid-template-columns:repeat(auto-fit,minmax(min(100%,470px),1fr));align-items:start}
+.scenes article{scroll-margin-top:150px}
+.scenes h2{margin:0 auto 0 0}
+.scenes h3{margin:0;font-size:16px;color:#85ffd4}
+.slot{border-top:1px solid #395052;padding-top:15px;display:grid;gap:10px;min-width:0}
+.slot strong,.track small{min-width:0;overflow-wrap:anywhere}
+.track small{flex:1 1 140px}
+.channels{gap:6px}
+.scenes button:not(.play),#fields button{padding:8px 10px;font-size:14px}
+.remove{color:#ffb9ae;border-color:#854c49;background:transparent}
+.warning,#formError{color:#ffcc86}
+summary{color:#a9d7d1;cursor:pointer;padding:8px 0}
+.dictionary{margin-top:20px;border-top:1px solid #395052;padding:8px 0}
+#editor,#fields,label,select,input{min-width:0}
+#editor .line{margin-top:14px}
+#editor input:not([type=checkbox]),#editor select{width:100%}
+@media(max-width:650px){.scenes button,.channels button{min-height:44px}.scenes h2{width:100%}.scenes article{scroll-margin-top:180px}}
+
+.slot{scroll-margin-top:145px}
+@media(max-width:650px){
+ .bar{display:grid;grid-template-columns:1fr 1fr 1fr}
+ #revision{grid-column:1/-1}
+ .bar button{font-size:13px;padding:5px;min-height:48px;height:100%}
+ .scenes article,.slot{scroll-margin-top:140px}
+}
