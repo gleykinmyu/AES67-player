@@ -21,6 +21,7 @@ from common.storage import Library, location, need, volume
 from common.host_client import request as agent
 from player.service import Service
 from player.model import Document, Schedule
+from player.mqtt import Broker, Bridge, persist
 from player.ipc import Error, call
 
 
@@ -30,6 +31,7 @@ def create():
     auth = Auth(root)
     library = Library(service)
     monitor = service.monitor = Monitor(root)
+    mqtt_lock = threading.Lock()
 
     @asynccontextmanager
     async def lifespan(app):
@@ -45,8 +47,9 @@ def create():
         yield
         monitor.stop.set()
         watcher.join(2)
-        for b in app.state.bridges:
-            b.close()
+        with mqtt_lock:
+            for b in app.state.bridges:
+                b.close()
         library.workers.shutdown(wait=False, cancel_futures=True)
 
     app = FastAPI(title="Управление AES67", version="1.0", lifespan=lifespan)
@@ -328,9 +331,36 @@ def create():
     @private.get("/mqtt")
     def mqtt_status():
         return [
-            dict(client=b.cfg.client, online=b.online, error=b.error)
+            dict(
+                **b.cfg.model_dump(mode="json", exclude={"password"}),
+                online=b.online,
+                error=b.error
+            )
             for b in app.state.bridges
         ]
+
+    @private.put("/mqtt/{client}")
+    def broker(client: str, credentials: Credentials, config: Broker | None = None):
+        check(auth.verify(credentials.password.get_secret_value()))
+        need(config is None or config.client == client)
+        with mqtt_lock:
+            bridges = app.state.bridges
+            old = next((b for b in bridges if b.cfg.client == client), None)
+            new = [b for b in bridges if b is not old]
+            need(config is not None or old is not None)
+            if config:
+                need(len(new) < 16)
+                if config.scenes is not None:
+                    need(config.scenes <= service.doc.scenes.keys())
+                new.append(Bridge(service, config))
+            persist(service, [b.cfg for b in new])
+            if old:
+                old.close()
+            bridges[:] = new
+            if config:
+                new[-1].start()
+            monitor.record("MQTT_CONFIG", "changed")
+            return mqtt_status()
 
     @private.post("/generator")
     def generator(

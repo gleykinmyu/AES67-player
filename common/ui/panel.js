@@ -72,6 +72,7 @@ $('#login').onsubmit=async e=>{e.preventDefault();const password=e.target.passwo
 $('#exit').onclick=async()=>{await post('auth/logout');loggedOut()}
 $('#panic').onclick=()=>post('stopAll')
 $('#dismiss').onclick=()=>dialog.close()
+dialog.addEventListener('close',()=>{for(const p of dialog.querySelectorAll('input[type=password]'))p.value=''})
 function form(title,fields,done){
  dialog.querySelector('h2').textContent=title
  $('#fields').innerHTML=Object.entries(fields).map(([name,[label,val,type='text',min,max]])=>{
@@ -327,11 +328,9 @@ function render(){
    if(d.last)add(list,'article','','Рендер '+d.last.renderUs+' мкс · Пробуждение '+d.last.wakeUs+' мкс · XRUN '+d.last.xruns)
   })
  }
- if(screen==='MQTT'){
-  const pre=add(body,'pre')
-  api(screen==='MQTT'?'mqtt':'diagnostics').then(x=>pre.textContent=JSON.stringify(x,null,2))
- }
+ if(screen==='MQTT')mqttPanel()
  if(screen==='Система'){
+  securityPanel()
   const row=add(body,'div','line')
   add(row,'a','','Скачать конфигурацию').href='/api/v1/backup'
   add(row,'a','','OpenAPI').href='/openapi.json'
@@ -346,3 +345,67 @@ function render(){
 api('auth/session').then(openPanel).catch(loggedOut)
 
 
+function connection(c={}){
+ const fields={client:['Client ID',c.client||'player1'],host:['Адрес',c.host||''],port:['Порт',c.port||8883,'number',1,65535],prefix:['Префикс',c.prefix||'aes67'],username:['Пользователь',c.username||''],password:['Пароль брокера','','password'],tls:['TLS',c.tls??true,'checkbox'],commands:['Приём команд',!!c.commands,'checkbox'],states:['Состояния',c.states??true,'checkbox'],events:['События',c.events??true,'checkbox'],wb:['Wiren Board',!!c.wb,'checkbox'],ha:['Home Assistant',!!c.ha,'checkbox'],scenes:['Номера сцен через запятую или * для всех',c.scenes?.join(',')??'*'],admin:['Подтвердите паролем администратора','','password']}
+ form('Подключение MQTT',fields,async v=>{
+  if(c.client&&c.client!==v.client)throw Error('Для смены Client ID создайте отдельное подключение')
+  const {admin,...config}=v
+  config.scenes=v.scenes==='*'?null:v.scenes.split(',').map(Number)
+  config.bind=c.bind||''
+  if(!confirm('Подключиться к '+v.host+' и применить настройки MQTT?'))return
+  await api('mqtt/'+encodeURIComponent(v.client),'PUT',{credentials:{password:admin},config})
+  render()
+ })
+}
+function mqttPanel(){
+ body.append(button('Добавить брокер',()=>connection()))
+ const grid=add(body,'div','grid')
+ api('mqtt').then(list=>{
+  if(!list.length)add(grid,'p','muted','Нет подключений')
+  for(const c of list){
+   const card=add(grid,'article')
+   add(card,'h2','',c.client+' · '+(c.online?'Подключён':'Нет связи'))
+   add(card,'p','',c.host+' · '+c.port+' · '+c.prefix+' · '+(c.tls?'TLS':'Без TLS'))
+   if(c.error)add(card,'p','',c.error)
+   card.append(button('Настроить',()=>connection(c)),button('Удалить',()=>form('Удалить '+c.client,{password:['Пароль администратора','','password']},async credentials=>{
+    await api('mqtt/'+encodeURIComponent(c.client),'PUT',{credentials,config:null});render()
+   })))
+  }
+ })
+}
+function securityPanel(){
+ const row=add(body,'div','line')
+ row.append(button('Сменить пароль',()=>form('Смена пароля',{old:['Действующий пароль','','password'],next:['Новый пароль, от 12 символов','','password'],repeat:['Повторите пароль','','password']},async v=>{
+  if(v.next!==v.repeat)throw Error('Пароли не совпадают')
+  await post('auth/password',{old:{password:v.old},new:{password:v.next}});loggedOut()
+ })))
+ row.append(button('Создать токен',()=>{
+  const fields={name:['Имя',''],control:['Управление',false,'checkbox'],expires:['Срок в днях, 0 без ограничения',1,'number',0,365],nets:['Подсети через запятую или *','*']}
+  for(const [id,name] of Object.entries(active.scenes))fields['s_'+id]=[id+' · '+name,false,'checkbox']
+  form('Доступ к сценам',fields,async v=>{
+   const scenes=Object.keys(v).filter(k=>k.startsWith('s_')&&v[k]).map(k=>Number(k.slice(2)))
+   if(!scenes.length)throw Error('Выберите сцену')
+   const result=await post('auth/tokens',{name:v.name,control:v.control,expires:v.expires?v.expires*86400:null,networks:v.nets==='*'?[]:v.nets.split(',').map(x=>x.trim()),scenes})
+   prompt('Скопируйте токен. Повторный просмотр недоступен',result.secret);render()
+  })
+ }))
+ const list=add(body,'div','grid')
+ api('auth/sessions').then(sessions=>{
+  for(const s of sessions){
+   const card=add(list,'article')
+   add(card,'h2','',s.current?'Текущая сессия':'Сессия')
+   add(card,'p','',s.ip+' · '+s.idle+' с без действий')
+   add(card,'small','',s.client)
+   if(!s.current)card.append(button('Завершить',async()=>{await api('auth/sessions/'+s.id,'DELETE');render()}))
+  }
+ })
+ api('auth/tokens').then(tokens=>{
+  for(const t of tokens){
+   const card=add(list,'article')
+   add(card,'h2','',t.name)
+   add(card,'p','',(t.control?'Управление':'Чтение')+' · сцены '+t.scenes.join(', '))
+   add(card,'small','',t.until?new Date(t.until*1000).toLocaleString():'Без ограничения срока')
+   card.append(button('Отозвать',async()=>{await api('auth/tokens/'+t.id,'DELETE');render()}))
+  }
+ })
+}

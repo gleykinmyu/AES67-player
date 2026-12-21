@@ -93,6 +93,25 @@ def test_admin(player, tmp_path, monkeypatch):
         assert data.content[:2] == b"PK"
         res = post("packages?version=3", files={"file": ("show.zip", data.content)})
         assert res.json()["conflicts"] == ["SHOW"]
+        secret = secrets.token_hex(24)
+        body = dict(
+            credentials=dict(password="wrong"),
+            config=dict(
+                host="127.0.0.1", client="lab", username="test", password=secret
+            ),
+        )
+        assert c.put("/api/v1/mqtt/lab", json=body).status_code == 403
+        from player.mqtt import Bridge
+
+        monkeypatch.setattr(Bridge, "start", lambda b: None)
+        monkeypatch.setattr(Bridge, "close", lambda b: None)
+        body["credentials"]["password"] = password
+        res = c.put("/api/v1/mqtt/lab", json=body)
+        assert res.status_code == 200 and secret not in res.text
+        assert secret not in get("mqtt").text
+        assert (tmp_path / "mqtt.json").is_file()
+        body["config"] = None
+        assert c.put("/api/v1/mqtt/lab", json=body).json() == []
         with c.websocket_connect(
             "wss://localhost:8443/ws/v1", headers={"origin": origin}
         ) as ws:
@@ -101,3 +120,25 @@ def test_admin(player, tmp_path, monkeypatch):
             assert post("auth/logout").status_code == 200
             assert ws.receive()["type"] == "websocket.close"
         assert get("state").status_code == 401
+
+
+def test_idle_socket(player, tmp_path, monkeypatch):
+    password = secrets.token_hex(16)
+    monkeypatch.setenv("PLAYER_PASSWORD", password)
+    monkeypatch.setenv("PLAYER_IDLE", "1")
+    origin = "https://localhost:8443"
+    with TestClient(create(), base_url=origin, headers={"origin": origin}) as c:
+        assert (
+            c.post("/api/v1/auth/login", json=dict(password=password)).status_code
+            == 200
+        )
+        with c.websocket_connect(
+            "wss://localhost:8443/ws/v1", headers={"origin": origin}
+        ) as ws:
+            ws.send_json(dict(action="subscribe", channels=["player"]))
+            assert ws.receive_json()["revision"] == 0
+            for _ in range(12):
+                event = ws.receive()
+                if event["type"] == "websocket.close":
+                    break
+            assert event["code"] == 4401

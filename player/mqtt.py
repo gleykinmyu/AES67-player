@@ -1,4 +1,4 @@
-import json, os, time, re, threading, math
+import json, os, time, re, threading, math, tempfile
 from pydantic import BaseModel, Field, SecretStr
 import paho.mqtt.client as mqtt
 from player.ipc import Error
@@ -10,7 +10,7 @@ class Broker(BaseModel):
     port: int = Field(ge=1, le=65535, default=8883)
     client: Key
     username: str = Field(min_length=1)
-    password: SecretStr
+    password: SecretStr = Field(min_length=1)
     prefix: str = Field(
         pattern=r"^[a-zA-Z0-9_-]+(?:/[a-zA-Z0-9_-]+)*$", default="aes67"
     )
@@ -425,6 +425,23 @@ class Bridge:
                 except Exception:
                     self.error = "STATE"
                     self.client.publish(self.node + "/health", "error", retain=True)
+
+
+def persist(service, configs):
+    data = [
+        dict(
+            c.model_dump(mode="json", exclude={"password"}),
+            password=c.password.get_secret_value(),
+        )
+        for c in configs
+    ]
+    with tempfile.NamedTemporaryFile(
+        dir=service.home, mode="w", encoding="utf-8", delete=False
+    ) as f:
+        json.dump(data, f)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(f.name, service.home / "mqtt.json")
 
 
 def load(service):
