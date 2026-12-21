@@ -84,7 +84,8 @@ class Bridge:
         )
         c.username_pw_set(cfg.username, cfg.password.get_secret_value())
         if cfg.tls:
-            c.tls_set()
+            ca = s.home / "mqtt-ca.crt"
+            c.tls_set(ca_certs=str(ca) if ca.is_file() else None)
         c.will_set(self.will, "offline", qos=1, retain=True)
         c.reconnect_delay_set(1, 30)
         c.on_connect = self.connected

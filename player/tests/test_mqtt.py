@@ -1,4 +1,4 @@
-import os, secrets, time, subprocess, socket, json, pytest, shutil
+import ssl, os, secrets, time, subprocess, socket, json, pytest, shutil
 from pathlib import Path
 from player.mqtt import Bridge, Broker, mqtt
 from player.model import Document
@@ -84,6 +84,8 @@ def test_broker(player, tmp_path):
             c.subscribe("#") if not r.is_failure else events.append(("denied", ""))
         )
         c.on_message = lambda c, u, m: events.append((m.topic, m.payload.decode()))
+        if address != port:
+            c.tls_set(ca_certs=str(tmp_path / "mqtt-ca.crt"))
         c.connect("127.0.0.1", address)
         c.loop_start()
         clients.append(c)
@@ -130,12 +132,42 @@ def test_broker(player, tmp_path):
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             another = sock.getsockname()[1]
+        openssl = shutil.which("openssl") or "C:/Program Files/Git/usr/bin/openssl.exe"
+        subprocess.run(
+            [
+                openssl,
+                "req",
+                "-x509",
+                "-newkey",
+                "rsa:2048",
+                "-nodes",
+                "-days",
+                "1",
+                "-subj",
+                "/CN=local-test",
+                "-addext",
+                "subjectAltName=IP:127.0.0.1",
+                "-keyout",
+                "test.key",
+                "-out",
+                "mqtt-ca.crt",
+            ],
+            check=True,
+            cwd=tmp_path,
+            stderr=subprocess.DEVNULL,
+        )
         (tmp_path / "second.conf").write_text(
             (tmp_path / "broker.conf")
             .read_text()
             .replace(f"listener {port}", f"listener {another}")
+            + "\ncertfile mqtt-ca.crt\nkeyfile test.key\n"
         )
         isolated = launch("second.conf")
+        with pytest.raises(ssl.SSLCertVerificationError):
+            with socket.create_connection(("127.0.0.1", another), timeout=3) as conn:
+                ssl.create_default_context().wrap_socket(
+                    conn, server_hostname="127.0.0.1"
+                )
         observer = client("desk", pw, another)
         second = Bridge(
             s,
@@ -143,6 +175,7 @@ def test_broker(player, tmp_path):
                 update=dict(
                     client="restricted",
                     port=another,
+                    tls=True,
                     scenes={2},
                     prefix="other",
                     wb=False,
