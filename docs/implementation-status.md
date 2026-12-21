@@ -13,12 +13,12 @@ PASS относится только к указанному сценарию. P
 | № | Реализация | Проверка и результат | Ограничение |
 |---|---|---|---|
 | 1 | player/model.py, S | T/test_api.py PASS | Ссылка на блок в пределах шоу |
-| 2 | UI, S | T/test_api.py, T/test_browser.py PARTIAL | Редактирование общего блока и копирование, не все действия автоматизированы |
+| 2 | UI, S | T/test_api.py, T/test_browser.py PARTIAL | Проверены копирование, назначение, удаление с зависимостями в двух шоу и фильтр свободных блоков. Не все действия автоматизированы |
 | 3 | common/audio.cpp, R | T/capture.cpp, T/scenarios.cpp PASS | PCM без DSP приёмника |
 | 4 | R, S | T/scenarios.cpp, T/test_api.py PASS | Доступность зависит от носителя |
 | 5 | R | T/scenarios.cpp PASS | Проверены цикл и выбор по времени, 180 выборок на 90 треках в T/test_playlist.py |
 | 6 | common/audio.cpp | T/pcm_check.py PASS | Ограничение по отсчётам, не dBTP |
-| 7 | player/config.hpp, UI | T/test_browser.py PARTIAL | Ручные сложные связи не проверены на площадке |
+| 7 | player/config.hpp, UI | T/test_browser.py PARTIAL | В Chrome проверена очистка ручного триггера при удалении блока. Сложные связи не проверены на площадке |
 | 8 | player/media.cpp, analyse.cpp, common/storage.py | T/decode.cpp, T/formats.py PARTIAL | Нет физического извлечения, сырой AAC с padding |
 | 9 | player/mqtt.py | T/test_mqtt.py PARTIAL | Два локальных брокера, независимые ACL и TLS, без внешних серверов |
 | 10 | player/mqtt.py | T/test_mqtt.py PASS | MQTT 5, ACL тестовой конфигурации |
