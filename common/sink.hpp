@@ -1,0 +1,111 @@
+#pragma once
+#include "audio.hpp"
+#include "queue.hpp"
+#include <atomic>
+#include <chrono>
+#include <fstream>
+#include <thread>
+#ifdef __linux__
+#include <alsa/asoundlib.h>
+#endif
+namespace audio {
+using Clock = std::chrono::steady_clock;
+struct Packet {
+  uint8_t bytes[Max * 24];
+};
+class Sink {
+  Queue<Packet> fifo{128};
+  std::atomic<bool> done = false;
+  std::ofstream file;
+  std::thread writer;
+#ifdef __linux__
+  snd_pcm_t *device = nullptr;
+#endif
+public:
+  int frames;
+  uint64_t xruns = 0, drops = 0;
+  bool live = false;
+  Sink(std::string name, int n) : frames(n) {
+    if (n <= 0 || n > Max)
+      throw std::invalid_argument("frames");
+    if (name == "null")
+      return;
+    if (name.starts_with("alsa:")) {
+#ifdef __linux__
+      if (snd_pcm_open(&device, name.substr(5).c_str(), SND_PCM_STREAM_PLAYBACK,
+                       SND_PCM_NONBLOCK) < 0)
+        throw std::runtime_error("ALSA open");
+      snd_pcm_hw_params_t *p;
+      snd_pcm_hw_params_alloca(&p);
+      if (snd_pcm_hw_params_any(device, p) < 0 ||
+          snd_pcm_hw_params_set_access(device, p,
+                                       SND_PCM_ACCESS_RW_INTERLEAVED) < 0 ||
+          snd_pcm_hw_params_set_format(device, p, SND_PCM_FORMAT_S24_3LE) < 0 ||
+          snd_pcm_hw_params_set_channels(device, p, 8) < 0 ||
+          snd_pcm_hw_params_set_rate(device, p, 48000, 0) < 0 ||
+          snd_pcm_hw_params_set_period_size(device, p, 48, 0) < 0 ||
+          snd_pcm_hw_params_set_buffer_size(device, p, 1920) < 0 ||
+          snd_pcm_hw_params(device, p) < 0)
+        throw std::runtime_error("ALSA format");
+      live = true;
+      return;
+#else
+      throw std::runtime_error("ALSA unavailable");
+#endif
+    }
+    if (!name.starts_with("file:"))
+      throw std::invalid_argument("sink");
+    file.open(name.substr(5), std::ios::binary);
+    if (!file)
+      throw std::runtime_error("capture");
+    writer = std::thread([this] {
+      Packet p;
+      while (!done || fifo.size()) {
+        if (fifo.pop(p))
+          file.write((char *)p.bytes, frames * 24);
+        else
+          std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      }
+    });
+  }
+  bool send(const uint8_t *data) {
+#ifdef __linux__
+    if (device) {
+      for (int i = 0; i < frames;) {
+        int k = snd_pcm_writei(device, data + i * 24, frames - i);
+        if (k == -EAGAIN) {
+          if (snd_pcm_wait(device, 100) <= 0)
+            return false;
+          continue;
+        }
+        if (k < 0) {
+          ++xruns;
+          return snd_pcm_recover(device, k, 1) >= 0;
+        }
+        if (!k)
+          return false;
+        i += k;
+      }
+    }
+#endif
+    if (writer.joinable()) {
+      Packet packet;
+      std::memcpy(packet.bytes, data, 24 * frames);
+      if (!fifo.push(packet)) {
+        ++drops;
+        return false;
+      }
+    }
+    return true;
+  }
+  ~Sink() {
+    done = true;
+    if (writer.joinable())
+      writer.join();
+#ifdef __linux__
+    if (device)
+      snd_pcm_close(device);
+#endif
+  }
+};
+} // namespace audio
