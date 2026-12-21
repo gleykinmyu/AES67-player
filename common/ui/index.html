@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="ru">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AES67 · Звуковой сервер</title><link rel="stylesheet" href="panel.css"><script type="module" src="panel.js"></script></head>
+<body>
+<div id="toast" role="alert" hidden></div>
+<form id="login" hidden><b class="brand">AES67 / PLAYER</b><h1>Вход в панель</h1>
+<label>Пароль администратора<input name="password" type="password" autocomplete="current-password" required></label>
+<button class="play">Войти</button></form>
+<main hidden>
+<header><b class="brand">AES67 / PLAYER</b><span id="health">Подключение…</span><button id="panic">Стоп всё</button><button id="exit">Выйти</button></header>
+<nav></nav>
+<div class="bar"><span id="revision"></span><button id="cancel">Отменить</button><button id="save">Сохранить</button><button class="play" id="apply">Применить</button></div>
+<section id="body"></section>
+</main>
+<dialog><form id="editor"><h2></h2><div id="fields"></div><div class="line"><button type="button" id="dismiss">Отмена</button><button class="play">Готово</button></div></form></dialog>
+</body></html>
