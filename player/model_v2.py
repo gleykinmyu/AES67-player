@@ -155,6 +155,7 @@ class Installation(Record):
             installationId=self.installationId,
             players=[
                 Slot.model_validate(p.model_dump(include=set(Slot.model_fields)))
-                for p in self.players if p.id in ids
+                for p in self.players
+                if p.id in ids
             ],
         )

@@ -14,6 +14,14 @@ def preview(doc: Document):
     if len(users) > 65535:
         raise ValueError("PLAYER_ID_LIMIT")
     ids = {key: n for n, key in enumerate(sorted(users), 1)}
+    return report(doc, ids)
+
+
+def report(doc: Document, ids: dict[str, int]):
+    """Use the caller's identity map for this document's assigned blocks."""
+    users = doc.users()
+    if set(ids) != users.keys() or len(set(ids.values())) != len(ids):
+        raise ValueError("IDENTITY_MAP")
     members = defaultdict(list)
     players, unused, variants, routes, review = [], [], [], [], []
     speech = defaultdict(set)

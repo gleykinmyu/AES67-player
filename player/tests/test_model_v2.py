@@ -8,7 +8,11 @@ from player.model_v2 import Device, Installation, Showfile
 
 
 def fixture():
-    return json.loads((Path(__file__).parent / "fixtures/installation-v2.json").read_text(encoding="utf-8"))
+    return json.loads(
+        (Path(__file__).parent / "fixtures/installation-v2.json").read_text(
+            encoding="utf-8"
+        )
+    )
 
 
 def test_groups_and_portability():
@@ -35,22 +39,25 @@ def test_groups_and_portability():
         Device(schemaVersion=2, nodeId="A", password="test")
 
 
-@pytest.mark.parametrize("change", [
-    lambda d: d.update(schemaVersion=1),
-    lambda d: d["players"][0].update(id=True),
-    lambda d: d["players"][0].update(id=65536),
-    lambda d: d["players"].append(d["players"][0]),
-    lambda d: d["groups"].append(d["groups"][0]),
-    lambda d: d["groups"][0]["players"].append(1),
-    lambda d: d["groups"][0]["players"].append(12),
-    lambda d: d["messages"].clear(),
-    lambda d: d["players"][2].update(startup="always"),
-    lambda d: d["players"][2]["tracks"].append(d["players"][2]["tracks"][0]),
-    lambda d: d["routes"][0].update(sources=[1]),
-    lambda d: d["routes"][0].update(player=4),
-    lambda d: d["routes"][0].update(output=9),
-    lambda d: d["routes"].append(d["routes"][0]),
-])
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda d: d.update(schemaVersion=1),
+        lambda d: d["players"][0].update(id=True),
+        lambda d: d["players"][0].update(id=65536),
+        lambda d: d["players"].append(d["players"][0]),
+        lambda d: d["groups"].append(d["groups"][0]),
+        lambda d: d["groups"][0]["players"].append(1),
+        lambda d: d["groups"][0]["players"].append(12),
+        lambda d: d["messages"].clear(),
+        lambda d: d["players"][2].update(startup="always"),
+        lambda d: d["players"][2]["tracks"].append(d["players"][2]["tracks"][0]),
+        lambda d: d["routes"][0].update(sources=[1]),
+        lambda d: d["routes"][0].update(player=4),
+        lambda d: d["routes"][0].update(output=9),
+        lambda d: d["routes"].append(d["routes"][0]),
+    ],
+)
 def test_invalid_document(change):
     data = fixture()
     change(data)
