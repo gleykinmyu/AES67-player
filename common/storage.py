@@ -77,7 +77,7 @@ class Library:
                         users.add(name)
         return sorted(users)
 
-    def upload(self, name, fp, storage):
+    def upload(self, name, fp, storage, expected=None):
         safe_name(name)
         directory = volume(self.root, storage)
         sha = hashlib.sha256()
@@ -121,6 +121,7 @@ class Library:
                 and info["streams"][0]["channels"] in (1, 2)
             )
             digest = sha.hexdigest()
+            need(expected is None or digest == expected)
             dest = location(self.root, digest, storage)
             with self.s.lock:
                 if dest.exists():
@@ -201,7 +202,7 @@ class Library:
         if action == "copy":
             need(storage != target)
             with path.open("rb") as f:
-                return self.upload(name, f, target)
+                return self.upload(name, f, target, expected=key)
         with self.s.lock:
             if action == "rename":
                 self.s.db.execute(

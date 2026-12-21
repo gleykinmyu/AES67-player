@@ -208,14 +208,31 @@ async function filePage(){
  upload.onchange=()=>send(upload.files)
  body.ondragover=e=>e.preventDefault()
  body.ondrop=e=>{e.preventDefault();send(e.dataTransfer.files)}
+ function transfer(f,move){
+  const options=Object.fromEntries(Array.from(storage.options).filter(o=>o.value!==f.storage).map(o=>[o.value,o.text]))
+  if(!Object.keys(options).length)return note('Нет другого доступного хранилища')
+  form(move?'Перенести файл и ссылки':'Копировать запись',{target:['Назначение',Object.keys(options)[0],options]},async v=>{
+   if(move&&!confirm('Изменить ссылки в черновике всех шоу? Оригинал останется до отдельного удаления после применения.'))return
+   const params=new URLSearchParams({storage:f.storage,target:v.target,name:f.name})
+   const copy=await post('files/'+f.file+'/copy?'+params)
+   if(copy.file!==f.file)throw Error('Контрольная сумма исходного файла изменилась')
+   if(move){
+    for(const item of Object.values(doc.shows))for(const b of Object.values(item.blocks))for(const t of b.tracks){
+     if(t.file===f.file&&t.storage===f.storage)t.storage=v.target
+    }
+   }
+   files=await api('files');render();note(move?'Ссылки перенесены. Сохраните и примените черновик.':'Копия проверена')
+  })
+ }
  function draw(){
   grid.replaceChildren()
   for(const f of files.filter(f=>f.name.toLowerCase().includes(search.value.toLowerCase()))){
    const card=add(grid,'article')
    add(card,'h2','',f.name)
-   add(card,'small','',[(f.size/1048576).toFixed(2)+' МиБ',f.analysis.frames?Math.round(f.analysis.frames/48000)+' с':'Анализ…',f.analysis.lufs?f.analysis.lufs.toFixed(1)+' LUFS':'',...f.used].filter(Boolean).join(' · '))
+   add(card,'small','',[{ram:'RAM · временно',usb:'USB',media:'Диск'}[f.storage],(f.size/1048576).toFixed(2)+' МиБ',f.analysis.frames?Math.round(f.analysis.frames/48000)+' с':'Анализ…',f.analysis.lufs?f.analysis.lufs.toFixed(1)+' LUFS':'',...f.used].filter(Boolean).join(' · '))
    const preview=add(card,'audio');preview.controls=true;preview.preload='none';preview.src='/api/v1/files/'+f.file+'?storage='+f.storage
    const row=add(card,'div','line'),link=add(row,'a','','Скачать');link.href=preview.src;link.download=f.name
+   row.append(button('Копировать',()=>transfer(f,false)),button('Перенести',()=>transfer(f,true)))
    row.append(button('Имя',async()=>{const n=prompt('Имя файла',f.name);if(n){await post('files/'+f.file+'/rename?storage='+f.storage+'&name='+encodeURIComponent(n));files=await api('files');render()}}),button('Удалить',async()=>{if(confirm('Удалить файл '+f.name+'?')){await post('files/'+f.file+'/delete?storage='+f.storage);files=await api('files');render()}}))
   }
  }
