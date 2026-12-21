@@ -35,13 +35,12 @@ case "${1:-help}" in
     echo "Профиль уже запущен. Для проверки используйте audioctl status"
     exit 0
   fi
-  mkdir -p "$base"/{data/media,cert,transport}
+  mkdir -p "$base"/{data/media,cert}
   if [[ ! -f $base/cert/server.key ]];then
     openssl req -x509 -nodes -newkey rsa:3072 -days 365 -subj /CN=localhost -addext "subjectAltName=DNS:localhost,IP:127.0.0.1" -keyout "$base/cert/server.key" -out "$base/cert/server.crt"
   fi
   if [[ $(id -u) == 0 ]];then
     chown "$PLAYER_UID:$PLAYER_GID" "$base"/{data,data/media,cert,cert/server.key,cert/server.crt}
-    chmod 755 "$base/transport"
   fi
   "${compose[@]}" build
   if [[ ! -e $base/data/admin.hash ]];then "$0" reset-password;fi
@@ -105,7 +104,7 @@ PY
   exit 1;;
  rollback)
   require_window
-  docker compose -p aes67-v1 -f player/compose.yaml -f player/live.yaml stop control engine aes67
+  CARD="${CARD:-0}" AUDIO_GID="${AUDIO_GID:-0}" AUDIO_IF="${AUDIO_IF:-unused}" docker compose -p aes67-v1 -f player/compose.yaml -f player/live.yaml stop control engine aes67
   "${original[@]}" start audio;;
  monitor)
   [[ ${2:-} =~ ^(0[.]5|1|8|24|26|72)$ ]]
