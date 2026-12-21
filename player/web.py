@@ -246,6 +246,30 @@ def create():
     def jobs():
         return library.jobs.copy()
 
+    @private.get("/packages")
+    def export_package(show: str | None = None, media: bool = False):
+        from player.packages import export_package
+        from starlette.background import BackgroundTask
+
+        path = export_package(service, show, media)
+        return FileResponse(
+            path,
+            media_type="application/zip",
+            filename="show.zip" if show else "installation.zip",
+            background=BackgroundTask(path.unlink, missing_ok=True),
+        )
+
+    @private.post("/packages")
+    def import_package(
+        file: UploadFile,
+        version: int,
+        confirm: bool = False,
+        as_name: str | None = None,
+    ):
+        from player.packages import import_package
+
+        return import_package(service, library, file.file, version, confirm, as_name)
+
     @private.get("/backup")
     def backup():
         return Response(

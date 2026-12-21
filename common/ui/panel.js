@@ -235,6 +235,29 @@ function overview(){
  }
 }
 function projects(){
+ const downloads=add(body,'div','line')
+ for(const [title,url] of [['Шоу','?show='+show],['Шоу с файлами','?show='+show+'&media=true'],['Все проекты и файлы','?media=true']]){
+   add(downloads,'a','',title).href='/api/v1/packages'+url
+ }
+ const upload=add(downloads,'input');upload.type='file';upload.accept='.zip';upload.ariaLabel='Импорт ZIP'
+ upload.onchange=async()=>{
+  if(!upload.files.length)return
+  if(!$('#save').disabled)return note('Сначала сохраните черновик')
+  const data=new FormData();data.append('file',upload.files[0])
+  let path='packages?version='+version
+  let info=await post(path,data)
+  if(info.conflicts.includes('SHOW')){
+   const id=prompt('Задайте новый ID для копии шоу')
+   if(!id)return
+   path+='&as_name='+encodeURIComponent(id)
+   info=await post(path,data)
+  }
+  if(info.missing.length||info.conflicts.length)return note('Недоступно файлов '+info.missing.length+'. Конфликты '+info.conflicts.join(', '))
+  if(!confirm('Импортировать в черновик? Файлов в пакете '+info.files))return
+  const d=await post(path+'&confirm=true',data)
+  doc=d.document;saved=structuredClone(doc);version=d.version;files=await api('files');render()
+ }
+
  const row=add(body,'div','line')
  for(const copy of [false,true])row.append(button(copy?'Дублировать':'Новое шоу',()=>form('Шоу',{name:['Название','']},v=>{
   const key='s'+crypto.randomUUID().replaceAll('-','')

@@ -75,6 +75,12 @@ def test_admin(player, tmp_path, monkeypatch):
             post("backup/restore?version=2", json=get("backup").json()).status_code
             == 200
         )
+        assert get("diagnostics/export").content[:2] == b"PK"
+        assert post("preflight").json()["verified"] is False
+        data = get("packages?show=main&media=true")
+        assert data.content[:2] == b"PK"
+        res = post("packages?version=3", files={"file": ("show.zip", data.content)})
+        assert res.json()["conflicts"] == ["SHOW"]
         with c.websocket_connect(
             "wss://localhost:8443/ws/v1", headers={"origin": origin}
         ) as ws:
