@@ -2,7 +2,7 @@
 
 База origin/main 79ba505, ветка feature/player-runtime-v1. Состояние на 21.12.2026. Рабочая версия на Pi не изменялась. Свежего подтверждения её состояния нет. В рабочей папке изначально отсутствовал клон. Git fetch выполнен в новом репозитории. Локальный поиск не обнаружил другую копию с этим origin, bundle проекта и iptv-common-ui.zip. SHA 78f2013 и 8236f0a отсутствуют. Исследования lab, experiments и исходный профиль сохранены без изменений. Публикации не было.
 
-Windows AMD64, Python 3.12.10, LLVM MinGW 23.1.6, CMake 4.4.0, FFmpeg 8.1.2. WSL2 и Docker Desktop на хосте отсутствуют. Альтернативный стенд — QEMU AArch64 virt без NIC, ядро Debian 6.1.0-50-cloud-arm64, библиотеки Bookworm, временный initramfs, Docker Engine 27.5.1 внутри гостя. Кросс-компилятор Zig 0.14.1, GNU ABI 2.36. Измерения времени под эмуляцией для оценки Pi непригодны.
+Windows AMD64, Python 3.12.10, LLVM MinGW 23.1.6, CMake 4.4.0, FFmpeg 8.1.2. WSL2 и Docker Desktop на хосте отсутствуют. Альтернативный стенд — QEMU AArch64 virt и x86-64 pc без NIC, ядра Debian 6.1.0-50-cloud-arm64 и 6.1.0-50-arm64 с snd-aloop, библиотеки Bookworm, временный initramfs, Docker Engine 27.5.1 внутри гостя. Кросс-компилятор Zig 0.14.1, GNU ABI 2.36. Измерения времени под эмуляцией для оценки Pi непригодны.
 
 ## Как читать статусы
 
@@ -20,7 +20,7 @@ PASS относится только к указанному сценарию. P
 | 6 | common/audio.cpp | T/pcm_check.py PASS | Ограничение по отсчётам, не dBTP |
 | 7 | player/config.hpp, UI | T/test_browser.py PARTIAL | Ручные сложные связи не проверены на площадке |
 | 8 | player/media.cpp, analyse.cpp, common/storage.py | T/decode.cpp, T/formats.py PARTIAL | Нет физического извлечения, сырой AAC с padding |
-| 9 | player/mqtt.py | T/test_mqtt.py PARTIAL | Один реальный тестовый брокер |
+| 9 | player/mqtt.py | T/test_mqtt.py PARTIAL | Два реальных локальных брокера, тест без TLS |
 | 10 | player/mqtt.py | T/test_mqtt.py PASS | MQTT 5, ACL тестовой конфигурации |
 | 11 | S, player/mqtt.py | T/test_mqtt.py PASS | Арбитраж остаётся внешним |
 | 12 | R | T/scenarios.cpp PASS | 21 комбинация и повтор речи |
@@ -36,8 +36,8 @@ PASS относится только к указанному сценарию. P
 | 22 | S, player/packages.py | T/test_package.py PARTIAL | Полный перенос секретов исключён |
 | 23 | S, API | T/test_api.py PASS | MQTT не активирует шоу |
 | 24 | common/host_agent.py | T/test_host.py PARTIAL | Реальные сетевые изменения заблокированы, нет управления Wi-Fi и SSH |
-| 25 | API | T/test_api.py PARTIAL | Часть длительных операций синхронная |
-| 26 | common/auth.py | T/test_api.py PARTIAL | Токены только в памяти, нет IP-фильтра |
+| 25 | API | T/test_api.py PARTIAL | Предварительная проверка пакета и экспорт синхронны, подтверждённый импорт через UI в фоне |
+| 26 | common/auth.py | T/test_api.py PARTIAL | Проверены подсети и отзыв после рестарта в T/test_auth.py. Конфигурация токенам закрыта |
 | 27 | UI | T/test_browser.py PARTIAL | Адаптация панели проекта без общего архива |
 | 28 | audioctl, install.sh, uninstall.sh | docker compose config PARTIAL | Нет автоматической установки модуля и полного обновления |
 
@@ -48,7 +48,7 @@ PASS относится только к указанному сценарию. P
 | 1 | CMakeLists.txt, common/audio.hpp | PASS, отдельная библиотека и процесс, T/capture.cpp |
 | 2 | R, common/sink.hpp | PARTIAL, 64 блока, 32 голоса, переносимое ядро с переменным числом выходов, Runtime v1 фиксирует 8 |
 | 3 | player/media.cpp, config.hpp | PARTIAL, T/decode.cpp, T/formats.py. Потоки с отдельными очередями и подготовкой 500 мс, нет полного планировщика USB |
-| 4 | R, player/config.hpp | PARTIAL, T/scenarios.cpp. Сохраняется позиция неизменённых источников, удаление маршрута без хвоста |
+| 4 | R, player/config.hpp | PARTIAL, T/scenarios.cpp. Сохраняется позиция неизменённых источников, закрытие маршрута за 240 кадров. При другой структуре треков требуется новый запуск |
 | 5 | common/audio.cpp, player/analyse.cpp | PASS, T/pcm_check.py и измерение LUFS ARM64, точность независимого True Peak не проверена |
 | 6 | R, common/queue.hpp | PARTIAL, T/rtcheck.cpp. Перехваты вызовов в статически слинкованных объектах, внешние DSO не охвачены |
 | 7 | R, player/config.hpp | PARTIAL, T/rtcheck.cpp, T/scenarios.cpp. Ограничения пулов заданы при сборке, нет точного RSS |
@@ -75,21 +75,21 @@ PASS относится только к указанному сценарию. P
 | A08 | PARTIAL | player/media.cpp, T/formats.py | 11 форматов, 44,1/48/96, сырой AAC 145408 вместо 144000, нет полной комбинационной матрицы |
 | A09 | PASS | R, T/test_browser.py, T/test_mqtt.py, T/test_isolation.py | Остановка процесса команд во время речи и музыки. Один старт, ровно один фрагмент речи, возврат уровня и совпадение 4800 отсчётов соседнего канала после цикла |
 | F01 | PARTIAL | common/storage.py, T/test_api.py | Внутреннее хранилище и защита путей, USB и RAM физически не проверены |
-| F02 | PARTIAL | common/storage.py, T/test_api.py | Зависимый файл защищён, замена во время воспроизведения не подтверждена |
-| F03 | PARTIAL | player/config.hpp, T/test_runtime.py | Неудачная активация не меняет активную, физический возврат носителя не испытан |
+| F02 | PARTIAL | common/storage.py, T/test_api.py | Зависимый файл защищён. T/test_versions.py подтверждает старую версию до нового запуска при сохранении порядка и ID |
+| F03 | PARTIAL | player/config.hpp, T/test_runtime.py | T/test_versions.py изолирует повреждение, возврат после применения исправного файла, физический носитель не испытан |
 | F04 | PARTIAL | player/packages.py, T/test_package.py | Проверены конфликт объекта, независимый черновик и защита пути |
-| F05 | PARTIAL | S, T/test_api.py | Изменение одной сцены без сброса общей позиции, не проверено затухание удаляемого блока |
+| F05 | PARTIAL | S, T/test_api.py | Изменение одной сцены без сброса общей позиции, затухание удалённого маршрута в T/scenarios.cpp. Без AES67 |
 | F06 | PASS | S, T/test_api.py | Два запроса с одной редакцией дают 200 и 409, сохранение SQLite |
 | F07 | PASS | R, player/bootstrap.py, T/test_bootstrap.py | Том tmpfs в ARM64, сохранение и сверка копии, размонтирование, оба режима и ошибочный bootstrap. Без физического USB |
 | F08 | PARTIAL | R, T/test_boot.py | STOP, always, restore, random, Mute, речь не повторяется. Без снятия питания |
-| M01 | PARTIAL | player/mqtt.py, T/test_mqtt.py | Реальный Mosquitto, неверный пароль и ACL, многоброкерный режим отдельно не испытан |
+| M01 | PARTIAL | player/mqtt.py, T/test_mqtt.py | Два Mosquitto, неверный пароль и ACL, отказ второго подключения. Проверка сертификатов отложена |
 | M02 | PASS | player/mqtt.py, T/test_mqtt.py | Retained до и после подписки, LWT, reconnect, рестарт, повтор PLAY |
 | M03 | PARTIAL | T/ha_fixture.py, T/test_mqtt.py | 13 сущностей в HA, физический WB недоступен |
 | M04 | PASS | S, T/test_mqtt.py | Разные ошибки ID, отсутствует команда активации шоу |
-| S01 | PARTIAL | common/auth.py, T/test_api.py | Закрытие WSS после выхода, оба срока проверены в T/test_auth.py, отдельный длительный WSS не испытан |
+| S01 | PASS | common/auth.py, T/test_api.py | Закрытие WSS после выхода, оба срока проверены в T/test_auth.py, бездействие в открытом WSS проверено с сокращённым таймером |
 | S02 | PASS | common/auth.py, S, T/test_api.py | Ограничение чтения и управления, все сцены общего блока, отзыв и Origin |
-| S03 | PARTIAL | common/storage.py, API | Анализ в пуле, импорт пакета синхронный |
-| S04 | PARTIAL | UI, T/test_browser.py, T/scenarios.cpp | Экраны 390 и 1440, таймер трёх генераторов. Браузер воспроизвёл WAV с отключённым звуком без запуска блока, остальные кодеки превью зависят от браузера |
+| S03 | PARTIAL | common/storage.py, API | T/test_api.py проверяет задание импорта в фоне и итог. Нет восстановления незавершённого задания после перезапуска |
+| S04 | PARTIAL | UI, T/test_browser.py, T/scenarios.cpp | Матрица 6×8 на 390 и 1440, длинное имя, таймер трёх генераторов. Браузер воспроизвёл WAV с отключённым звуком без запуска блока, остальные кодеки превью зависят от браузера |
 | S05 | PASS | common/diagnostics.py, T/test_diagnostics.py | Повтор, снятие, квитирование, ZIP только телеметрии |
 | S06 | PARTIAL | common/host_agent.py, T/test_host.py | Подставной исполнитель, нет изменений реальной сети |
 | S07 | PARTIAL | audioctl, player/packages.py, T/test_package.py | Проверены схемы Compose и перенос проекта, чистая установка на Pi не проверена |

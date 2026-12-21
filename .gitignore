@@ -20,3 +20,4 @@ __pycache__/
 *.tar
 *.tar.gz
 *.bundle
+/release/

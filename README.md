@@ -1,6 +1,6 @@
 # AES67-плеер для Raspberry Pi 5
 
-[Задание Codex на этап 5](CODEX-STAGE5.md) · [Требования](docs/INDEX.md) · [Архитектура движка](docs/ENGINE.md). Это план разработки. Состояние рабочего плеера описано отдельно ниже.
+[Задание Codex на этап 5](CODEX-STAGE5.md) · [Требования](docs/INDEX.md) · [Архитектура движка](docs/ENGINE.md). [Реализация этапа 5](docs/implementation-status.md) · [Запуск](docs/runtime-v1.md) · [Проверки и откат](docs/stage5-results.md).
 
 [Продолжить работу с другого компьютера](PROJECT_STATE.md) · [Инструкции для Codex](AGENTS.md) · [Холодный старт](docs/cold-start.md)
 
