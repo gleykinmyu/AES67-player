@@ -5,6 +5,7 @@
 #include <chrono>
 #include <sys/resource.h>
 #include <pthread.h>
+#include <thread>
 #include <filesystem>
 using namespace std::chrono;
 using Clock=steady_clock;
@@ -56,7 +57,9 @@ int main(int argc,char**argv){
     std::vector<double> us(it);
     double init=duration<double,std::milli>(Clock::now()-begin).count();
     auto cpu=clock();int slow=0;double sum=0;
+    auto start=Clock::now();
     for(int b=0;b<it;b++){
+        if(argc>5)std::this_thread::sleep_until(start+nanoseconds(1000000000LL*n*b/48000));
         // Synchronous replay for additive CPU only. Decoder cost outside render timer.
         for(auto &s:streams)s.fill();
         auto t=Clock::now();rt=true;

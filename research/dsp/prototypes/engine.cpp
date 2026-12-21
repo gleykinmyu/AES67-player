@@ -119,6 +119,6 @@ int main(int argc,char **argv){
                 *std::max_element(reduction.begin(),reduction.end()),bad);fflush(stdout);
         }
     }
-    done=true;for(auto &t:threads)t.join();snd_pcm_close(sink);
+    done=true;for(auto &t:threads)t.join();snd_pcm_close(sink);snd_config_update_free_global();
     return (bad||writes||underrun)?1:0;
 }

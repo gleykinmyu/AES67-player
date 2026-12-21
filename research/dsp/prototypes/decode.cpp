@@ -47,6 +47,7 @@ int main(int argc,char **argv)try{
     long n=0;
     while(d.next()){
         auto x=d.pcm.data();auto k=d.pcm.size();
+        if(!n&&mode=="eio")d.file->pb->read_packet=[](void*,uint8_t*,int){return AVERROR(EIO);};
         if(!n&&mode=="unlink")ensure(unlink(argv[2])==0,"fixture unlink");
         if(!n&&mode=="truncate")ensure(truncate(argv[2],n)==0,"fixture truncate");
         if(mode=="raw")fwrite(x,4,k,stdout);

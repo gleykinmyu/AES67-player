@@ -12,14 +12,15 @@ set(U ${W}/lsp-dsp-units/src/main)
 add_compile_options(-ffunction-sections -fdata-sections)
 add_link_options(-Wl,--gc-sections)
 add_library(vendor STATIC ${common} ${dsp} ${U}/dynamics/Limiter.cpp ${U}/dynamics/Compressor.cpp
- ${U}/misc/interpolation.cpp ${U}/misc/broadcast.cpp ${U}/util/Delay.cpp ${U}/meters/ILUFSMeter.cpp ${U}/meters/TruePeakMeter.cpp
- ${U}/filters/Filter.cpp ${U}/filters/FilterBank.cpp ${W}/libebur128/ebur128/ebur128.c adapters/ma.c)
+ ${U}/iface/IStateDumper.cpp ${U}/misc/interpolation.cpp ${U}/misc/broadcast.cpp ${U}/util/Delay.cpp ${U}/meters/ILUFSMeter.cpp ${U}/meters/TruePeakMeter.cpp
+ ${U}/util/Convolver.cpp ${U}/util/Sidechain.cpp ${U}/util/RawRingBuffer.cpp ${U}/filters/Equalizer.cpp ${U}/misc/windows.cpp
+ ${U}/meters/LoudnessMeter.cpp ${U}/filters/Filter.cpp ${U}/filters/FilterBank.cpp ${W}/libebur128/ebur128/ebur128.c adapters/ma.c)
 target_compile_options(vendor PRIVATE -w)
 target_sources(vendor PRIVATE ${W}/libebur128/ebur128/ebur128/once.pthread.c)
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
  set_source_files_properties(${W}/lsp-dsp-lib/src/main/x86/avx512.cpp PROPERTIES COMPILE_OPTIONS "-mavx512f")
 endif()
-foreach(app engine render decode bench test)
+foreach(app engine render decode bench test probe)
  if(EXISTS ${CMAKE_SOURCE_DIR}/prototypes/${app}.cpp)
   add_executable(${app} prototypes/${app}.cpp)
   target_link_libraries(${app} PRIVATE vendor avformat avcodec avutil swresample asound pthread dl m sqlite3)

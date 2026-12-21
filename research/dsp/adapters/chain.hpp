@@ -68,7 +68,7 @@ struct Chain {
     void process(const float *in,float *out,unsigned n,bool bypass=false){
         if(n>limit||!n)std::abort();
         auto x=buffer.data(),g=gain.data();
-        for(unsigned i=0;i<n;i++)x[i]=(guard && (!std::isfinite(in[i])||std::abs(in[i])<1e-30f))?0.f:in[i];
+        for(unsigned i=0;i<n;i++)x[i]=(guard && (!std::isfinite(in[i])||std::abs(in[i])<1e-30f||std::abs(in[i])>32.f))?0.f:in[i];
         delay.process(dry.data(),x,n);
         if(mode=='C'||mode=='D'){
             for(unsigned i=0;i<n;i++)g[i]=std::abs(x[i]);

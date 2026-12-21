@@ -33,7 +33,7 @@ with (base/"files.csv").open("w") as f,(base/"seek.csv").open("w") as g,(base/"i
              "aresample=48000,ebur128=peak=true:framelog=verbose","-f","null","-"]
         tail=sp.run(cmd,check=True,capture_output=True,timeout=400).stderr.decode().split("Summary:")[-1]
         h.write(f"{p},"+re.search(r"I:\s+(\S+)",tail)[1]+","+re.search(r"Peak:\s+(\S+)",tail)[1]+f",{offset:.4f}\n")
-    for m in ["unlink","truncate"]:
+    for m in ["unlink","truncate","eio"]:
         dest=inputs/"disposable.wav"
         shutil.copyfile(inputs/"random.wav",dest)
         r=dec(m,dest)

@@ -15,7 +15,8 @@ struct Decoder{
     AVFrame *frame=nullptr;
     SwrContext *swr=nullptr;
     int stream=-1;
-    bool draining=false;
+    bool draining=false,positioned=false;
+    int64_t decoded=0;
     int64_t target=0,discard=0;
     std::string name;
     std::vector<float> pcm;
@@ -55,6 +56,7 @@ struct Decoder{
         return st->duration==AV_NOPTS_VALUE?-1:av_rescale_q(st->duration,st->time_base,{1,48000});
     }
     void seek(int64_t sample){
+        positioned=true;
         if(sample<0)throw std::invalid_argument("position");
         // For short AAC clips reset codec history, priming and PNS state together.
         if(codec->codec_id==AV_CODEC_ID_AAC && length()>0 && length()<=30*48000){
@@ -99,7 +101,14 @@ struct Decoder{
             auto dst=reinterpret_cast<uint8_t*>(pcm.data());
             int got=ck(swr_convert(swr,&dst,int(pcm.size()),end?nullptr:(const uint8_t**)frame->extended_data,count));
             pcm.resize(got);
-            if(end)return got>0;
+            decoded+=got;
+            if(end){
+                // A truncated PCM WAV may signal normal EOF. Do not compare AAC padding.
+                if(!got&&!positioned&&codec->sample_rate==48000&&
+                   codec->codec_id==AV_CODEC_ID_PCM_S16LE && decoded<length())
+                    throw std::runtime_error("premature PCM EOF");
+                return got>0;
+            }
             auto pts=frame->best_effort_timestamp;
             av_frame_unref(frame);
             if(discard){

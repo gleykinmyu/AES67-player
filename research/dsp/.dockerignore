@@ -1,0 +1,8 @@
+work
+results
+inputs
+release
+debug
+san*
+*.log
+__pycache__
