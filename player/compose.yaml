@@ -43,7 +43,7 @@ services:
       - ../state/v1/cert:/cert:ro
       - ram:/data/ram
   broker:
-    image: eclipse-mosquitto:2
+    image: ${PLAYER_BROKER_IMAGE:-eclipse-mosquitto:2}
     profiles: [broker]
     restart: unless-stopped
     volumes:
