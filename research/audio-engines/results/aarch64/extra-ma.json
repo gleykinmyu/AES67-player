@@ -1,0 +1,61 @@
+{
+ "T32": {
+  "status": "PASS",
+  "type": "OFFLINE PCM",
+  "detail": [
+   -21.8,
+   -23.0
+  ]
+ },
+ "external_limiter": {
+  "in": 1.5,
+  "out": 0.800000011920929,
+  "frames": 24000
+ },
+ "T31": {
+  "status": "FAIL",
+  "type": "OFFLINE PCM",
+  "detail": "alimiter: lookahead, no adjustable soft knee"
+ },
+ "T13": {
+  "status": "FAIL",
+  "type": "OFFLINE PCM",
+  "detail": {
+   "max_step": 0.00653076171875,
+   "reason": "block fades only, no automatic replacement ramp"
+  }
+ },
+ "T22": {
+  "status": "PASS",
+  "type": "OFFLINE PCM",
+  "detail": 0.0
+ },
+ "T21": {
+  "status": "PASS",
+  "type": "OFFLINE PCM",
+  "detail": 0.0
+ },
+ "T26": {
+  "status": "PASS",
+  "type": "OFFLINE PCM",
+  "detail": "truncated isolated file"
+ },
+ "T35": {
+  "status": "PASS",
+  "type": "OFFLINE PCM",
+  "detail": [
+   1.867921187521937e-05,
+   0.02462196900160052,
+   "CPU"
+  ]
+ },
+ "T36": {
+  "status": "PASS",
+  "type": "OFFLINE PCM",
+  "detail": [
+   1.867921187521937e-05,
+   0.08345081699735601,
+   "scratch fsync"
+  ]
+ }
+}

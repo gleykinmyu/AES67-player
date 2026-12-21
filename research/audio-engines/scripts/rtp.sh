@@ -11,4 +11,4 @@ if [[ ${1:-} == --approved-tones ]]; then
     scripts/tone.sh all -30
     sleep .4
 fi
-sudo -n timeout 12 tcpdump -p -Q out -ni "$AUDIO_IF" -c 4000 -s 0 -w - "udp dst host $group and dst port 5004" | python3 "$dir/../tests/rtp.py"
+sudo -n timeout 12 tcpdump -p -Q out -ni "$AUDIO_IF" -c 4000 -s 0 -w - "udp and dst host $group and dst port 5004" | python3 "$dir/../tests/rtp.py"

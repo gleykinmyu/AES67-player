@@ -1,0 +1,5 @@
+{
+  "date":"2026-12-21","type":"REAL HARDWARE","model":"Pi 5 B Rev 1.1","os":"Debian 13 arm64","kernel":"6.18.65+rpt-rpi-2712","cpu":"4x Cortex-A76","ram_mib":8050,"disk_free_gib":19,"docker":"26.1.5","compose":"2.26.1","image_gb":1.28,"git":"97a759d","temperature_spot_c":[38.05,35.85,36.95,40.25,39.7,39.15,40.8],"throttled_spot":"0x0","ptp":"locked","alsa":"RUNNING","format":"S24_3LE","rate":48000,"channels":8,"period":48,"buffer":1920,
+  "null_offline_ms_buffer_period":[[40,1920,48],[10,480,48],[20,960,48],[80,3840,48],[100,4800,48]],
+  "rtp":{"type":"REAL AES67","source":"baseline TX","status":"PASS","packets":4000,"seq_errors":0,"ts_errors":0,"ssrc_changes":0,"kernel_drops":0,"interval_us_min_median_p99_max":[899,1000,1005,1100]}
+}
