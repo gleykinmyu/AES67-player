@@ -1,0 +1,267 @@
+{
+ "date_pi": "2026-12-21",
+ "type": "REAL AES67",
+ "path": "miniaudio → ALSA → RAVENNA TX",
+ "kernel_drops": 0,
+ "ptp_and_alsa_checks": 123,
+ "alsa_errors": 0,
+ "period_frames": 48,
+ "buffer_frames": 1920,
+ "format": "S24_3LE",
+ "rate": 48000,
+ "channels": 8,
+ "process_samples_seconds_cpu_pct_rss_kib_threads": [
+  [
+   22,
+   1.6,
+   5552,
+   2
+  ],
+  [
+   47,
+   2.2,
+   5552,
+   2
+  ],
+  [
+   56,
+   2.3,
+   5552,
+   2
+  ]
+ ],
+ "packets": 62000,
+ "seq_errors": 0,
+ "timestamp_errors": 0,
+ "ssrc_changes": 0,
+ "interval_us_min_median_p95_p99_max": [
+  895,
+  1000,
+  1001,
+  1004,
+  1100
+ ],
+ "over_2ms": 0,
+ "duration_s": 61.997496,
+ "silence_peak": 0,
+ "first_frame": 158352,
+ "trailing_frames": 33648,
+ "sections": [
+  {
+   "phase": 0,
+   "frequencies_hz": [
+    [
+     400
+    ],
+    [
+     500
+    ],
+    [
+     600
+    ],
+    [
+     700
+    ],
+    [
+     800
+    ],
+    [
+     900
+    ],
+    [
+     1000
+    ],
+    [
+     1100
+    ]
+   ],
+   "max_error": 0.000004755141918617867,
+   "bad_blocks": 0,
+   "max_fade_error": 0.00000463425058803979,
+   "peak_dbfs": -30
+  },
+  {
+   "phase": 1,
+   "frequencies_hz": [
+    [
+     400
+    ],
+    [
+     400
+    ],
+    [
+     400
+    ],
+    [
+     400
+    ],
+    [
+     400
+    ],
+    [
+     400
+    ],
+    [
+     400
+    ],
+    [
+     400
+    ]
+   ],
+   "max_error": 0.000004428581688756955,
+   "bad_blocks": 0,
+   "max_fade_error": 0.000004421997358946411,
+   "peak_dbfs": -30
+  },
+  {
+   "phase": 2,
+   "frequencies_hz": [
+    [
+     400,
+     1200
+    ],
+    [
+     500,
+     1300
+    ],
+    [
+     600,
+     1400
+    ],
+    [
+     700,
+     1500
+    ],
+    [
+     800,
+     1600
+    ],
+    [
+     900,
+     1700
+    ],
+    [
+     1000,
+     1800
+    ],
+    [
+     1100,
+     1900
+    ]
+   ],
+   "max_error": 0.000004310659263061234,
+   "bad_blocks": 0,
+   "max_fade_error": 0.000004380894023065657,
+   "peak_dbfs": -30
+  },
+  {
+   "phase": 0,
+   "frequencies_hz": [
+    [
+     400
+    ],
+    [
+     500
+    ],
+    [
+     600
+    ],
+    [
+     700
+    ],
+    [
+     800
+    ],
+    [
+     900
+    ],
+    [
+     1000
+    ],
+    [
+     1100
+    ]
+   ],
+   "max_error": 0.000004755141918617867,
+   "bad_blocks": 0,
+   "max_fade_error": 0.00000463425058803979,
+   "peak_dbfs": -30
+  },
+  {
+   "phase": 1,
+   "frequencies_hz": [
+    [
+     400
+    ],
+    [
+     400
+    ],
+    [
+     400
+    ],
+    [
+     400
+    ],
+    [
+     400
+    ],
+    [
+     400
+    ],
+    [
+     400
+    ],
+    [
+     400
+    ]
+   ],
+   "max_error": 0.000004428581688756955,
+   "bad_blocks": 0,
+   "max_fade_error": 0.000004421997358946411,
+   "peak_dbfs": -30
+  },
+  {
+   "phase": 2,
+   "frequencies_hz": [
+    [
+     400,
+     1200
+    ],
+    [
+     500,
+     1300
+    ],
+    [
+     600,
+     1400
+    ],
+    [
+     700,
+     1500
+    ],
+    [
+     800,
+     1600
+    ],
+    [
+     900,
+     1700
+    ],
+    [
+     1000,
+     1800
+    ],
+    [
+     1100,
+     1900
+    ]
+   ],
+   "max_error": 0.000004310659263061234,
+   "bad_blocks": 0,
+   "max_fade_error": 0.000004380894023065657,
+   "peak_dbfs": -30
+  }
+ ],
+ "pcm_ok": true,
+ "status": "PASS"
+}

@@ -1,5 +1,7 @@
 # ALSA и AES67
 
+**Последующая проверка 21.12.2026.** [miniaudio прошёл короткое испытание на реальной RAVENNA с проверкой исходящего RTP](ravenna-miniaudio.md). Рабочий плеер восстановлен. Ниже сохранены выводы предыдущего этапа, включая прежний статус аппаратных проверок.
+
 [Наблюдения](../results/hardware.json) получены 21.12.2026. REAL HARDWARE, Raspberry Pi 5 Model B Rev 1.1, 4 × Cortex-A76, Debian 13 aarch64, ядро 6.18.65+rpt-rpi-2712, 8050 МиБ RAM, свободно 19 ГБ в начале и 17 ГБ в конце. Docker 26.1.5, Compose 2.26.1. eth0, два VLAN 10/20, wlan0, loopback и Docker. Работали audio и control. ALSA ядра, MergingRavennaALSA, aes67-daemon. На Pi локальный master 97a759d. Ветка эксперимента основана на публичном be07be8.
 
 REAL HARDWARE PASS для уже открытой карты 2. В /proc/asound подтверждены MMAP_INTERLEAVED, S24_3LE, 8 каналов, 48 кГц, период 48, буфер 1920 кадров. PTP locked, ALSA RUNNING. Остальной диапазон аппаратных параметров не исследован.
