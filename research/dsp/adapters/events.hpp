@@ -47,6 +47,15 @@ struct Message {
             auto k=std::min<unsigned>(n,current.size());
             if(fade.target==0)k=std::min(k,fade.left);
             std::copy_n(current.data(),k,dst);fade.apply(dst,k);
+            // Shorten the tail even if EOF precedes the scheduled fade-out.
+            if(current.size()<k+480){
+                unsigned len=std::min<size_t>(480,current.size()),skip=current.size()-len;
+                ma_fader tail{};
+                auto cfg=ma_fader_config_init(ma_format_f32,1,48000);
+                ma_fader_init(&cfg,&tail);
+                ma_fader_set_fade(&tail,len/480.f,0,len);
+                ma_fader_process_pcm_frames(&tail,dst+skip,dst+skip,k-skip);
+            }
             current=current.subspan(k);dst+=k;n-=k;
             if(!active()||(!fade.left && !fade.target))start();
         }

@@ -16,7 +16,8 @@ struct Decoder{
     SwrContext *swr=nullptr;
     int stream=-1;
     bool draining=false;
-    int64_t target=0;
+    int64_t target=0,discard=0;
+    std::string name;
     std::vector<float> pcm;
     Decoder()=default;
     Decoder(const Decoder&)=delete;
@@ -29,6 +30,7 @@ struct Decoder{
         return n;
     }
     void open(const std::string &path){
+        name=path;
         ck(avformat_open_input(&file,path.c_str(),nullptr,nullptr));
         ck(avformat_find_stream_info(file,nullptr));
         const AVCodec *c=nullptr;
@@ -53,9 +55,19 @@ struct Decoder{
         return st->duration==AV_NOPTS_VALUE?-1:av_rescale_q(st->duration,st->time_base,{1,48000});
     }
     void seek(int64_t sample){
+        if(sample<0)throw std::invalid_argument("position");
+        // For short AAC clips reset codec history, priming and PNS state together.
+        if(codec->codec_id==AV_CODEC_ID_AAC && length()>0 && length()<=30*48000){
+            auto path=name;
+            swr_free(&swr);av_frame_free(&frame);av_packet_free(&pkt);
+            avcodec_free_context(&codec);avformat_close_input(&file);
+            open(path);draining=false;target=0;discard=sample;return;
+        }
         auto st=file->streams[stream];
         auto offset=st->start_time==AV_NOPTS_VALUE?0:st->start_time;
         int64_t preroll=std::max<int64_t>(0,sample-48000);
+        // Align the 160:147 polyphase origin after resetting swr.
+        if(codec->sample_rate==44100)preroll-=preroll%160;
         ck(av_seek_frame(file,stream,offset+av_rescale_q(preroll,{1,48000},st->time_base),AVSEEK_FLAG_BACKWARD));
         avcodec_flush_buffers(codec);swr_close(swr);ck(swr_init(swr));
         draining=false;target=sample;
@@ -90,6 +102,11 @@ struct Decoder{
             if(end)return got>0;
             auto pts=frame->best_effort_timestamp;
             av_frame_unref(frame);
+            if(discard){
+                auto skip=std::min<int64_t>(discard,got);
+                discard-=skip;pcm.erase(pcm.begin(),pcm.begin()+skip);
+                if(pcm.empty())continue;
+            }
             if(target && pts!=AV_NOPTS_VALUE){
                 auto st=file->streams[stream];
                 auto start=st->start_time==AV_NOPTS_VALUE?0:st->start_time;

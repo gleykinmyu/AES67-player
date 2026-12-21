@@ -22,6 +22,7 @@ struct Chain {
     lsp::dspu::Compressor comp;
     lsp::dspu::Delay delay;
     char mode;
+    unsigned catches=0;
     float ceiling=amp(-1),peak=0,gr=0;
     unsigned limit;
     bool guard=true;
@@ -40,7 +41,8 @@ struct Chain {
             ls->update_settings();
             ensure(ls->get_latency()==L,"limiter latency");
         }
-        if(m=='B'||m=='D'||m=='Z'){
+        if(m=='B'||m=='D'||m=='Z'||m=='P'){
+            if(m=='P')ceiling=amp(-1.2);
             ss=std::make_unique<SS>(30);
             ss->attackMs=5; ss->holdMs=(m=='Z'?0:1); ss->releaseMs=100;
             ss->outputLimit=ceiling; ss->inputGain=1; ss->linkChannels=0; ss->smoothingStages=1;
@@ -81,6 +83,13 @@ struct Chain {
         else for(unsigned i=0;i<n;i++){
             float v=dry[i];
             out[i]=mode=='H'?std::clamp(v,-ceiling,ceiling):mode=='S'?ceiling*std::tanh(v/ceiling):v;
+        }
+        if(mode=='P'){
+            constexpr float cap=.8912509f;
+            for(unsigned i=0;i<n;i++){
+                if(!std::isfinite(out[i])){out[i]=0;++catches;}
+                else if(std::abs(out[i])>cap){out[i]=std::copysign(cap,out[i]);++catches;}
+            }
         }
         if(bypass)std::copy_n(dry.data(),n,out);
         peak=0;gr=0;
