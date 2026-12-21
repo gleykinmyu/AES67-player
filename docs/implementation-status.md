@@ -56,8 +56,8 @@ PASS относится только к указанному сценарию. P
 | 9 | R, S | PARTIAL, T/scenarios.cpp и T/test_api.py. Пакет до 16, граница до фрейма, RTP latency не измерена |
 | 10 | S, player/config.hpp | PARTIAL, T/test_api.py. Черновик и последние 10, не все изменения сглаживаются |
 | 11 | common/diagnostics.py | PARTIAL, T/test_diagnostics.py. Метрики без аудио, нет непрерывного мониторинга GM |
-| 12 | R, player/config.hpp | PARTIAL, T/test_runtime.py. Атомарный снимок CRC32 и предыдущая копия, нет USB bootstrap |
-| 13 | R, common/sink.hpp | PARTIAL, T/test_boot.py и ALSA null. Нет доказательства восстановления RAVENNA |
+| 12 | R, player/config.hpp | PARTIAL, T/test_runtime.py. Атомарный снимок CRC32 и предыдущая копия, выбор USB для активной редакции, SQLite остаётся внутри |
+| 13 | R, common/sink.hpp | PARTIAL, T/test_boot.py и ALSA null. snd-aloop ARM64, после SIGSTOP 250 мс XRUN 0→1, музыка играет, речь interrupted. Нет доказательства восстановления RAVENNA |
 | 14 | player/rtp.py | BLOCKED для Radius, T/test_diagnostics.py проверяет арифметику |
 | 15 | player/live.yaml | BLOCKED для 24/72 ч реального тракта. Координатор и резерв отложены |
 
@@ -80,7 +80,7 @@ PASS относится только к указанному сценарию. P
 | F04 | PARTIAL | player/packages.py, T/test_package.py | Проверены конфликт объекта, независимый черновик и защита пути |
 | F05 | PARTIAL | S, T/test_api.py | Изменение одной сцены без сброса общей позиции, не проверено затухание удаляемого блока |
 | F06 | PASS | S, T/test_api.py | Два запроса с одной редакцией дают 200 и 409, сохранение SQLite |
-| F07 | NOT TESTED | R, player/config.hpp | Загрузка с USB и выбор политики не завершены |
+| F07 | PASS | R, player/bootstrap.py, T/test_bootstrap.py | Том tmpfs в ARM64, сохранение и сверка копии, размонтирование, оба режима и ошибочный bootstrap. Без физического USB |
 | F08 | PARTIAL | R, T/test_boot.py | STOP, always, restore, random, Mute, речь не повторяется. Без снятия питания |
 | M01 | PARTIAL | player/mqtt.py, T/test_mqtt.py | Реальный Mosquitto, неверный пароль и ACL, многоброкерный режим отдельно не испытан |
 | M02 | PASS | player/mqtt.py, T/test_mqtt.py | Retained до и после подписки, LWT, reconnect, рестарт, повтор PLAY |
@@ -89,7 +89,7 @@ PASS относится только к указанному сценарию. P
 | S01 | PARTIAL | common/auth.py, T/test_api.py | Закрытие WSS после выхода, оба срока проверены в T/test_auth.py, отдельный длительный WSS не испытан |
 | S02 | PASS | common/auth.py, S, T/test_api.py | Ограничение чтения и управления, все сцены общего блока, отзыв и Origin |
 | S03 | PARTIAL | common/storage.py, API | Анализ в пуле, импорт пакета синхронный |
-| S04 | PARTIAL | UI, T/test_browser.py, T/scenarios.cpp | Экраны 390 и 1440, таймер трёх генераторов. Нужна проверка воспроизведения превью |
+| S04 | PARTIAL | UI, T/test_browser.py, T/scenarios.cpp | Экраны 390 и 1440, таймер трёх генераторов. Браузер воспроизвёл WAV с отключённым звуком без запуска блока, остальные кодеки превью зависят от браузера |
 | S05 | PASS | common/diagnostics.py, T/test_diagnostics.py | Повтор, снятие, квитирование, ZIP только телеметрии |
 | S06 | PARTIAL | common/host_agent.py, T/test_host.py | Подставной исполнитель, нет изменений реальной сети |
 | S07 | PARTIAL | audioctl, player/packages.py, T/test_package.py | Проверены схемы Compose и перенос проекта, чистая установка на Pi не проверена |

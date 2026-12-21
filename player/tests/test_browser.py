@@ -94,6 +94,11 @@ def test_ui(tmp_path, monkeypatch, player):
                 }
             )
             expect(page.locator("article h2")).to_have_text("Музыка.wav")
+            preview = page.locator("audio").first
+            preview.evaluate("async a => { a.muted=true; await a.play() }")
+            page.wait_for_function("document.querySelector('audio').currentTime > .1")
+            preview.evaluate("a => a.pause()")
+            assert not call("status")["blocks"]
             click("Сцены")
             click("+ Создать")
             click("Готово")

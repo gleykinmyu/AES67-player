@@ -23,6 +23,8 @@ struct Controller {
   std::atomic<uint64_t> processing = 0, late = 0, xruns = 0, drops = 0;
   std::atomic<bool> healthy = true;
   bool live = false, fallback = false;
+  std::string source = "internal", uuid;
+  bool diagnostic = false, readOnly = false;
   bool locked() {
     if (!live)
       return true;
@@ -119,18 +121,43 @@ struct Controller {
       checkpointError = true;
     }
   }
-  void restore() {
-    for (auto path : {"active", "previous"})
-      if (fs::exists(path)) {
-        try {
-          auto j = readConfig(path);
-          active = prepare(j, nullptr, true);
-          config = j;
-          break;
-        } catch (...) {
-          fallback = true;
-        }
+  bool loadGraph(bool usb) {
+    for (auto path : {usb ? "config-volume/active" : "active",
+                      usb ? "config-volume/previous" : "previous"}) {
+      try {
+        auto j = readConfig(path);
+        active = prepare(j, nullptr, true);
+        config = j;
+        return true;
+      } catch (...) {
+        fallback = true;
       }
+    }
+    return false;
+  }
+  void restore() {
+    if (fs::exists("bootstrap.json")) {
+      try {
+        std::ifstream f("bootstrap.json");
+        auto boot = J::parse(f);
+        require(boot.at("schemaVersion") == 1);
+        uuid = boot.at("uuid");
+        source = "usb";
+        if (!mountedConfig(uuid) || !loadGraph(true)) {
+          readOnly = fallback = true;
+          source = "internal-backup";
+          if (boot.at("missing") == "backup")
+            loadGraph(false);
+        }
+      } catch (...) {
+        fallback = true;
+      }
+      if (!active) {
+        diagnostic = readOnly = true;
+        source = "diagnostic";
+      }
+    } else if (fs::exists("active") || fs::exists("previous"))
+      loadGraph(false);
     if (!active) {
       active = std::make_unique<Program>();
       config = {{"revision", 0},
@@ -223,7 +250,9 @@ struct Controller {
             {"outputs", outputs},
             {"seq", current.seq},
             {"events", events},
-            {"ready", locked() && healthy},
+            {"ready", !diagnostic && locked() && healthy},
+            {"configSource", source},
+            {"configReadOnly", readOnly},
             {"ptp", live ? (locked() ? "locked" : "unknown") : "disabled"},
             {"generator",
              current.generator.frames ? current.generator.channel + 1 : 0},
@@ -245,6 +274,7 @@ struct Controller {
       bootPending = false;
       return {{"status", "accepted"}};
     }
+    require(!diagnostic, "DIAGNOSTIC");
     if (op == "generator") {
       Generator g;
       if (!j.value("stop", false)) {
@@ -262,16 +292,31 @@ struct Controller {
       return {{"status", "accepted"}};
     }
     if (op == "apply") {
+      require(!readOnly, "CONFIG_READ_ONLY");
       auto candidate = j.at("config");
       require(candidate.at("revision") > active->revision, "STALE");
       auto p = prepare(candidate, active.get());
       stage(candidate);
+      if (source == "usb") {
+        require(mountedConfig(uuid), "CONFIG_VOLUME");
+        stage(candidate, "config-volume/candidate");
+      }
       swap(p.get());
       try {
-        commit(!fallback);
+        if (source == "usb")
+          commit(!fallback, "config-volume");
+        else
+          commit(!fallback);
       } catch (...) {
         swap(active.get());
         throw;
+      }
+      if (source == "usb") {
+        try {
+          commit(!fallback);
+        } catch (...) {
+          checkpointError = true;
+        }
       }
       active = std::move(p);
       config = candidate;

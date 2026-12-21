@@ -1,0 +1,10 @@
+services:
+  engine:
+    environment:
+      PLAYER_USB_UUID: ${PLAYER_USB_UUID:?volume UUID}
+      PLAYER_USB_DEV: ${PLAYER_USB_DEV:?device ID}
+    volumes:
+      - type: bind
+        source: ${PLAYER_USB_ROOT:?mounted volume}/player-config
+        target: /data/config-volume
+        bind: {create_host_path: false}

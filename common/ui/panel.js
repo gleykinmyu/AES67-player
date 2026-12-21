@@ -36,6 +36,10 @@ function update(){
  $('#endtest').onclick=()=>post('generator/stop')
  status.className=state.ready?'ok':''
  status.textContent=state.error?'Нет связи с движком':state.ptp==='disabled'?'Локальный выход · PTP выкл.':state.ready?'PTP синхронизирован':'Выход не готов'
+ if(state.configSource==='diagnostic') status.textContent='Только диагностика · нет конфигурации USB'
+ if(state.configSource==='internal-backup') status.textContent+=' · внутренняя копия, только чтение'
+ if(state.configSource==='usb') status.textContent+=' · конфигурация USB'
+ if(state.fallback) status.className=''
  document.querySelectorAll('.meter').forEach((el,i)=>{
   const row=state.outputs?.[i],x=row?.post.peak||0
   el.querySelector('meter').value=Math.max(0,80+20*Math.log10(x))

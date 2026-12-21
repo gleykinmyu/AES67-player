@@ -12,6 +12,9 @@ if [[ -n ${PLAYER_USB_ROOT:-} ]];then
   [[ $(findmnt --noheadings -o UUID --target "$PLAYER_USB_ROOT") == "$PLAYER_USB_UUID" ]]
   export PLAYER_USB_DEV=$(stat -c %d "$PLAYER_USB_ROOT")
   compose+=(-f player/usb.yaml)
+  if [[ -f "$base/data/bootstrap.json" && -d "$PLAYER_USB_ROOT/player-config" && ! -L "$PLAYER_USB_ROOT/player-config" ]];then
+    compose+=(-f player/config-usb.yaml)
+  fi
 fi
 live=("${compose[@]}" -f player/live.yaml)
 require_window() {
@@ -56,7 +59,15 @@ case "${1:-help}" in
   systemctl daemon-reload
   systemctl enable --now player-agent.service;;
  status) "${compose[@]}" ps; "${compose[@]}" exec -T control python -c 'from player.ipc import call; s=call("status"); print({k:s[k] for k in ("revision","frame","ready","ptp","xruns","drops")})';;
- start) "${compose[@]}" start engine control;;
+ config-source)
+  require_window
+  [[ -z $("${compose[@]}" ps -q engine) ]]
+  [[ $(id -u) == "$PLAYER_UID" ]]
+  python3 -m player.bootstrap "${2:?backup, diagnostic or internal}";;
+ start)
+  require_window
+  [[ -z $(docker ps -q --filter label=com.docker.compose.project=aes67-v1 --filter label=com.docker.compose.service=aes67) ]]
+  "${compose[@]}" up -d --no-build engine control;;
  stop) require_window; "${compose[@]}" stop control engine;;
  live-check)
   "${live[@]}" config --quiet
@@ -90,5 +101,5 @@ PY
  monitor)
   [[ ${2:-} =~ ^(24|26|72)$ ]]
   timeout -s INT "${2}h" tcpdump -U -pni "${AUDIO_IF:?}" -Q out -s 96 -w - "udp dst port 5004 and dst host ${GROUP:?}" | python3 -m player.rtp "$GROUP" || { code=("${PIPESTATUS[@]}"); [[ ${code[0]} == 124 && ${code[1]} == 0 ]]; };;
- *) echo "install | agent-install | check | status | start | stop | reset-password | live-check untagged|vlan | switch untagged|vlan | rollback | monitor 24|26|72";;
+ *) echo "install | agent-install | check | status | config-source internal|backup|diagnostic | start | stop | reset-password | live-check untagged|vlan | switch untagged|vlan | rollback | monitor 24|26|72";;
 esac

@@ -228,6 +228,10 @@ class Service:
     def state(self, allowed=None, since=None):
         with self.lock:
             status = call("status", **({} if since is None else dict(since=since)))
+            if status.get("configSource") == "diagnostic":
+                return (
+                    dict(scenes={}) if allowed is not None else dict(status, scenes={})
+                )
             if status["revision"] != self.rev:
                 self.sync()
             if status["revision"] != self.rev:

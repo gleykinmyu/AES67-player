@@ -8,6 +8,7 @@
 #include <set>
 #ifdef __linux__
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #else
 #include <io.h>
@@ -186,9 +187,29 @@ inline uint32_t crc(const std::string &s) {
   }
   return ~v;
 }
+inline bool mountedConfig(const std::string &uuid) {
+#ifdef __linux__
+  auto id = std::getenv("PLAYER_USB_UUID"), dev = std::getenv("PLAYER_USB_DEV");
+  struct stat mount{}, local{};
+  return id && dev && !uuid.empty() && uuid == id &&
+         !lstat("config-volume", &mount) && S_ISDIR(mount.st_mode) &&
+         !stat(".", &local) && local.st_dev != mount.st_dev &&
+         std::to_string(mount.st_dev) == dev;
+#else
+  return false;
+#endif
+}
 inline void stage(const J &j, const char *name = "candidate") {
   auto text = J{{"config", j}, {"crc", crc(j.dump())}}.dump();
+#ifdef __linux__
+  int fd =
+      open(name, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_NONBLOCK, 0600);
+  auto f = fd < 0 ? nullptr : fdopen(fd, "wb");
+  if (!f && fd >= 0)
+    close(fd);
+#else
   auto f = fopen(name, "wb");
+#endif
   require(f, "WRITE");
   bool ok = fwrite(text.data(), 1, text.size(), f) == text.size() && !fflush(f);
 #ifdef __linux__
@@ -198,14 +219,16 @@ inline void stage(const J &j, const char *name = "candidate") {
 #endif
   require(!fclose(f) && ok, "WRITE");
 }
-inline void commit(bool retain = true) {
-  if (retain && fs::exists("active")) {
-    fs::copy_file("active", "backup.tmp", fs::copy_options::overwrite_existing);
-    fs::rename("backup.tmp", "previous");
+inline void commit(bool retain = true, fs::path dir = ".") {
+  if (retain && fs::exists(dir / "active")) {
+    require(fs::is_regular_file(fs::symlink_status(dir / "active")), "WRITE");
+    fs::remove(dir / "backup.tmp");
+    fs::copy_file(dir / "active", dir / "backup.tmp");
+    fs::rename(dir / "backup.tmp", dir / "previous");
   }
-  fs::rename("candidate", "active");
+  fs::rename(dir / "candidate", dir / "active");
 #ifdef __linux__
-  int fd = open(".", O_DIRECTORY | O_RDONLY);
+  int fd = open(dir.c_str(), O_DIRECTORY | O_RDONLY);
   if (fd >= 0) {
     fsync(fd);
     close(fd);
@@ -213,6 +236,8 @@ inline void commit(bool retain = true) {
 #endif
 }
 inline J readConfig(const char *path) {
+  require(fs::is_regular_file(fs::symlink_status(path)) &&
+          fs::file_size(path) <= 4194304);
   std::ifstream f(path);
   auto doc = J::parse(f);
   auto j = doc.at("config");
