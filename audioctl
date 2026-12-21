@@ -1,0 +1,61 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
+base=state/v1
+compose=(docker compose -p aes67-v1 -f player/compose.yaml)
+live=("${compose[@]}" -f player/live.yaml)
+export PLAYER_UID=${PLAYER_UID:-$(id -u)} PLAYER_GID=${PLAYER_GID:-$(id -g)}
+require_window() {
+  [[ ${WINDOW_CONFIRMED:-} == yes ]] || { echo "Требуется согласованное окно переключения" >&2; exit 2; }
+}
+case "${1:-help}" in
+ check)
+  uname -mrv; df -h .; docker compose version
+  "${compose[@]}" config --quiet
+  ip -br link; ip route
+  test -e /proc/asound/cards && cat /proc/asound/cards || echo "ALSA недоступна"
+  test -d "/lib/modules/$(uname -r)/build" || echo "Нет заголовков ядра";;
+ install)
+  umask 077
+  mkdir -p "$base"/{data/media,cert,ram,transport}
+  if [[ ! -f $base/cert/server.key ]];then
+    openssl req -x509 -nodes -newkey rsa:3072 -days 365 -subj /CN=localhost -addext "subjectAltName=DNS:localhost,IP:127.0.0.1" -keyout "$base/cert/server.key" -out "$base/cert/server.crt"
+  fi
+  "${compose[@]}" build
+  if [[ ! -e $base/data/admin.hash ]];then "$0" reset-password;fi
+  "${compose[@]}" up -d engine control
+  echo "${PLAYER_ORIGIN:-https://localhost:8443}";;
+ reset-password)
+  "${compose[@]}" run --rm --no-deps --entrypoint python control -c 'from common.auth import hasher; import os,secrets,pathlib; os.umask(0o077); p=pathlib.Path("/data/admin.hash"); s=secrets.token_urlsafe(20); t=p.with_suffix(".tmp"); t.write_text(hasher.hash(s)); t.replace(p); print("Пароль администратора",s)'
+  "${compose[@]}" restart control;;
+ status) "${compose[@]}" ps; "${compose[@]}" exec -T control python -c 'from player.ipc import call; s=call("status"); print({k:s[k] for k in ("revision","frame","ready","ptp","xruns","drops")})';;
+ start) "${compose[@]}" start engine control;;
+ stop) require_window; "${compose[@]}" stop control engine;;
+ live-check)
+  "${live[@]}" config --quiet
+  test -f "$base/daemon.conf"; test -r "/dev/snd/pcmC${CARD}D0p"
+  docker image inspect local/aes67:28ad64f >/dev/null
+  python3 - "$base/status.json" "$AUDIO_IF" "${2:?untagged or vlan}" <<'PY'
+import ipaddress,json,socket,sys
+path,nic,mode=sys.argv[1:]
+socket.if_nametoindex(nic)
+assert mode in ('untagged','vlan') and ('.' in nic)==(mode=='vlan')
+with open(path) as f:src,=json.load(f)['sources']
+assert ipaddress.ip_address(src['address']).is_multicast and src['map']==list(range(8))
+PY
+  ;;
+ switch)
+  require_window
+  "$0" live-check "${2:?}"
+  [[ $(docker compose ps -q audio) ]] || { echo "Не обнаружен штатный контейнер";exit 2; }
+  docker compose stop audio
+  "${live[@]}" up -d --no-build aes67 engine control || { "$0" rollback; exit 1; };;
+ rollback)
+  require_window
+  "${live[@]}" stop engine aes67
+  docker compose start audio;;
+ monitor)
+  [[ ${2:-} =~ ^(24|26|72)$ ]]
+  timeout -s INT "${2}h" tcpdump -U -pni "${AUDIO_IF:?}" -Q out -s 96 -w - "udp dst port 5004 and dst host ${GROUP:?}" | python3 -m player.rtp "$GROUP" || { code=("${PIPESTATUS[@]}"); [[ ${code[0]} == 124 && ${code[1]} == 0 ]]; };;
+ *) echo "install | check | status | start | stop | reset-password | live-check untagged|vlan | switch untagged|vlan | rollback | monitor 24|26|72";;
+esac

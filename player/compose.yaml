@@ -1,0 +1,42 @@
+name: aes67-v1
+x-defaults: &defaults
+  restart: unless-stopped
+  read_only: true
+  user: "${PLAYER_UID:-1000}:${PLAYER_GID:-1000}"
+  init: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs: ["/tmp:size=128m,mode=1777"]
+  logging:
+    driver: json-file
+    options: {max-size: 5m, max-file: "3"}
+services:
+  engine:
+    <<: *defaults
+    image: local/player-runtime:${PLAYER_VERSION:-dev}
+    build: {context: .., dockerfile: player/Dockerfile, target: engine}
+    network_mode: none
+    command: ["null"]
+    volumes:
+      - ../state/v1/data:/data
+      - ../state/v1/data/media:/data/media:ro
+      - ../state/v1/ram:/data/ram:ro
+  control:
+    <<: *defaults
+    image: local/player-control:${PLAYER_VERSION:-dev}
+    build: {context: .., dockerfile: player/Dockerfile, target: control}
+    environment:
+      PLAYER_ORIGIN: ${PLAYER_ORIGIN:-https://localhost:8443}
+      PLAYER_TOKENS: "${PLAYER_TOKENS:-0}"
+    ports: ["${PLAYER_BIND:-127.0.0.1}:8443:8443"]
+    volumes:
+      - ../state/v1/data:/data
+      - ../state/v1/cert:/cert:ro
+      - ../state/v1/ram:/data/ram
+  broker:
+    image: eclipse-mosquitto:2
+    profiles: [broker]
+    restart: unless-stopped
+    volumes:
+      - ../state/v1/broker:/mosquitto/config:ro
+    security_opt: ["no-new-privileges:true"]

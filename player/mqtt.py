@@ -121,6 +121,7 @@ class Bridge:
         self.error = None
         if self.cfg.commands:
             topics = [self.base + "/scene/+/+/cmd/+", self.base + "/output/+/cmd/+"]
+            topics.append(self.base + "/system/cmd/preflight")
             if self.cfg.wb:
                 topics.append("/devices/+/controls/+/on")
             for topic in topics:
@@ -143,6 +144,15 @@ class Bridge:
         if msg.retain or msg.dup or not self.cfg.commands:
             return
         topic = msg.topic
+        if topic == self.base + "/system/cmd/preflight":
+            if msg.payload == b"1" and self.cfg.scenes is None:
+                try:
+                    self.event(
+                        self.base + "/system/event/preflight", self.s.preflight()
+                    )
+                except Error:
+                    self.event(self.base + "/system/event/errorCode", "ENGINE")
+            return
         prefix = self.base + "/system/event/"
         try:
             if topic.startswith(self.base + "/"):
@@ -233,6 +243,24 @@ class Bridge:
                     path + "/availability": "online",
                 }
             )
+        monitor = getattr(getattr(self, "s", None), "monitor", None)
+        if monitor:
+            report = monitor.summary()
+            for path in (b + "/system", self.node):
+                items[path + "/health"] = report["health"]
+                items[path + "/hasUnacknowledged"] = report["hasUnacknowledged"]
+                for severity, label in (
+                    ("warning", "Warnings"),
+                    ("error", "Errors"),
+                    ("critical", "Critical"),
+                ):
+                    count = sum(
+                        1
+                        for i in report["issues"]
+                        if i["active"] and i["severity"] == severity
+                    )
+                    items[path + "/" + severity + "Count"] = count
+                    items[path + "/has" + label] = count > 0
         items[b + "/system/redundancy"] = "standalone"
         items[self.node + "/ptp"] = state["ptp"]
 

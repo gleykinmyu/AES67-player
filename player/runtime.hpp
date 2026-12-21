@@ -34,6 +34,8 @@ struct Program {
   std::vector<Link> links;
   std::array<Level, 8> outputs;
   uint64_t revision = 0;
+  bool degraded = false;
+  std::array<int, 64> mapping{};
 };
 enum Action {
   Play,
@@ -57,9 +59,13 @@ struct Command {
 struct Swap {
   Program *next;
 };
+struct Generator {
+  int channel = -1, kind = 0, hz = 400, frames = 0;
+  float level = 0;
+};
 struct Task {
   uint64_t frame, revision, id;
-  std::variant<Command, Swap> payload;
+  std::variant<Command, Swap, Generator> payload;
 };
 enum EventType {
   Applied,
@@ -89,6 +95,7 @@ struct Voice {
   int missing = 0;
 };
 struct Snapshot {
+  Generator generator{};
   uint64_t frame = 0, revision = 0, seq = 0;
   std::array<Voice, 64> voices;
   std::array<Level, 72> levels;
@@ -98,7 +105,38 @@ struct Snapshot {
   std::array<uint64_t, 8> guards;
 };
 struct Runtime {
-  audio::Engine engine;
+  audio::Engine engine{65, 8, 257};
+  ma_waveform wave{};
+  ma_noise white{}, pink{};
+  Runtime() {
+    auto tone = ma_waveform_config_init(ma_format_f32, 1, 48000,
+                                        ma_waveform_type_sine, 1, 400);
+    auto w = ma_noise_config_init(ma_format_f32, 1, ma_noise_type_white, 77, 1);
+    auto p = ma_noise_config_init(ma_format_f32, 1, ma_noise_type_pink, 99, 1);
+    if (ma_waveform_init(&tone, &wave) || ma_noise_init(&w, nullptr, &white) ||
+        ma_noise_init(&p, nullptr, &pink))
+      throw std::runtime_error("GENERATOR");
+  }
+  ~Runtime() {
+    ma_noise_uninit(&white, nullptr);
+    ma_noise_uninit(&pink, nullptr);
+    ma_waveform_uninit(&wave);
+  }
+  void generate(int n) {
+    auto &g = state.generator;
+    auto data = engine.buses[64].data.data();
+    int take = std::min(n, g.frames);
+    if (!g.kind)
+      ma_waveform_read_pcm_frames(&wave, data, take, nullptr);
+    else
+      ma_noise_read_pcm_frames(g.kind == 1 ? &white : &pink, data, take,
+                               nullptr);
+    for (int i = 0; i < take; ++i)
+      data[i] *= g.level * std::min(1.f, (g.frames - i) / 240.f);
+    g.frames -= take;
+    duck[engine.routes.size()].fill(1);
+    engine.routes.push_back({64, g.channel});
+  }
   audio::Queue<Task> commands{1024};
   audio::Queue<Event> events{2048};
   audio::Queue<Snapshot> images{16};
@@ -112,9 +150,11 @@ struct Runtime {
     events.push({state.frame, id, slot, track, type, ++state.seq});
   }
   void configure(Program *p) {
+    state.generator = {};
     auto old = state.voices;
     auto prev = state.levels;
     state.voices = {};
+    auto oldHold = hold;
     hold = {};
     auto routes = std::array<audio::Route, 256>{};
     std::copy(engine.routes.begin(), engine.routes.end(), routes.begin());
@@ -124,17 +164,16 @@ struct Runtime {
     for (int i = 0; i < p->blocks.size(); i++) {
       auto &b = p->blocks[i];
       state.levels[i] = {b.gain, b.mute};
-      if (program)
-        for (int j = 0; j < program->blocks.size(); j++) {
-          auto &a = program->blocks[j];
-          if (a.id == b.id && a.signature == b.signature) {
-            mapping[i] = j;
-            state.voices[i] = old[j];
-            if (a.gain == b.gain && a.mute == b.mute)
-              state.levels[i] = prev[j];
-            break;
-          }
+      if (program && p->mapping[i] >= 0) {
+        int j = p->mapping[i];
+        auto &a = program->blocks[j];
+        {
+          mapping[i] = j;
+          state.voices[i] = old[j];
+          if (a.gain == b.gain && a.mute == b.mute)
+            state.levels[i] = prev[j];
         }
+      }
       auto &l = state.levels[i];
       engine.buses[i].gain.set(l.mute ? 0 : l.gain, program ? 240 : 0);
     }
@@ -146,13 +185,19 @@ struct Runtime {
           if (routes[j].bus == mapping[r.bus] && routes[j].out == r.out) {
             link.gain = routes[j].gain;
             link.duck = routes[j].duck;
+            hold[engine.routes.size()] = oldHold[j];
             break;
           }
       link.gain.set(r.mute ? 0 : r.gain, program ? 240 : 0);
       engine.routes.push_back(link);
     }
     for (int c = 0; c < 8; c++) {
-      auto &l = p->outputs[c];
+      auto l = p->outputs[c];
+      if (program && program->outputs[c].gain == l.gain &&
+          program->outputs[c].mute == l.mute) {
+        l.gain = prev[64 + c].gain;
+        l.mute = prev[64 + c].mute;
+      }
       auto &o = engine.outputs[c];
       state.levels[c + 64] = l;
       o.gain.set(l.mute ? 0 : l.gain, program ? 240 : 0);
@@ -188,6 +233,12 @@ struct Runtime {
   void apply(Task t) {
     if (auto s = std::get_if<Swap>(&t.payload)) {
       configure(s->next);
+      emit(Applied, t.id);
+      return;
+    }
+    if (auto g = std::get_if<Generator>(&t.payload)) {
+      state.generator = *g;
+      ma_waveform_set_frequency(&wave, g->hz);
       emit(Applied, t.id);
       return;
     }
@@ -260,7 +311,7 @@ struct Runtime {
       auto &v = state.voices[i];
       auto &x = engine.buses[i].data[f];
       x = 0;
-      if (v.changing && (!v.fade.left || v.delay)) {
+      if (v.changing && (!v.fade.left || v.delay || v.missing)) {
         if (v.next.op != Pause)
           emit(v.next.op == Stop ? Stopped : Interrupted, v.id, i, v.track);
         launch(v.next, v.nextId);
@@ -290,6 +341,8 @@ struct Runtime {
       if (++v.pos == t.length) {
         if (v.changing) {
           v.fade.set(0, 0);
+          if (v.next.op == Pause)
+            v.pos = t.length - 1;
           continue;
         }
         if (!b.speech && (v.track + 1 < b.tracks.size() || b.loop)) {
@@ -322,6 +375,7 @@ struct Runtime {
       for (int i = 0; i < 1024 && commands.pop(task); i++)
         emit(Cancelled, task.id);
       state.voices = {};
+      state.generator = {};
     }
     for (int i = 0; i < 64 && commands.pop(task); i++) {
       if (used == pending.size()) {
@@ -343,12 +397,22 @@ struct Runtime {
         else
           apply(t);
       }
-      if (program)
+      if (program) {
         sample(f);
+        for (int i = 0; i < program->blocks.size(); ++i)
+          engine.buses[i].data[f] *= engine.buses[i].gain.next();
+        for (int i = 0; i < 8; ++i)
+          outGain[i][f] = engine.outputs[i].gain.next();
+      }
       for (int j = 0; j < engine.routes.size(); j++)
         duck[j][f] = engine.routes[j].duck.next();
     }
-    engine.mix(n, duck.data());
+    bool test = state.generator.frames > 0;
+    if (test)
+      generate(n);
+    engine.mix(n, duck.data(), program ? outGain.data() : nullptr);
+    if (test)
+      engine.routes.pop_back();
     for (int j = 0; j < 8; j++) {
       auto &o = engine.outputs[j];
       state.pre[j] = o.pre;
@@ -360,7 +424,7 @@ struct Runtime {
       state.buses[j] = engine.buses[j].meter;
     images.push(state);
   }
-  std::vector<std::array<float, audio::Max>> duck{256};
+  std::vector<std::array<float, audio::Max>> duck{257}, outGain{8};
   static bool later(const Task &a, const Task &b) {
     return a.frame == b.frame ? a.id > b.id : a.frame > b.frame;
   }

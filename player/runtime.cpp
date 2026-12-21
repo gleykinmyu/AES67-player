@@ -26,7 +26,7 @@ struct Controller {
   bool locked() {
     if (!live)
       return true;
-    std::ifstream f("ptp.lock");
+    std::ifstream f("transport/ptp.lock");
     long long stamp = 0;
     f >> stamp;
     auto age = std::time(nullptr) - stamp;
@@ -43,6 +43,14 @@ struct Controller {
     }
   }
   void swap(Program *p) {
+    p->mapping.fill(-1);
+    for (int i = 0; i < p->blocks.size(); ++i)
+      for (int j = 0; j < rt.program->blocks.size(); ++j) {
+        auto &a = p->blocks[i];
+        auto &b = rt.program->blocks[j];
+        if (a.id == b.id && a.speech == b.speech && a.signature == b.signature)
+          p->mapping[i] = j;
+      }
     auto id = ++counter;
     require(rt.commands.push({0, 0, id, Swap{p}}), "FULL");
     for (;;) {
@@ -61,7 +69,7 @@ struct Controller {
       if (fs::exists(path)) {
         try {
           auto j = readConfig(path);
-          active = prepare(j);
+          active = prepare(j, nullptr, true);
           config = j;
           break;
         } catch (...) {
@@ -94,6 +102,10 @@ struct Controller {
     for (int i = 0; i < active->blocks.size(); i++) {
       auto &b = active->blocks[i];
       auto v = current.voices[i];
+      if (b.tracks.empty()) {
+        blocks[b.id] = {{"status", "error"}, {"gainDb", 0}, {"mute", true}};
+        continue;
+      }
       auto &t = b.tracks.at(v.track);
       auto j = level(current.levels[i]);
       j.update({{"status", !v.playing ? "stopped"
@@ -134,6 +146,9 @@ struct Controller {
             {"events", events},
             {"ready", locked() && healthy},
             {"ptp", live ? (locked() ? "locked" : "unknown") : "disabled"},
+            {"generator",
+             current.generator.frames ? current.generator.channel + 1 : 0},
+            {"degraded", active->degraded},
             {"fallback", fallback},
             {"renderUs", processing.load()},
             {"wakeUs", late.load()},
@@ -149,10 +164,26 @@ struct Controller {
       rt.emergency = true;
       return {{"status", "accepted"}};
     }
+    if (op == "generator") {
+      Generator g;
+      if (!j.value("stop", false)) {
+        require(locked() && healthy, "TRANSPORT");
+        int c = j.at("channel"), seconds = j.at("seconds");
+        g.hz = j.at("hz");
+        g.kind = j.at("kind");
+        require(c > 0 && c <= 8 && seconds >= 1 && seconds <= 60 &&
+                g.kind >= 0 && g.kind < 3 && g.hz >= 20 && g.hz <= 20000);
+        g.level = db(j.at("gainDb"), -12);
+        g.channel = c - 1;
+        g.frames = seconds * 48000;
+      }
+      require(rt.commands.push({0, active->revision, ++counter, g}), "FULL");
+      return {{"status", "accepted"}};
+    }
     if (op == "apply") {
       auto candidate = j.at("config");
       require(candidate.at("revision") > active->revision, "STALE");
-      auto p = prepare(candidate);
+      auto p = prepare(candidate, active.get());
       stage(candidate);
       swap(p.get());
       try {
@@ -199,6 +230,7 @@ struct Controller {
         return b.id == j.at("block").get<std::string>();
       });
       require(it != blocks.end(), "BLOCK");
+      require(!it->tracks.empty(), "UNAVAILABLE");
       cmd.slot = it - blocks.begin();
       if (it->speech && action == Play) {
         auto t = std::find_if(it->tracks.begin(), it->tracks.end(),

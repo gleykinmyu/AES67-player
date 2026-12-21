@@ -182,6 +182,29 @@ class Service:
                 raise Error("ACTION")
             return call("command", action=action, **params)
 
+    def preflight(self):
+        status = self.state()
+        checks = {
+            "engine": status["ready"],
+            "revision": status["revision"] == self.rev,
+            "ptp": status["ptp"] == "locked",
+            "media": not status["degraded"],
+            "routes": bool(self.doc.users()),
+            "rtp": None,
+            "receiver": None,
+        }
+        for uid, scenes in self.doc.users().items():
+            show, key = uid.split(":")
+            if not any(
+                r.block == key and not r.mute for r in self.doc.routes.get(show, [])
+            ):
+                checks["routes"] = False
+        return dict(
+            checks=checks,
+            local=all(checks[k] for k in ["engine", "revision", "media", "routes"]),
+            verified=all(checks.values()),
+        )
+
     def state(self, allowed=None, since=None):
         with self.lock:
             status = call("status", **({} if since is None else dict(since=since)))

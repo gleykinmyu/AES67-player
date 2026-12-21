@@ -24,10 +24,10 @@ Output::Output() {
   float *in = sum.data(), *out = wet.data();
   limiter.process(&in, &out, Max);
 }
-void Output::finish(int n) {
+void Output::finish(int n, const float *curve) {
   pre.update(sum.data(), n);
   for (int i = 0; i < n; i++)
-    sum[i] = clean(sum[i] * gain.next());
+    sum[i] = clean(sum[i] * (curve ? curve[i] : gain.next()));
   float *in = sum.data(), *out = wet.data();
   limiter.outputLimit = ceiling;
   limiter.process(&in, &out, n);
@@ -48,12 +48,13 @@ void Output::finish(int n) {
   }
   post.update(wet.data(), n);
 }
-void Engine::mix(int n, const std::array<float, Max> *duck) {
+void Engine::mix(int n, const std::array<float, Max> *duck,
+                 const std::array<float, Max> *outGain) {
   for (auto &o : outputs)
     std::fill_n(o.sum.data(), n, 0);
   for (auto &b : buses) {
     for (int i = 0; i < n; i++)
-      b.data[i] = clean(b.data[i] * b.gain.next());
+      b.data[i] = clean(b.data[i] * (outGain ? 1 : b.gain.next()));
     b.meter.update(b.data.data(), n);
   }
   for (auto &r : routes)
@@ -63,7 +64,7 @@ void Engine::mix(int n, const std::array<float, Max> *duck) {
           (duck ? duck[&r - routes.data()][i] : r.duck.next());
   for (size_t c = 0; c < outputs.size(); c++) {
     auto &o = outputs[c];
-    o.finish(n);
+    o.finish(n, outGain ? outGain[c].data() : nullptr);
     for (int i = 0; i < n; i++) {
       auto p = pcm.data() + 3 * (i * outputs.size() + c);
       int x = std::lround(o.wet[i] * 8388607);

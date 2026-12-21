@@ -54,7 +54,7 @@ struct Output {
   float ceiling = .89125094f, reduction = 0;
   uint64_t guard = 0;
   Output();
-  void finish(int n);
+  void finish(int n, const float *curve = nullptr);
 };
 struct Engine {
   std::vector<Bus> buses;
@@ -65,6 +65,7 @@ struct Engine {
       : buses(sources), outputs(channels), pcm(Max * channels * 3) {
     routes.reserve(links);
   }
-  void mix(int n, const std::array<float, Max> *duck = nullptr);
+  void mix(int n, const std::array<float, Max> *duck = nullptr,
+           const std::array<float, Max> *outGain = nullptr);
 };
 } // namespace audio

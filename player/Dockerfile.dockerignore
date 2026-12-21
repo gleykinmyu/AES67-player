@@ -1,0 +1,12 @@
+*
+!CMakeLists.txt
+!common
+!common/**
+!player
+!player/**
+**/__pycache__
+**/*.pyc
+**/*.log
+**/*.key
+**/*.pem
+**/.env*

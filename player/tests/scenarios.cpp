@@ -79,5 +79,15 @@ int main() {
   r.emergency = true;
   r.render(240);
   assert(!r.used && !r.state.voices[0].playing && !r.commands.size());
+  for (int kind = 0; kind < 3; kind++) {
+    assert(r.commands.push({0, 8, 123, Generator{4, kind, 450, 4800, .03f}}));
+    for (int i = 0; i < 20; ++i)
+      r.render(240);
+    assert(!r.state.generator.frames && r.state.post[4].peak > 0 &&
+           r.state.post[0].peak == 0);
+    r.render(240);
+    r.render(240);
+    assert(!r.state.post[4].peak);
+  }
   std::cout << "PASS commands, timing, duck, replacement, overflow\n";
 }

@@ -1,4 +1,5 @@
-import os, asyncio, secrets, json, time, io, zipfile, hashlib
+import os, asyncio, time, hashlib, threading
+from common.diagnostics import Monitor
 from pathlib import Path
 from contextlib import asynccontextmanager
 from fastapi import (
@@ -27,6 +28,7 @@ def create():
     service = Service(root)
     auth = Auth(root)
     library = Library(service)
+    monitor = service.monitor = Monitor(root)
 
     @asynccontextmanager
     async def lifespan(app):
@@ -35,7 +37,13 @@ def create():
         app.state.bridges = load(service)
         for b in app.state.bridges:
             b.start()
+        watcher = threading.Thread(
+            target=monitor.loop, args=(service, app.state.bridges), daemon=True
+        )
+        watcher.start()
         yield
+        monitor.stop.set()
+        watcher.join(2)
         for b in app.state.bridges:
             b.close()
         library.workers.shutdown(wait=False, cancel_futures=True)
@@ -73,7 +81,13 @@ def create():
 
     @api.post("/auth/login")
     def login(req: Request, response: Response, body: Credentials):
-        return auth.login(req, response, body)
+        try:
+            reply = auth.login(req, response, body)
+        except HTTPException:
+            monitor.record("LOGIN", "denied")
+            raise
+        monitor.record("LOGIN", "ok")
+        return reply
 
     @private.get("/auth/session")
     def session(req: Request):
@@ -285,6 +299,58 @@ def create():
             dict(client=b.cfg.client, online=b.online, error=b.error)
             for b in app.state.bridges
         ]
+
+    @private.post("/generator")
+    def generator(
+        channel: int,
+        confirm: bool,
+        kind: int = 0,
+        hz: int = 400,
+        seconds: int = 5,
+        gainDb: float = -30,
+    ):
+        need(
+            confirm
+            and -80 <= gainDb <= -12
+            and 1 <= seconds <= 60
+            and 1 <= channel <= 8
+            and kind in range(3)
+            and 20 <= hz <= 20000
+        )
+        return call(
+            "generator",
+            channel=channel,
+            kind=kind,
+            hz=hz,
+            seconds=seconds,
+            gainDb=gainDb,
+        )
+
+    @private.post("/generator/stop")
+    def generator_stop():
+        return call("generator", stop=True)
+
+    @private.get("/diagnostics")
+    def diagnostics():
+        return monitor.summary()
+
+    @private.post("/diagnostics/{code}/ack")
+    def ack(code: str):
+        monitor.ack(code)
+        return monitor.summary()
+
+    @private.get("/diagnostics/export")
+    def export():
+        return Response(
+            monitor.archive(),
+            media_type="application/zip",
+            headers={"Content-Disposition": "attachment; filename=health.zip"},
+        )
+
+    @private.post("/preflight")
+    def preflight():
+        monitor.sample(service, app.state.bridges)
+        return service.preflight()
 
     api.include_router(private)
     app.include_router(api)

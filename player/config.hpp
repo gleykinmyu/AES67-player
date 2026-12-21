@@ -28,7 +28,8 @@ inline int timing(const J &j, const char *key, int fallback) {
   require(n >= 0 && n <= 60000);
   return n * 48;
 }
-inline std::unique_ptr<Program> prepare(const J &j) {
+inline std::unique_ptr<Program>
+prepare(const J &j, const Program *existing = nullptr, bool partial = false) {
   auto p = std::make_unique<Program>();
   require(j.at("schemaVersion") == 1 && j.at("blocks").is_object() &&
           j.at("links").is_array() && j.at("blocks").size() <= 64 &&
@@ -53,6 +54,14 @@ inline std::unique_ptr<Program> prepare(const J &j) {
     b.in = timing(d, "inMs", b.speech ? 10 : 2000);
     b.out = timing(d, "outMs", b.speech ? 100 : 3000);
     b.signature = d.at("tracks").dump();
+    const Block *same = nullptr;
+    if (existing)
+      for (auto &prior : existing->blocks)
+        if (prior.id == b.id && prior.speech == b.speech &&
+            prior.signature == b.signature) {
+          same = &prior;
+          break;
+        }
     std::set<int> seen;
     for (auto &a : d.at("tracks")) {
       std::string file = a.at("file"), mode = a.value("mode", "mix");
@@ -64,13 +73,29 @@ inline std::unique_ptr<Program> prepare(const J &j) {
       auto storage = a.value("storage", "media");
       require(storage == "media" || storage == "ram" || storage == "usb");
       auto path = storage + "/" + file;
-      require(!fs::is_symlink(path) && fs::is_regular_file(path),
-              "UNAVAILABLE");
+      if (!same && (fs::is_symlink(storage) || fs::is_symlink(path) ||
+                    !fs::is_regular_file(path))) {
+        require(partial, "UNAVAILABLE");
+        p->degraded = true;
+        continue;
+      }
       int id = a.at("id");
       require(id > 0 && id <= 65535 && seen.insert(id).second);
       std::shared_ptr<Source> source;
       uint64_t length = 0;
-      if (a.value("stream", false)) {
+      if (same && b.tracks.size() < same->tracks.size() &&
+          same->tracks[b.tracks.size()].id == id) {
+        auto &prior = same->tracks[b.tracks.size()];
+        length = prior.length;
+        source = prior.source;
+        if (a.value("stream", false))
+          ++streams;
+        else if (!cache.contains(path + mode)) {
+          require(length <= remaining, "CACHE_LIMIT");
+          remaining -= length;
+          cache[path + mode] = source;
+        }
+      } else if (a.value("stream", false)) {
         require(++streams <= 32, "STREAM_LIMIT");
         auto stream = std::make_shared<Stream>(path, mode);
         require(!stream->failed && !stream->samples.empty(), "DECODE");
@@ -102,6 +127,8 @@ inline std::unique_ptr<Program> prepare(const J &j) {
       }
       b.tracks.push_back({id, source, length, gain});
     }
+    if (b.tracks.size() != d.at("tracks").size())
+      b.signature.clear();
     p->blocks.push_back(std::move(b));
   }
   std::set<std::pair<int, int>> unique;

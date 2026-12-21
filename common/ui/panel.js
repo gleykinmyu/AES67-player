@@ -31,6 +31,9 @@ function listen(){
 }
 function update(){
  const status=$('#health')
+ $('#endtest').hidden=!state.generator
+ $('#endtest').textContent='Стоп тест CH'+state.generator
+ $('#endtest').onclick=()=>post('generator/stop')
  status.className=state.ready?'ok':''
  status.textContent=state.error?'Нет связи с движком':state.ptp==='disabled'?'Локальный выход · PTP выкл.':state.ready?'PTP синхронизирован':'Выход не готов'
  document.querySelectorAll('.meter').forEach((el,i)=>{
@@ -265,10 +268,36 @@ function render(){
  if(screen==='Проекты')projects()
  if(screen==='Файлы')filePage()
  if(screen==='Аудио'){
+  const options=Object.fromEntries(doc.outputs.map((o,i)=>[i+1,o.name]))
+  body.append(button('Проверка выхода',()=>form('Тестовый сигнал',{channel:['Выход',1,options],kind:['Сигнал',0,{0:'Синус',1:'Белый шум',2:'Розовый шум'}],hz:['Частота, Гц',400,'number',20,20000],gainDb:['Уровень, дБ',-30,'number',-80,-12],seconds:['Длительность, с',5,'number',1,60]},v=>{
+   if(confirm('Подать тестовый сигнал на '+options[v.channel]+'? Проверьте изоляцию приёмника.'))post('generator?confirm=true&'+new URLSearchParams(v))
+  })))
   const grid=add(body,'div','grid')
   doc.outputs.forEach((o,i)=>grid.append(button(o.name+' · '+o.gainDb+' дБ',()=>form('Выход '+(i+1),{name:['Имя',o.name],gainDb:gain(o.gainDb,0),mute:mute(o.mute),bypass:['Обойти лимитер',o.bypass,'checkbox'],ceiling:['Потолок, дБFS',o.ceiling,'number',-24,0]},v=>Object.assign(o,v)))))
  }
- if(screen==='MQTT'||screen==='Диагностика'){
+ if(screen==='Диагностика'){
+  const row=add(body,'div','line')
+  row.append(button('Проверить готовность',async()=>{
+   const report=await post('preflight')
+   const labels={engine:'Движок',revision:'Редакция',ptp:'PTP',media:'Файлы',routes:'Маршруты',rtp:'RTP',receiver:'Приёмник'}
+   checks.replaceChildren()
+   for(const [key,ok] of entries(report.checks))add(checks,'div','',labels[key]+' · '+(ok===null?'Нет данных':ok?'Готово':'Проверить'))
+  }))
+  add(row,'a','','Экспорт ZIP').href='/api/v1/diagnostics/export'
+  const checks=add(body,'div','line')
+  const list=add(body,'div','grid')
+  api('diagnostics').then(d=>{
+   if(!d.issues.length)add(list,'article','','Нет зарегистрированных неисправностей')
+   for(const i of d.issues){
+    const card=add(list,'article')
+    add(card,'h2','',i.code+' · '+(i.active?'Активна':'Устранена'))
+    add(card,'small','',i.last+' · '+i.count)
+    if(!i.ack)card.append(button('Квитировать',async()=>{await post('diagnostics/'+i.code+'/ack');render()}))
+   }
+   if(d.last)add(list,'article','','Рендер '+d.last.renderUs+' мкс · Пробуждение '+d.last.wakeUs+' мкс · XRUN '+d.last.xruns)
+  })
+ }
+ if(screen==='MQTT'){
   const pre=add(body,'pre')
   api(screen==='MQTT'?'mqtt':'diagnostics').then(x=>pre.textContent=JSON.stringify(x,null,2))
  }

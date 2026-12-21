@@ -1,0 +1,22 @@
+FROM debian:bookworm-slim AS build
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates build-essential cmake ninja-build git libavcodec-dev libavformat-dev libswresample-dev libavutil-dev libasound2-dev libebur128-dev
+WORKDIR /build
+COPY CMakeLists.txt .
+COPY common common
+COPY player player
+RUN cmake -S . -B out -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build out -j2 && ctest --test-dir out --output-on-failure
+FROM debian:bookworm-slim AS engine
+RUN apt-get update && apt-get install -y --no-install-recommends libavformat59 libavcodec59 libavutil57 libswresample4 libasound2 libebur128-1 && rm -rf /var/lib/apt/lists/*
+COPY --from=build /build/out/runtime /usr/local/bin/runtime
+WORKDIR /data
+ENTRYPOINT ["runtime"]
+FROM python:3.12-slim-bookworm AS control
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg libebur128-1 && rm -rf /var/lib/apt/lists/*
+WORKDIR /app
+COPY player/requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+COPY --from=build /build/out/analyse /usr/local/bin/analyse
+COPY common common
+COPY player player
+ENV ANALYSE=/usr/local/bin/analyse PLAYER_HOME=/data PYTHONDONTWRITEBYTECODE=1
+ENTRYPOINT ["python","-m","uvicorn","player.web:create","--factory","--host","0.0.0.0","--port","8443","--ssl-keyfile","/cert/server.key","--ssl-certfile","/cert/server.crt","--no-access-log","--no-proxy-headers"]

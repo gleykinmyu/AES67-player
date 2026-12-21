@@ -1,0 +1,28 @@
+services:
+  engine:
+    command: ["alsa:hw:${CARD:?ALSA card},0"]
+    devices:
+      - /dev/snd/controlC${CARD}
+      - /dev/snd/pcmC${CARD}D0p
+    group_add: ["${AUDIO_GID:?audio GID}"]
+    volumes:
+      - ../state/v1/transport:/data/transport:ro
+  aes67:
+    image: local/aes67:28ad64f
+    network_mode: host
+    cap_drop: [ALL]
+    cap_add: [NET_RAW]
+    environment:
+      AUDIO_IF: ${AUDIO_IF:?audio interface}
+    security_opt: ["no-new-privileges:true"]
+    entrypoint: ["bash","/transport/run.sh"]
+    volumes:
+      - ./transport.sh:/transport/run.sh:ro
+      - ../state/v1/transport:/transport/state
+      - ../state/v1/daemon.conf:/config/daemon.conf:ro
+      - ../state/v1/status.json:/config/status.json:ro
+    tmpfs: [/run/audio]
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options: {max-size: 5m, max-file: "3"}
