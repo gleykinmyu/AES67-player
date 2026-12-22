@@ -24,6 +24,9 @@ def until(condition):
 def test_multi(player, tmp_path):
     if not shutil.which("mosquitto"):
         pytest.skip("Mosquitto")
+    from player.tests.test_mqtt import local_certificate
+
+    local_certificate(tmp_path)
     seed(tmp_path, player[2])
     service = Control(tmp_path)
     service.monitor = Monitor(tmp_path)
@@ -39,14 +42,20 @@ def test_multi(player, tmp_path):
                 sock.bind(("127.0.0.1", 0))
                 port = sock.getsockname()[1]
             conf = tmp_path / f"{i}.conf"
-            conf.write_text(f"listener {port} 127.0.0.1\nallow_anonymous true\n")
-            brokers.append(subprocess.Popen(["mosquitto", "-c", str(conf)]))
+            conf.write_text(
+                f"listener {port} 127.0.0.1\nallow_anonymous true\n"
+                "certfile mqtt-ca.crt\nkeyfile test.key\n"
+            )
+            brokers.append(
+                subprocess.Popen(["mosquitto", "-c", conf.name], cwd=tmp_path)
+            )
             time.sleep(0.2)
             client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, protocol=mqtt.MQTTv5)
             client.on_connect = lambda c, u, f, r, p: c.subscribe("#")
             client.on_message = lambda c, u, m, n=i: events.append(
                 (n, m.topic, m.payload)
             )
+            client.tls_set(ca_certs=str(tmp_path / "mqtt-ca.crt"))
             client.connect("127.0.0.1", port)
             client.loop_start()
             clients.append(client)
@@ -56,7 +65,7 @@ def test_multi(player, tmp_path):
                 client=f"bridge{i}",
                 username="local",
                 password="test",
-                tls=False,
+                tls=True,
                 commands=True,
                 players=[1] if i == 1 else None,
                 wb=True,
@@ -140,6 +149,7 @@ def test_multi(player, tmp_path):
         late = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, protocol=mqtt.MQTTv5)
         late.on_connect = lambda c, *args: c.subscribe(health)
         late.on_message = lambda c, u, m: retained.append((m.retain, m.payload))
+        late.tls_set(ca_certs=str(tmp_path / "mqtt-ca.crt"))
         late.connect("127.0.0.1", bridge.cfg.port)
         clients.append(late)
         late.loop_start()
@@ -148,6 +158,37 @@ def test_multi(player, tmp_path):
         clients[1].publish("/devices/player_p1/controls/stop/on", "1")
         until(lambda: service.state()["players"]["1"]["status"] == "stopped")
         assert service.state()["players"]["2"]["status"] == "playing"
+
+        # Drop all in-memory history and change permissions while disconnected.
+        bridge.close()
+        obsolete = {
+            topic
+            for topic in bridge.owned
+            if topic.startswith(("/devices/", "homeassistant/", base))
+        }
+        assert any(t.startswith("/devices/") for t in obsolete)
+        assert any(t.startswith("homeassistant/") for t in obsolete)
+        cfg = bridge.cfg.model_copy(update={"prefix": "new", "players": set()})
+        bridges[0] = fresh = Bridge(service, cfg)
+        fresh.start()
+        until(lambda: fresh.online and fresh.last and not (fresh.owned & obsolete))
+        until(
+            lambda: obsolete
+            <= {path for n, path, value in events if n == 0 and value == b""}
+        )
+        seen = set()
+        check = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, protocol=mqtt.MQTTv5)
+        check.on_connect = lambda c, *args: c.subscribe("#")
+        check.on_subscribe = lambda c, *args: c.publish("sync/barrier", "1")
+        check.on_message = lambda c, u, m: seen.add(m.topic)
+        check.tls_set(ca_certs=str(tmp_path / "mqtt-ca.crt"))
+        check.connect("127.0.0.1", cfg.port)
+        clients.append(check)
+        check.loop_start()
+        until(lambda: "sync/barrier" in seen)
+        assert fresh.node + "/health" in seen
+        assert not (obsolete & seen)
+        assert base + "player/1/cmd/play" in seen
     finally:
         for b in bridges:
             b.close()

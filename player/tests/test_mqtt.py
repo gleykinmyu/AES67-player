@@ -13,6 +13,33 @@ def wait(predicate):
     assert predicate()
 
 
+def local_certificate(tmp_path):
+    openssl = shutil.which("openssl") or "C:/Program Files/Git/usr/bin/openssl.exe"
+    subprocess.run(
+        [
+            openssl,
+            "req",
+            "-x509",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-days",
+            "1",
+            "-subj",
+            "/CN=local-test",
+            "-addext",
+            "subjectAltName=IP:127.0.0.1",
+            "-keyout",
+            "test.key",
+            "-out",
+            "mqtt-ca.crt",
+        ],
+        check=True,
+        cwd=tmp_path,
+        stderr=subprocess.DEVNULL,
+    )
+
+
 def test_broker(player, tmp_path):
     p, start, h = player
     s = Service(tmp_path)
@@ -132,30 +159,7 @@ def test_broker(player, tmp_path):
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             another = sock.getsockname()[1]
-        openssl = shutil.which("openssl") or "C:/Program Files/Git/usr/bin/openssl.exe"
-        subprocess.run(
-            [
-                openssl,
-                "req",
-                "-x509",
-                "-newkey",
-                "rsa:2048",
-                "-nodes",
-                "-days",
-                "1",
-                "-subj",
-                "/CN=local-test",
-                "-addext",
-                "subjectAltName=IP:127.0.0.1",
-                "-keyout",
-                "test.key",
-                "-out",
-                "mqtt-ca.crt",
-            ],
-            check=True,
-            cwd=tmp_path,
-            stderr=subprocess.DEVNULL,
-        )
+        local_certificate(tmp_path)
         (tmp_path / "second.conf").write_text(
             (tmp_path / "broker.conf")
             .read_text()
