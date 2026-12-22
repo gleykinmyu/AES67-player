@@ -418,6 +418,7 @@ struct Controller {
                 {"checkpointError", checkpointError},
                 {"fallback", fallback},
                 {"timing", timing()},
+                {"streamWorkers", Stream::count()},
                 {"renderUs", processing.load()},
                 {"wakeUs", late.load()},
                 {"xruns", xruns.load()},

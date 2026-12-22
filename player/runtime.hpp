@@ -100,7 +100,7 @@ struct Voice {
   bool started = false, changing = false;
   Command next{};
   uint64_t nextId = 0;
-  int missing = 0;
+  int missing = 0, preparing = 0;
   // Control retains the playing version until the next track boundary.
   Source *pinned = nullptr;
   int detachedId = 0;
@@ -328,6 +328,7 @@ struct Runtime {
       v.changing = false;
       return;
     }
+    b.tracks[cmd.track].source->activate(cmd.position);
     bool replacing = v.playing;
     v = {};
     v.playing = true;
@@ -444,23 +445,42 @@ struct Runtime {
       return;
     }
     if (v.playing && !v.paused) {
+      if (v.changing)
+        emit(Cancelled, v.nextId, i);
       v.next = cmd;
       v.nextId = t.id;
       v.changing = true;
-      v.fade.set(0, b.out);
+      v.preparing = 0;
+      if (cmd.op != Stop && cmd.op != Pause &&
+          b.tracks[cmd.track].source->prime(cmd.position) <= 0) {
+        v.preparing = 1;
+        v.fade.set(1, b.in);
+      } else
+        v.fade.set(0, b.out);
     } else
       launch(cmd, t.id);
   }
   std::array<int, 256> dynamicRoutes{};
   int dynamicCount = 0;
-  void sample(int f) {
+  void sample(int f, int n) {
     uint64_t triggers = 0;
     for (int i = 0; i < program->blocks.size(); i++) {
       auto &b = program->blocks[i];
       auto &v = state.voices[i];
       auto &x = engine.buses[i].data[f];
       x = 0;
-      if (v.changing && (!v.fade.left || v.delay || v.missing)) {
+      if (v.changing && v.preparing && !f) {
+        int ready = b.tracks[v.next.track].source->prime(v.next.position);
+        if (ready < 0 || (v.preparing += n) > 5 * 48000) {
+          emit(Failed, v.nextId, i, v.next.track);
+          v.changing = false;
+          v.preparing = 0;
+        } else if (ready) {
+          v.preparing = 0;
+          v.fade.set(0, b.out);
+        }
+      }
+      if (v.changing && !v.preparing && (!v.fade.left || v.delay || v.missing)) {
         if (v.next.op != Pause)
           emit(v.next.op == Stop ? Stopped : Interrupted, v.id, i, v.track);
         launch(v.next, v.nextId);
@@ -476,6 +496,16 @@ struct Runtime {
       const Track *t = v.pinned ? nullptr : &b.tracks[v.track];
       auto source = v.pinned ? v.pinned : t->source.get();
       auto length = v.pinned ? v.length : t->length;
+      if (!f && !v.changing && !b.single && length - v.pos <= 12000 &&
+          !b.tracks.empty() && (v.track + 1 < b.tracks.size() || b.loop))
+        b.tracks[(v.track + 1) % b.tracks.size()].source->prefetch();
+      if (v.pos >= length) {
+        if (!v.preparing) {
+          emit(Finished, v.id, i, v.track);
+          v = {};
+        }
+        continue;
+      }
       if (!b.speech) {
         auto remaining = source->buffered(v.pos);
         if (remaining <= 480 && v.pos + remaining < length)
@@ -506,6 +536,7 @@ struct Runtime {
         }
         if (!b.single && !b.tracks.empty() && (v.track + 1 < b.tracks.size() || b.loop)) {
           v.track = (v.track + 1) % b.tracks.size();
+          b.tracks[v.track].source->activate(0);
           v.pinned = nullptr;
           v.pos = 0;
           if (b.playerId)
@@ -603,7 +634,7 @@ struct Runtime {
           apply(t);
       }
       if (program) {
-        sample(f);
+        sample(f, n);
         for (int i = 0; i < program->blocks.size(); ++i)
           engine.buses[i].data[f] *= engine.buses[i].gain.next();
         for (int i = 0; i < 8; ++i)

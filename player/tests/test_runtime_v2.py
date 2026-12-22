@@ -363,3 +363,46 @@ def test_stream_playlist(player, tmp_path):
     wait_for(lambda ps: ps["11"]["track"] == 100 and ps["11"]["position"] > 0.65)
     command(11, "seek", track=2, position=72000)
     wait_for(lambda ps: ps["11"]["track"] == 2 and ps["11"]["position"] > 1.55)
+
+
+def test_idle_streams_do_not_reserve_voices(player, tmp_path):
+    data = installation(tmp_path).model_dump()
+    music = data["players"][0]
+    track = dict(music["tracks"][0], stream=True)
+    data.update(
+        players=[dict(music, id=i, tracks=[track]) for i in range(1, 65)],
+        groups=[],
+        routes=[dict(player=i, output=1) for i in range(1, 65)],
+    )
+    config = Installation.model_validate(data).program(1, lambda *_: {"frames": 144000})
+    call("apply", config=config)
+    assert call("status")["streamWorkers"] == 0
+    command(64)
+    command(1, "seek", track=31, position=72000)
+    s = wait_for(lambda ps: ps["64"]["position"] > 0.6 and ps["1"]["position"] > 1.65)
+    assert s["players"]["1"]["position"] - s["players"]["64"]["position"] > 1
+    assert 1 <= s["streamWorkers"] <= 4
+    call("stopAll")
+    time.sleep(1)
+    assert call("status")["streamWorkers"] == 0
+
+
+def test_missing_seek_keeps_program(player, tmp_path):
+    doc = installation(tmp_path)
+    target = tone(tmp_path, 8, -2048)
+    doc.players[0].tracks[1].file = target["file"]
+    doc.players[0].tracks[1].stream = True
+    call("apply", config=doc.program(1, lambda *_: {"frames": 144000}))
+    command(11, track=31)
+    initial = wait_for(lambda ps: ps["11"]["position"] > 0.05)["players"]["11"]
+    (tmp_path / "media" / target["file"]).unlink()
+    reply = command(11, "seek", track=8, position=72000)
+    time.sleep(0.4)
+    state = call("status", since=0)
+    current = state["players"]["11"]
+    assert current["track"] == 31 and current["playbackId"] == initial["playbackId"]
+    assert current["position"] > initial["position"] + 0.25
+    assert any(
+        e["type"] == "failed" and e["commandId"] == reply["commandId"]
+        for e in state["events"]
+    )

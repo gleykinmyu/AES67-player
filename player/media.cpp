@@ -1,6 +1,7 @@
 #include "media.hpp"
 #include <chrono>
 #include <cstdio>
+#include <mutex>
 #include <stdexcept>
 #ifdef __linux__
 extern "C" {
@@ -197,8 +198,9 @@ Stream::Stream(std::function<void(const SampleSink &)> reader,
     : Stream([reader = std::move(reader)](uint64_t, const SampleSink &send) {
         reader(send);
       }, deadline) {}
+static std::atomic<int> workers{};
+int Stream::count() { return workers.load(); }
 Stream::Stream(Reader reader, std::chrono::milliseconds deadline) {
-  static std::atomic<int> workers{};
   if (workers.fetch_add(1) >= 64) {
     --workers;
     throw std::runtime_error("STREAM_LIMIT");
@@ -317,55 +319,174 @@ bool Stream::read(uint64_t i, float &v) {
   }
   return false;
 }
-PlaylistStream::PlaylistStream(std::shared_ptr<StreamCatalog> files,
-                               std::shared_ptr<Stream> lane, size_t slot,
-                               const std::string &file, const std::string &mode)
-    : catalog(files), stream(lane), index(slot) {
-  files->entries[index] = {file, mode};
-  if (!stream) {
-    files->selected = index;
-    stream = std::make_shared<Stream>(
-        [files](uint64_t start, const SampleSink &sink) {
-          auto &entry = files->entries[files->selected.load()];
-          decode(entry.path, entry.mode, sink, start);
-        }, 5s);
-    samples = std::move(stream->samples);
-  } else {
-    // Bound preparation even if a removable device disappears.
-    Stream prefix([file, mode](const SampleSink &sink) {
-      int left = 24000;
-      decode(file, mode, [&](const float *p, int n) {
-        int take = std::min(left, n);
-        left -= take;
-        return sink(p, take) && left > 0;
-      });
-    }, 5s);
-    samples = std::move(prefix.samples);
+namespace {
+using Lane = StreamCatalog::Lane;
+struct Pool {
+  struct Slot {
+    std::weak_ptr<Lane> lane;
+    std::weak_ptr<std::vector<StreamCatalog::Item>> files;
+  };
+  std::mutex guard;
+  std::vector<Slot> slots;
+  std::atomic<bool> quit = false;
+  std::thread supervisor;
+  Pool() : supervisor([this] {
+    while (!quit) {
+      poll();
+      std::this_thread::sleep_for(3ms);
+    }
+  }) {}
+  ~Pool() {
+    quit = true;
+    supervisor.join();
+  }
+  void poll() {
+    std::lock_guard lock(guard);
+    auto now = std::chrono::steady_clock::now();
+    std::erase_if(slots, [](const Slot &s) { return s.lane.expired(); });
+    for (bool speech : {true, false})
+      for (auto &slot : slots) {
+        auto lane = slot.lane.lock();
+        if (!lane || lane->speech != speech)
+          continue;
+        auto &w = *lane->stream.w;
+        auto demand = lane->demand.load();
+        if (lane->observed != demand) {
+          lane->observed = demand;
+          lane->last = now;
+        }
+        if (!demand || now - lane->last > 350ms) {
+          if (!w.done)
+            w.stop = true;
+          continue;
+        }
+        if (!w.done || lane->badEpoch == w.epoch.load())
+          continue;
+        auto files = slot.files.lock();
+        if (!files)
+          continue;
+        if (workers.fetch_add(1) >= 64) {
+          --workers;
+          continue;
+        }
+        w.stop = false;
+        w.done = false;
+        w.failed = false;
+        w.available = 0;
+        ++w.epoch;
+        try {
+          std::thread([lane, files] {
+            auto &state = *lane->stream.w;
+            uint64_t attempt = state.epoch;
+            state.pump([&](uint64_t start, const SampleSink &sink) {
+              attempt = state.epoch;
+              const auto &entry = files->at(lane->selected.load());
+              decode(entry.path, entry.mode, sink, start);
+            });
+            if (state.failed)
+              lane->badEpoch = attempt;
+            --workers;
+            state.done = true;
+          }).detach();
+        } catch (...) {
+          --workers;
+          w.done = true;
+          lane->badEpoch = w.epoch.load();
+        }
+      }
+  }
+};
+} // namespace
+StreamCatalog::StreamCatalog(size_t count, bool speech)
+    : entries(std::make_shared<std::vector<Item>>(count)) {
+  static Pool pool;
+  std::lock_guard lock(pool.guard);
+  for (auto &lane : lanes) {
+    lane = std::make_shared<Lane>();
+    lane->speech = speech;
+    lane->stream.w->done = true;
+    lane->stream.w->ready = true;
+    pool.slots.push_back({lane, entries});
+  }
+}
+void StreamCatalog::Lane::select(size_t index, uint64_t position) {
+  auto &w = *stream.w;
+  selected = index;
+  start = position;
+  w.requested = position;
+  w.available = 0;
+  w.eof = false;
+  ++w.epoch;
+  ++demand;
+}
+PlaylistStream::PlaylistStream(std::shared_ptr<StreamCatalog> files, size_t slot,
+                               const std::string &file, const std::string &mode,
+                               const std::vector<float> *prefix)
+    : catalog(files), index(slot) {
+  files->entries->at(index) = {file, mode};
+  if (prefix) {
+    samples = *prefix;
+    return;
+  }
+  Stream attack([file, mode](const SampleSink &sink) {
+    int left = 24000;
+    decode(file, mode, [&](const float *p, int n) {
+      int take = std::min(left, n);
+      left -= take;
+      return sink(p, take) && left > 0;
+    });
+  }, 5s);
+  samples = std::move(attack.samples);
+}
+void PlaylistStream::prefetch() {
+  if (samples.size() < 24000)
+    return;
+  auto &lane = *catalog->lanes[1 - catalog->active];
+  if (lane.selected != index || lane.start != 0)
+    lane.select(index, 0);
+  ++lane.demand;
+}
+int PlaylistStream::prime(uint64_t i) {
+  if (i < samples.size())
+    return 1;
+  auto &lane = *catalog->lanes[1 - catalog->active];
+  if (lane.selected != index || lane.start != i)
+    lane.select(index, i);
+  ++lane.demand;
+  auto &w = *lane.stream.w;
+  if (lane.badEpoch == w.epoch.load())
+    return -1;
+  float value;
+  return lane.stream.read(i, value) ? 1 : 0;
+}
+void PlaylistStream::activate(uint64_t i) {
+  auto &lane = *catalog->lanes[1 - catalog->active];
+  if (lane.selected == index && lane.start == i) {
+    catalog->active = 1 - catalog->active;
+    lane.start = UINT64_MAX;
   }
 }
 bool PlaylistStream::read(uint64_t i, float &v) {
-  if (catalog->selected.load() != index) {
-    catalog->selected = index;
-    stream->w->requested = i;
-    stream->w->available = 0;
-    stream->w->eof = false;
-    ++stream->w->epoch;
-  }
+  auto &lane = *catalog->lanes[catalog->active];
+  auto &w = *lane.stream.w;
+  if (lane.selected != index || i < w.requested)
+    lane.select(index, i);
   if (i < samples.size()) {
-    if (i < stream->w->requested) {
-      stream->w->requested = i;
-      stream->w->available = 0;
-      stream->w->eof = false;
-      ++stream->w->epoch;
-    }
+    w.requested = i;
+    if (i % 480 == 0)
+      ++lane.demand;
     return Source::read(i, v);
   }
-  return stream->read(i, v);
+  bool ok = lane.stream.read(i, v);
+  if (!ok || i % 480 == 0)
+    ++lane.demand;
+  return ok;
 }
 uint64_t PlaylistStream::buffered(uint64_t i) const {
   auto prefix = i < samples.size() ? samples.size() - i : 0;
-  if (catalog->selected.load() != index)
+  auto &lane = *catalog->lanes[catalog->active];
+  if (lane.selected != index)
     return prefix;
-  return std::max<uint64_t>(prefix, stream->buffered(i));
+  return std::max<uint64_t>(prefix, lane.stream.buffered(i));
 }
 } // namespace player

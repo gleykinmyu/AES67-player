@@ -44,7 +44,7 @@ prepare(const J &j, const Program *existing = nullptr, bool partial = false) {
   p->revision = j.at("revision").get<uint64_t>();
   require(p->revision > 0);
   size_t remaining = 256 * 1024 * 1024 / 4;
-  int streams = 0;
+  std::map<std::string, std::shared_ptr<Source>> prefixes;
   std::map<std::string, std::shared_ptr<Source>> cache;
   std::map<std::string, int> ids;
   for (auto &[key, d] : j.at("blocks").items()) {
@@ -86,7 +86,6 @@ prepare(const J &j, const Program *existing = nullptr, bool partial = false) {
         }
     std::set<int> seen;
     std::shared_ptr<StreamCatalog> catalog;
-    std::shared_ptr<Stream> lane;
     std::map<std::string, std::shared_ptr<Source>> entries;
     for (auto &a : d.at("tracks")) {
       std::string file = a.at("file"), mode = a.value("mode", "mix");
@@ -103,7 +102,6 @@ prepare(const J &j, const Program *existing = nullptr, bool partial = false) {
       int id = a.at("id");
       require(id > 0 && id <= 65535 && seen.insert(id).second);
       auto available = remaining;
-      auto priorStreams = streams;
       try {
         if (!same)
           require(!fs::is_symlink(storage) && !fs::is_symlink(path) &&
@@ -117,8 +115,6 @@ prepare(const J &j, const Program *existing = nullptr, bool partial = false) {
           length = prior.length;
           source = prior.source;
           if (a.value("stream", false)) {
-            if (entries.empty())
-              require(++streams <= 32, "STREAM_LIMIT");
             if (entries.emplace(path + mode, source).second) {
               require(source->samples.size() <= remaining, "CACHE_LIMIT");
               remaining -= source->samples.size();
@@ -134,16 +130,15 @@ prepare(const J &j, const Program *existing = nullptr, bool partial = false) {
           if (entries.contains(path + mode))
             source = entries.at(path + mode);
           else {
-            if (!lane) {
-              require(++streams <= 32, "STREAM_LIMIT");
-              catalog = std::make_shared<StreamCatalog>(d.at("tracks").size());
-            }
+            if (!catalog)
+              catalog = std::make_shared<StreamCatalog>(d.at("tracks").size(), b.speech);
+            auto &cached = prefixes[path + mode];
             auto item = std::make_shared<PlaylistStream>(
-                catalog, lane, b.tracks.size(), path, mode);
+                catalog, b.tracks.size(), path, mode, cached ? &cached->samples : nullptr);
             require(!item->samples.empty(), "DECODE");
             require(item->samples.size() <= remaining, "CACHE_LIMIT");
             remaining -= item->samples.size();
-            lane = item->stream;
+            cached = item;
             source = entries[path + mode] = item;
           }
         } else {
@@ -176,7 +171,6 @@ prepare(const J &j, const Program *existing = nullptr, bool partial = false) {
         if (!partial)
           throw;
         cache.erase(path + mode);
-        streams = priorStreams;
         remaining = available;
         p->degraded = true;
       }
