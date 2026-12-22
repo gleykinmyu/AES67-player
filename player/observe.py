@@ -15,8 +15,10 @@ class Counters:
     def __init__(self):
         self.previous = None
         self.total = self.gaps = self.timestamps = self.restarts = 0
+        self.first_us = self.latest_us = None
+        self.window = self.wraps = 0
 
-    def packet(self, header):
+    def packet(self, header, captured_us=None):
         if len(header) != 54 or header[14] != 0x45:
             return
         if header[42] != 128 or header[43] & 127 != 98:
@@ -31,8 +33,23 @@ class Counters:
                     self.gaps += 1
                 if ts != (stamp + 48) % (1 << 32):
                     self.timestamps += 1
+                elif ts < stamp:
+                    self.wraps += 1
         self.total += 1
         self.previous = seq, ts, source
+        if self.first_us is None:
+            self.first_us = captured_us
+            self.window = self.total
+        self.latest_us = captured_us
+
+    def rate(self):
+        # libpcap delivers batches. Use packet capture timestamps, not pipe reads.
+        if self.first_us is None or self.latest_us <= self.first_us:
+            return 0
+        elapsed = self.latest_us - self.first_us
+        rate = round((self.total - self.window) * 1_000_000 / elapsed)
+        self.first_us, self.window = self.latest_us, self.total
+        return rate
 
 
 def daemon(path):
@@ -99,12 +116,12 @@ def observe(nic, address, output):
                         raise ValueError("ETHERNET")
                     del buf[:24]
                 while order and len(buf) >= 16:
-                    size = struct.unpack_from(order + "I", buf, 8)[0]
+                    sec, usec, size = struct.unpack_from(order + "III", buf)
                     if size > 54:
                         raise ValueError("SNAPLEN")
                     if len(buf) < size + 16:
                         break
-                    counts.packet(buf[16 : 16 + size])
+                    counts.packet(buf[16 : 16 + size], sec * 1_000_000 + usec)
                     del buf[: 16 + size]
             now = time.monotonic()
             if now - start < 1:
@@ -122,8 +139,9 @@ def observe(nic, address, output):
             metrics = dict(
                 timestamp=time.time(),
                 rtp=delta > 0,
-                packetRate=round(delta / (now - start)),
+                packetRate=counts.rate(),
                 packets=counts.total,
+                timestampWraps=counts.wraps,
                 rtpGaps=counts.gaps,
                 rtpTimestamps=counts.timestamps,
                 streamChanges=counts.restarts,
