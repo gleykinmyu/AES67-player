@@ -1,6 +1,6 @@
 # AES67-плеер для Raspberry Pi 5
 
-[Макет панели, 9 разделов](docs/prototype/player-panel.html) · [Модель v2](docs/PANEL_V2.md) · [Пошаговый план](docs/PANEL_ROADMAP.md). Откройте скачанный HTML локально. На стенде продолжает действовать контракт v1.
+[Поставка и испытания v2](docs/PLAYER_V2_REPORT.md) · [Макет панели](docs/prototype/player-panel.html) · [Модель v2](docs/PANEL_V2.md) · [Пошаговый план](docs/PANEL_ROADMAP.md). На Pi действует контракт v2. Автономный макет открывается локально и служит примером интерфейса.
 
 [Задание Codex на этап 5](CODEX-STAGE5.md) · [Требования](docs/INDEX.md) · [Архитектура движка](docs/ENGINE.md). [Реализация этапа 5](docs/implementation-status.md) · [Запуск](docs/runtime-v1.md) · [Проверки и откат](docs/stage5-results.md).
 
