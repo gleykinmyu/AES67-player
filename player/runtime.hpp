@@ -451,6 +451,8 @@ struct Runtime {
     } else
       launch(cmd, t.id);
   }
+  std::array<int, 256> dynamicRoutes{};
+  int dynamicCount = 0;
   void sample(int f) {
     uint64_t triggers = 0;
     for (int i = 0; i < program->blocks.size(); i++) {
@@ -514,7 +516,8 @@ struct Runtime {
         }
       }
     }
-    for (int j = 0; j < program->links.size(); j++) {
+    for (int k = 0; k < dynamicCount; ++k) {
+      int j = dynamicRoutes[k];
       auto &r = program->links[j];
       auto &a = engine.routes[j];
       if (r.triggers & triggers) {
@@ -524,6 +527,7 @@ struct Runtime {
         --hold[j];
       else
         a.duck.set(1, r.release);
+      duck[j][f] = a.duck.next();
     }
   }
   Program *transition = nullptr;
@@ -572,6 +576,16 @@ struct Runtime {
       pending[used++] = task;
       std::push_heap(pending.begin(), pending.begin() + used, later);
     }
+    // Do not touch a per-frame envelope for static routes. Preserve release
+    // ramps inherited across a graph swap even after the trigger is removed.
+    dynamicCount = 0;
+    for (int j = 0; program && j < program->links.size(); ++j) {
+      auto &r = engine.routes[j];
+      r.dynamicDuck = program->links[j].triggers || hold[j] || r.duck.left ||
+                      r.duck.value != 1 || r.duck.target != 1;
+      if (r.dynamicDuck)
+        dynamicRoutes[dynamicCount++] = j;
+    }
     int ops = 0;
     for (auto &b : engine.buses)
       std::fill_n(b.data.data(), n, 0);
@@ -595,8 +609,6 @@ struct Runtime {
         for (int i = 0; i < 8; ++i)
           outGain[i][f] = engine.outputs[i].gain.next();
       }
-      for (int j = 0; j < engine.routes.size(); j++)
-        duck[j][f] = engine.routes[j].duck.next();
     }
     bool test = state.generator.frames > 0;
     if (test)

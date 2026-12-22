@@ -42,6 +42,7 @@ struct Bus {
 struct Route {
   int bus = 0, out = 0;
   Ramp gain, duck;
+  bool dynamicDuck = true;
 };
 struct Output {
   signalsmith::basics::LimiterFloat limiter{12};

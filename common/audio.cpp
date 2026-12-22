@@ -60,11 +60,24 @@ void Engine::mix(int n, const std::array<float, Max> *duck,
       b.data[i] = clean(b.data[i] * (outGain ? 1 : b.gain.next()));
     b.meter.update(b.data.data(), n);
   }
-  for (auto &r : routes)
+  for (auto &r : routes) {
+    auto &sum = outputs[r.out].sum;
+    const auto &data = buses[r.bus].data;
+    if (duck && !r.dynamicDuck) {
+      if (r.gain.left) {
+        for (int i = 0; i < n; ++i)
+          sum[i] += data[i] * r.gain.next();
+      } else {
+        const float gain = r.gain.value;
+        for (int i = 0; i < n; ++i)
+          sum[i] += data[i] * gain;
+      }
+      continue;
+    }
     for (int i = 0; i < n; i++)
-      outputs[r.out].sum[i] +=
-          buses[r.bus].data[i] * r.gain.next() *
-          (duck ? duck[&r - routes.data()][i] : r.duck.next());
+      sum[i] += data[i] * r.gain.next() *
+                (duck ? duck[&r - routes.data()][i] : r.duck.next());
+  }
   for (size_t c = 0; c < outputs.size(); c++) {
     auto &o = outputs[c];
     o.finish(n, outGain ? outGain[c].data() : nullptr);
