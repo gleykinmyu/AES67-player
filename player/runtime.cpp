@@ -477,6 +477,10 @@ struct Controller {
       require(!readOnly, "CONFIG_READ_ONLY");
       auto candidate = j.at("config");
       require(candidate.at("revision") > active->revision, "STALE");
+#ifdef TEST_SLOW_PREPARE
+      if (active->revision)
+        std::this_thread::sleep_for(5s);
+#endif
       auto p = prepare(candidate, active.get());
       stage(candidate);
       if (source == "usb") {
