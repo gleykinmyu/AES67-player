@@ -1,5 +1,9 @@
 # AES67-player — продолжение с другого компьютера
 
+## Этап 6 · локальный кандидат a2ef564
+
+Ветка refactor/player-v2-stabilization, исходный SHA 7dface2. На Windows прошли 82 теста pytest и 6 CTest. Проверки ASan, ARM64 QEMU и File перечислены в [журнале](docs/stabilization-v2.md). Есть незакрытые сценарии StopAll, seek, пула потоков, MQTT, UI и восстановления. Нового развёртывания не было. По предыдущей записи на Pi остались Runtime 9eadc0a, Control desk-1ea3edb и временная статика fb0c664. Строгий критерий прежнего прогона нарушен. Приёмка на оборудовании NOT TESTED.
+
 [Поставка и испытания v2](docs/PLAYER_V2_REPORT.md) · [Макет панели](docs/prototype/player-panel.html) · [Модель v2](docs/PANEL_V2.md) · [Пошаговый план](docs/PANEL_ROADMAP.md). На Pi действует контракт v2. Автономный макет открывается локально и служит примером интерфейса.
 
 ## 22 декабря 2026 · на Pi обновлён только интерфейс
