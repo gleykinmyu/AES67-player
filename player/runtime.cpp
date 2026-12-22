@@ -395,12 +395,10 @@ struct Controller {
                           {"track", e.track},
                           {"type", types[e.type]}});
         if (e.missed) events.back()["reason"] = "MISSED_FRAME";
-        if (!active->installation.empty() && e.slot >= 0 &&
-            e.slot < active->blocks.size()) {
-          auto &b = active->blocks[e.slot];
-          events.back()["player"] = b.playerId;
-          if (e.track >= 0 && e.track < b.tracks.size())
-            events.back()["track"] = b.tracks[e.track].id;
+        if (e.playerId) {
+          events.back()["player"] = e.playerId;
+          if (e.trackId)
+            events.back()["track"] = e.trackId;
         }
       }
     bool v2 = !active->installation.empty();
@@ -530,11 +528,12 @@ struct Controller {
           checkpointError = true;
         }
       }
+      if (active->installation.empty() || active->installation != p->installation)
+        history.clear();
       active = std::move(p);
       config = candidate;
       bootPending = false;
       fallback = false;
-      history.clear();
       return {{"revision", active->revision}};
     }
     require(op == "command", "OP");

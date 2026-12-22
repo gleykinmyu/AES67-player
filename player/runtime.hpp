@@ -91,6 +91,7 @@ struct Event {
   EventType type;
   uint64_t seq;
   bool missed = false;
+  int playerId = 0, trackId = 0;
 };
 struct Voice {
   bool playing = false, paused = false;
@@ -227,7 +228,15 @@ struct Runtime {
   size_t used = 0;
   uint64_t resumeFrame = 0;
   void emit(EventType type, uint64_t id, int slot = -1, int track = -1) {
-    events.push({state.frame, id, slot, track, type, ++state.seq});
+    Event e{state.frame, id, slot, track, type, ++state.seq};
+    // Resolve IDs against the graph that owns the event, before any swap.
+    if (program && slot >= 0 && slot < int(program->blocks.size())) {
+      const auto &block = program->blocks[slot];
+      e.playerId = block.playerId;
+      if (track >= 0 && track < int(block.tracks.size()))
+        e.trackId = block.tracks[track].id;
+    }
+    events.push(e);
   }
   void configure(Program *p) {
     state.generator = {};
@@ -263,7 +272,7 @@ struct Runtime {
             if (v.changing && v.next.op != Stop && v.next.op != Pause) {
               int target = b.remap[v.next.track];
               if (target < 0 || v.next.position >= b.tracks[target].length) {
-                emit(Cancelled, v.nextId, i);
+                emit(Cancelled, v.nextId, j, v.next.track);
                 v.changing = false;
                 v.fade.set(1, b.in);
               } else

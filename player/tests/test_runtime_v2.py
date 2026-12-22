@@ -446,3 +446,48 @@ def test_failed_checkpoint(player, tmp_path):
     assert status["stopEpoch"] == stop["stopEpoch"]
     assert all(p["status"] == "stopped" for p in status["players"].values())
     print("ack under failed write", round(ms, 1))
+
+
+def test_edit_pcm_and_cancel_target(player, tmp_path):
+    process, _, _ = player
+    doc = installation(tmp_path)
+    music = doc.players[0]
+    music.outMs = 1500
+    music.tracks.append(music.tracks[0].model_copy(update={"id": 71}))
+    apply(doc)
+    command(11, track=31)
+    first = wait_for(lambda ps: ps["11"]["position"] > 0.15)
+    music.tracks.pop()
+    music.tracks.reverse()
+    doc.players[1].tracks.clear()
+    apply(doc, 2)
+    music.tracks[1].file = tone(tmp_path, 31, -2048)["file"]
+    apply(doc, 3)
+    time.sleep(0.12)
+    last = call("status")
+    live = last["players"]["11"]
+    assert live["pendingReplacement"] and live["track"] == 31
+    assert live["playbackId"] == first["players"]["11"]["playbackId"]
+    change = command(11, "restart", revision=3, track=8)
+    time.sleep(0.06)
+    music.tracks.pop(0)
+    apply(doc, 4)
+    state = call("status", since=0)
+    assert any(
+        e["type"] == "cancelled"
+        and e["commandId"] == change["commandId"]
+        and e["player"] == 11
+        and e["track"] == 8
+        for e in state["events"]
+    )
+    command(11, "mute", revision=4, value=True)
+    time.sleep(0.08)
+    apply(doc, 5)
+    assert call("status")["players"]["11"]["mute"]
+    process.terminate()
+    process.wait(timeout=5)
+    raw = (tmp_path / "test.raw").read_bytes()
+    assert len(raw) >= last["frame"] * 24
+    for n in range(first["frame"], last["frame"]):
+        i = n * 24 + 12
+        assert int.from_bytes(raw[i : i + 3], "little", signed=True) == 2048 * 256, n
