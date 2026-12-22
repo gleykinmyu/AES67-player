@@ -321,3 +321,26 @@ def test_remove_current_track(player, tmp_path):
     assert after["track"] == 31 and after["pendingReplacement"]
     command(11, "stop", revision=2)
     wait_for(lambda ps: ps["11"]["status"] == "empty")
+
+
+def test_stop_busy_ipc(player, tmp_path):
+    import socket
+    import os
+
+    apply(installation(tmp_path))
+    command(11)
+    wait_for(lambda ps: ps["11"]["position"] > .1)
+    if os.name == "nt":
+        busy = socket.create_connection(("127.0.0.1", int(os.environ["PLAYER_PORT"])))
+    else:
+        busy = socket.socket(socket.AF_UNIX)
+        busy.connect(str(tmp_path / "runtime.sock"))
+    with busy:
+        busy.sendall(b"{")
+        time.sleep(.05)
+        start = time.monotonic()
+        reply = call("stopAll")
+        elapsed = time.monotonic() - start
+        assert elapsed <= .1
+        assert reply["status"] == "accepted"
+    wait_for(lambda ps: ps["11"]["status"] == "stopped")

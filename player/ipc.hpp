@@ -20,7 +20,7 @@ namespace player {
 struct Server {
   Socket fd;
   std::string key;
-  Server() {
+  explicit Server(bool stop = false) {
 #ifdef _WIN32
     WSADATA data;
     require(WSAStartup(MAKEWORD(2, 2), &data) == 0);
@@ -30,22 +30,31 @@ struct Server {
     sockaddr_in a{};
     a.sin_family = AF_INET;
     a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    a.sin_port = htons(std::stoi(getenv("PLAYER_PORT")));
+    a.sin_port = stop ? 0 : htons(std::stoi(getenv("PLAYER_PORT")));
     fd = socket(AF_INET, SOCK_STREAM, 0);
 #else
     signal(SIGPIPE, SIG_IGN);
     umask(0077);
-    int guard = open("runtime.lock", O_CREAT | O_RDWR, 0600);
+    int guard = open(stop ? "stop.lock" : "runtime.lock", O_CREAT | O_RDWR, 0600);
     require(guard >= 0 && flock(guard, LOCK_EX | LOCK_NB) == 0,
             "ALREADY_RUNNING");
     sockaddr_un a{};
     a.sun_family = AF_UNIX;
-    strcpy(a.sun_path, "runtime.sock");
+    strcpy(a.sun_path, stop ? "stop.sock" : "runtime.sock");
     unlink(a.sun_path);
     fd = socket(AF_UNIX, SOCK_STREAM, 0);
 #endif
     require(::bind(fd, (sockaddr *)&a, sizeof(a)) == 0 && listen(fd, 16) == 0,
             "BIND");
+#ifdef _WIN32
+    if (stop) {
+      int size = sizeof(a);
+      require(getsockname(fd, (sockaddr *)&a, &size) == 0);
+      std::ofstream port("stop.port");
+      port << ntohs(a.sin_port);
+      require(port.good());
+    }
+#endif
   }
   template <class F, class Idle> void serve(F fn, Idle idle) {
     for (;;) {
@@ -53,7 +62,7 @@ struct Server {
       fd_set inputSet;
       FD_ZERO(&inputSet);
       FD_SET(fd, &inputSet);
-      timeval interval{0, 100000};
+      timeval interval{0, 20000};
       if (select(static_cast<int>(fd) + 1, &inputSet, nullptr, nullptr,
                  &interval) <= 0)
         continue;

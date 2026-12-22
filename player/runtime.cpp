@@ -140,8 +140,22 @@ struct Controller {
     if (!positions.empty() && Clock::now() >= nextPosition)
       nextPosition = Clock::now() + 10s;
   }
+  std::atomic<uint64_t> checkpointEpoch = 0;
   void tick() {
     drain();
+    if (rt.stopEpoch.load() != checkpointEpoch.load()) {
+      bootPending = false;
+      if (current.epoch != rt.stopEpoch.load())
+        return;
+      try {
+        if (!active->installation.empty())
+          savePlayback(true);
+        checkpointEpoch = current.epoch;
+      } catch (...) {
+        checkpointError = true;
+      }
+      return;
+    }
     if (!active->revision || current.revision != active->revision ||
         Clock::now() < nextCheck)
       return;
@@ -187,7 +201,7 @@ struct Controller {
           } else
             order["block"] = b.id;
           try {
-            handle(order);
+            handle(order, true);
           } catch (const std::exception &) {
             checkpointError = true;
           }
@@ -362,6 +376,7 @@ struct Controller {
     J result = {{"engine", std::to_string(instance)},
                 {"revision", current.revision},
                 {"frame", current.frame},
+                {"stopEpoch", current.epoch},
                 {v2 ? "players" : "blocks", blocks},
                 {"outputs", outputs},
                 {"seq", current.seq},
@@ -393,7 +408,8 @@ struct Controller {
     }
     return result;
   }
-  J handle(J j) {
+  J handle(J j, bool boot = false) {
+    auto epoch = boot ? uint64_t(0) : rt.stopEpoch.load();
     drain();
     auto op = j.at("op").get<std::string>();
     if (op == "status")
@@ -426,7 +442,7 @@ struct Controller {
         g.channel = c - 1;
         g.frames = seconds * 48000;
       }
-      require(rt.commands.push({0, active->revision, ++counter, g}), "FULL");
+      require(rt.commands.push({0, active->revision, ++counter, g, epoch}), "FULL");
       return {{"status", "accepted"}};
     }
     if (op == "apply") {
@@ -584,6 +600,7 @@ struct Controller {
     task.frame = frame;
     task.revision = active->revision;
     task.id = id;
+    task.epoch = epoch;
     require(rt.commands.push(task), "FULL");
     J reply = {{"status", "accepted"},
                {"commandId", id},
@@ -595,7 +612,7 @@ struct Controller {
 };
 int main(int argc, char **argv) {
   try {
-    Server server;
+    Server server, stop(true);
     auto c = std::make_unique<Controller>();
     Sink sink(argc > 1 ? argv[1] : "null", 240);
     c->live = sink.live;
@@ -631,6 +648,17 @@ int main(int argc, char **argv) {
         if (!sink.live || !ok)
           std::this_thread::sleep_until(tick);
       }
+    });
+    std::thread priority([&]() {
+      stop.serve([&](J j) {
+        require(j.at("op") == "stopAll", "PROTOCOL");
+        auto epoch = ++c->rt.stopEpoch;
+        auto deadline = Clock::now() + 60ms;
+        while (c->checkpointEpoch.load() < epoch && Clock::now() < deadline)
+          std::this_thread::sleep_for(1ms);
+        return J{{"status", "accepted"}, {"stopEpoch", epoch},
+                 {"checkpointed", c->checkpointEpoch.load() >= epoch}};
+      }, [] {});
     });
     server.serve([&](J j) { return c->handle(j); }, [&] { c->tick(); });
   } catch (...) {

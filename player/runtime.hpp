@@ -72,6 +72,7 @@ struct Batch {
 struct Task {
   uint64_t frame, revision, id;
   std::variant<Command, Generator, Batch> payload;
+  uint64_t epoch = 0;
 };
 enum EventType {
   Applied,
@@ -107,6 +108,7 @@ struct Voice {
   float gain = 1;
 };
 struct Snapshot {
+  uint64_t epoch = 0;
   Generator generator{};
   uint64_t frame = 0, revision = 0, seq = 0;
   std::array<Voice, 64> voices;
@@ -153,6 +155,7 @@ struct Runtime {
   audio::Queue<Task> commands{1024};
   audio::Queue<Event> events{2048};
   audio::Queue<Snapshot> images{16};
+  std::atomic<uint64_t> stopEpoch = 0;
   std::atomic<bool> emergency = false;
   std::atomic<Program *> nextProgram = nullptr;
   void discontinuity(uint64_t skipped) {
@@ -546,7 +549,9 @@ struct Runtime {
         configure(p);
     }
     Task task;
-    if (emergency.exchange(false)) {
+    auto epoch = stopEpoch.load();
+    if (emergency.exchange(false) || state.epoch != epoch) {
+      state.epoch = epoch;
       for (size_t i = 0; i < used; i++)
         emit(Cancelled, pending[i].id);
       used = 0;
@@ -556,6 +561,10 @@ struct Runtime {
       state.generator = {};
     }
     for (int i = 0; i < 64 && commands.pop(task); i++) {
+      if (task.epoch != epoch) {
+        emit(Cancelled, task.id);
+        continue;
+      }
       if (used == pending.size()) {
         emit(Rejected, task.id);
         continue;
