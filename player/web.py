@@ -16,27 +16,32 @@ from fastapi import (
 from fastapi.responses import JSONResponse, FileResponse
 from fastapi.exceptions import RequestValidationError
 from fastapi.staticfiles import StaticFiles
-from common.auth import Auth, Credentials, Scope, check
+from common.auth import Auth, Credentials, Scope, PlayerScope, check
 from common.storage import Library, location, need, volume
 from common.host_client import request as agent
 from player.service import Service
 from player.model import Document, Schedule
-from player.mqtt import Broker, Bridge, persist
+from player.control_v2 import Control, Order, Recall, Selection
+from player.model_v2 import Installation, Showfile
 from player.ipc import Error, call
 
 
-def create():
+def create(v2=None):
+    if v2 is None:
+        v2 = os.getenv("PLAYER_V2") == "1"
+    if v2:
+        from player.mqtt_v2 import Broker, Bridge, persist, load
+    else:
+        from player.mqtt import Broker, Bridge, persist, load
     root = Path(os.getenv("PLAYER_HOME", ".")).resolve()
-    service = Service(root)
-    auth = Auth(root)
+    service = Control(root) if v2 else Service(root)
+    auth = Auth(root, v2=v2)
     library = Library(service)
     monitor = service.monitor = Monitor(root)
     mqtt_lock = threading.Lock()
 
     @asynccontextmanager
     async def lifespan(app):
-        from player.mqtt import load
-
         app.state.bridges = (
             [] if os.environ.get("PLAYER_DEMO") == "1" else load(service)
         )
@@ -54,15 +59,19 @@ def create():
                 b.close()
         library.workers.shutdown(wait=False, cancel_futures=True)
 
-    app = FastAPI(title="Управление AES67", version="1.0", lifespan=lifespan)
+    app = FastAPI(
+        title="Управление AES67", version="2.0" if v2 else "1.0", lifespan=lifespan
+    )
     app.state.service = service
     app.state.auth = auth
-    api = APIRouter(prefix="/api/v1")
+    api = APIRouter(prefix="/api/v2" if v2 else "/api/v1")
 
     def admin(req: Request):
         return auth.session(req)
 
     private = APIRouter(dependencies=[Depends(admin)])
+    legacy = APIRouter() if v2 else private
+    legacy_api = APIRouter() if v2 else api
 
     @app.exception_handler(Error)
     async def on_error(req, e):
@@ -131,7 +140,7 @@ def create():
         check(auth.verify(old.password.get_secret_value()))
         auth.change(new.password.get_secret_value())
 
-    @private.post("/auth/tokens")
+    @legacy.post("/auth/tokens")
     def issue(scope: Scope):
         need(scope.scenes <= service.doc.scenes.keys())
         return auth.issue(scope)
@@ -165,21 +174,21 @@ def create():
         allowed = auth.permission(req, True)
         return service.command(scene, kind, action, value, allowed, request_key(req))
 
-    @api.post("/schedule")
+    @legacy_api.post("/schedule")
     def schedule(req: Request, body: Schedule):
         allowed = auth.permission(req, True)
         return service.schedule(body, allowed, request_key(req))
 
-    @api.post("/scenes/{scene}/messages/{message}/play")
+    @legacy_api.post("/scenes/{scene}/messages/{message}/play")
     def message(req: Request, scene: int, message: int):
         return send(req, scene, "messages", "play", message)
 
-    @api.post("/scenes/{scene}/{kind}/{action}")
+    @legacy_api.post("/scenes/{scene}/{kind}/{action}")
     def command(req: Request, scene: int, kind: str, action: str, value: float = 1):
         need(kind in ("music", "messages"))
         return send(req, scene, kind, action, value)
 
-    @private.post("/outputs/{channel}/{action}")
+    @legacy.post("/outputs/{channel}/{action}")
     def output(req: Request, channel: int, action: str, value: float):
         return send(req, channel, "output", action, value)
 
@@ -191,11 +200,11 @@ def create():
     def draft():
         return service.draft()
 
-    @private.put("/draft")
+    @legacy.put("/draft")
     def save(version: int, doc: Document):
         return service.save(version, doc)
 
-    @private.post("/apply")
+    @legacy.post("/apply")
     def apply(version: int, confirm: bool = False):
         return service.apply(version, confirm)
 
@@ -203,7 +212,7 @@ def create():
     def active():
         return service.doc
 
-    @private.post("/installation/reset")
+    @legacy.post("/installation/reset")
     def reset_installation(
         version: int, revision: int, credentials: Credentials, confirm: bool = False
     ):
@@ -227,11 +236,11 @@ def create():
             monitor.record("INSTALLATION_RESET", "ok")
             return dict(**result, previous=revision)
 
-    @private.post("/showfiles/{key}/activate")
+    @legacy.post("/showfiles/{key}/activate")
     def activate(key: str, scene: int, version: int, confirm: bool = False):
         return service.activate(key, scene, version, confirm)
 
-    @private.get("/revisions")
+    @legacy.get("/revisions")
     def revisions():
         return [
             r[0]
@@ -240,7 +249,7 @@ def create():
             )
         ]
 
-    @private.post("/revisions/{rev}/restore")
+    @legacy.post("/revisions/{rev}/restore")
     def restore(rev: int, version: int):
         row = service.db.execute(
             "select body from revisions where id=? and confirmed=1", (rev,)
@@ -283,7 +292,7 @@ def create():
     def jobs():
         return library.jobs.copy()
 
-    @private.get("/packages")
+    @legacy.get("/packages")
     def export_package(show: str | None = None, media: bool = False):
         from player.packages import export_package
         from starlette.background import BackgroundTask
@@ -296,7 +305,7 @@ def create():
             background=BackgroundTask(path.unlink, missing_ok=True),
         )
 
-    @private.post("/packages")
+    @legacy.post("/packages")
     def import_package(
         file: UploadFile,
         version: int,
@@ -320,11 +329,45 @@ def create():
             headers={"Content-Disposition": "attachment; filename=installation.json"},
         )
 
-    @private.post("/backup/restore")
+    @legacy.post("/backup/restore")
     def recover(doc: Document, version: int):
         return service.save(version, doc)
 
-    @app.websocket("/ws/v1")
+    if v2:
+
+        @private.post("/auth/tokens")
+        def issue_players(scope: PlayerScope):
+            need(scope.players <= {p.id for p in service.doc.players})
+            return auth.issue(scope)
+
+        @api.post("/command")
+        def player_command(req: Request, body: Order):
+            return service.command(body, auth.permission(req, True), request_key(req))
+
+        @private.put("/draft")
+        def save_players(revision: int, version: int, doc: Installation):
+            return service.save(revision, version, doc)
+
+        @private.post("/apply")
+        def apply_players(revision: int, version: int):
+            return service.apply(revision, version)
+
+        @private.post("/shows/export")
+        def show(selection: Selection):
+            try:
+                return service.doc.showfile(selection.players, selection.groups)
+            except ValueError:
+                raise Error("TARGET")
+
+        @private.post("/shows/preview")
+        def preview(show: Showfile):
+            return service.preview(show)
+
+        @private.post("/shows/recall")
+        def recall(body: Recall):
+            return service.recall(body)
+
+    @app.websocket("/ws/v2" if v2 else "/ws/v1")
     async def ws(socket: WebSocket):
         sid = socket.cookies.get("sid")
         if socket.headers.get("origin") != auth.origin or not auth.valid(sid):
@@ -382,7 +425,9 @@ def create():
             need(config is not None or old is not None)
             if config:
                 need(len(new) < 16)
-                if config.scenes is not None:
+                if v2 and config.players is not None:
+                    need(config.players <= {p.id for p in service.doc.players})
+                if not v2 and config.scenes is not None:
                     need(config.scenes <= service.doc.scenes.keys())
                 new.append(Bridge(service, config))
             persist(service, [b.cfg for b in new])
@@ -488,7 +533,9 @@ def create():
     app.mount(
         "/",
         StaticFiles(
-            directory=Path(__file__).resolve().parents[1] / "common/ui", html=True
+            directory=Path(__file__).resolve().parents[1]
+            / ("common/ui2" if v2 else "common/ui"),
+            html=True,
         ),
     )
     return app

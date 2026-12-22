@@ -12,13 +12,20 @@ class Credentials(BaseModel):
     password: SecretStr
 
 
-class Scope(BaseModel):
+class Grant(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str = Field(min_length=1, max_length=64)
-    scenes: set[int] = Field(min_length=1)
     control: bool = False
     expires: int | None = Field(ge=60, le=31536000, default=86400)
     networks: list[IPvAnyNetwork] = Field(default_factory=list, max_length=32)
+
+
+class Scope(Grant):
+    scenes: set[int] = Field(min_length=1)
+
+
+class PlayerScope(Grant):
+    players: set[int] = Field(min_length=1)
 
 
 def digest(s):
@@ -31,7 +38,7 @@ def check(ok, code=403):
 
 
 class Auth:
-    def __init__(self, root):
+    def __init__(self, root, *, v2=False):
         self.root = root
         self.origin = os.environ.get("PLAYER_ORIGIN", "https://localhost:8443")
         self.sessions = {}
@@ -43,7 +50,8 @@ class Auth:
         if not (1 <= self.idle <= self.absolute <= 31536000):
             raise ValueError("Срок сессии")
         self.path = root / "admin.hash"
-        self.token_path = root / "tokens.json"
+        self.targets = "players" if v2 else "scenes"
+        self.token_path = root / ("tokens-v2.json" if v2 else "tokens.json")
         if not self.path.exists():
             password = os.environ.get("PLAYER_PASSWORD")
             if not password or len(password) < 12:
@@ -161,7 +169,7 @@ class Auth:
                         address in ipaddress.ip_network(net) for net in item["networks"]
                     )
                 )
-            return set(item["scenes"])
+            return set(item[self.targets])
 
     def issue(self, scope):
         check(os.getenv("PLAYER_TOKENS") == "1")

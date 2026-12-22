@@ -271,6 +271,8 @@ def restore(db):
         if not origin:
             raise ValueError("SCHEMA")
         source_documents(db, *origin)
+        db.execute("DROP TABLE IF EXISTS v2_pending")
+        db.execute("DROP TABLE IF EXISTS v2_history")
         for table in ("v2_documents", "v2_players", "v2_sequence", "v2_origin"):
             db.execute(f"DROP TABLE {table}")
         db.execute("PRAGMA user_version=1")

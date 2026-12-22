@@ -1,0 +1,2235 @@
+{
+  "components": {
+    "schemas": {
+      "Body_broker_api_v2_mqtt__client__put": {
+        "properties": {
+          "config": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Broker"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "credentials": {
+            "$ref": "#/components/schemas/Credentials"
+          }
+        },
+        "required": [
+          "credentials"
+        ],
+        "title": "Body_broker_api_v2_mqtt__client__put",
+        "type": "object"
+      },
+      "Body_password_api_v2_auth_password_post": {
+        "properties": {
+          "new": {
+            "$ref": "#/components/schemas/Credentials"
+          },
+          "old": {
+            "$ref": "#/components/schemas/Credentials"
+          }
+        },
+        "required": [
+          "old",
+          "new"
+        ],
+        "title": "Body_password_api_v2_auth_password_post",
+        "type": "object"
+      },
+      "Body_stage_api_v2_network_stage_post": {
+        "properties": {
+          "credentials": {
+            "$ref": "#/components/schemas/Credentials"
+          },
+          "profile": {
+            "additionalProperties": true,
+            "title": "Profile",
+            "type": "object"
+          }
+        },
+        "required": [
+          "profile",
+          "credentials"
+        ],
+        "title": "Body_stage_api_v2_network_stage_post",
+        "type": "object"
+      },
+      "Body_upload_api_v2_files_post": {
+        "properties": {
+          "file": {
+            "contentMediaType": "application/octet-stream",
+            "format": "binary",
+            "title": "File",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "title": "Body_upload_api_v2_files_post",
+        "type": "object"
+      },
+      "Broker": {
+        "additionalProperties": false,
+        "properties": {
+          "bind": {
+            "default": "",
+            "title": "Bind",
+            "type": "string"
+          },
+          "client": {
+            "pattern": "^[a-zA-Z0-9_-]{1,40}$",
+            "title": "Client",
+            "type": "string"
+          },
+          "commands": {
+            "default": false,
+            "title": "Commands",
+            "type": "boolean"
+          },
+          "events": {
+            "default": true,
+            "title": "Events",
+            "type": "boolean"
+          },
+          "ha": {
+            "default": false,
+            "title": "Ha",
+            "type": "boolean"
+          },
+          "host": {
+            "pattern": "^[a-zA-Z0-9_.:-]+$",
+            "title": "Host",
+            "type": "string"
+          },
+          "password": {
+            "format": "password",
+            "minLength": 1,
+            "title": "Password",
+            "type": "string",
+            "writeOnly": true
+          },
+          "players": {
+            "anyOf": [
+              {
+                "items": {
+                  "maximum": 65535.0,
+                  "minimum": 1.0,
+                  "type": "integer"
+                },
+                "type": "array",
+                "uniqueItems": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Players"
+          },
+          "port": {
+            "default": 8883,
+            "maximum": 65535.0,
+            "minimum": 1.0,
+            "title": "Port",
+            "type": "integer"
+          },
+          "prefix": {
+            "default": "aes67",
+            "pattern": "^[a-zA-Z0-9_-]+(?:/[a-zA-Z0-9_-]+)*$",
+            "title": "Prefix",
+            "type": "string"
+          },
+          "states": {
+            "default": true,
+            "title": "States",
+            "type": "boolean"
+          },
+          "tls": {
+            "default": true,
+            "title": "Tls",
+            "type": "boolean"
+          },
+          "username": {
+            "minLength": 1,
+            "title": "Username",
+            "type": "string"
+          },
+          "wb": {
+            "default": false,
+            "title": "Wb",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "host",
+          "client",
+          "username",
+          "password"
+        ],
+        "title": "Broker",
+        "type": "object"
+      },
+      "Channel": {
+        "additionalProperties": false,
+        "properties": {
+          "bypass": {
+            "default": false,
+            "title": "Bypass",
+            "type": "boolean"
+          },
+          "ceiling": {
+            "default": -1,
+            "maximum": 0.0,
+            "minimum": -24.0,
+            "title": "Ceiling",
+            "type": "number"
+          },
+          "gainDb": {
+            "default": 0,
+            "maximum": 0.0,
+            "minimum": -80.0,
+            "title": "Gaindb",
+            "type": "number"
+          },
+          "mute": {
+            "default": false,
+            "title": "Mute",
+            "type": "boolean"
+          },
+          "name": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "Channel",
+        "type": "object"
+      },
+      "Credentials": {
+        "properties": {
+          "password": {
+            "format": "password",
+            "title": "Password",
+            "type": "string",
+            "writeOnly": true
+          }
+        },
+        "required": [
+          "password"
+        ],
+        "title": "Credentials",
+        "type": "object"
+      },
+      "Group": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "maximum": 65535.0,
+            "minimum": 1.0,
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "players": {
+            "items": {
+              "maximum": 65535.0,
+              "minimum": 1.0,
+              "type": "integer"
+            },
+            "title": "Players",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "players"
+        ],
+        "title": "Group",
+        "type": "object"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "title": "Detail",
+            "type": "array"
+          }
+        },
+        "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "Installation": {
+        "additionalProperties": false,
+        "properties": {
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/Group"
+            },
+            "title": "Groups",
+            "type": "array"
+          },
+          "installationId": {
+            "pattern": "^[a-zA-Z0-9_-]{1,40}$",
+            "title": "Installationid",
+            "type": "string"
+          },
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/Message"
+            },
+            "title": "Messages",
+            "type": "array"
+          },
+          "outputs": {
+            "items": {
+              "$ref": "#/components/schemas/Channel"
+            },
+            "maxItems": 8,
+            "minItems": 8,
+            "title": "Outputs",
+            "type": "array"
+          },
+          "players": {
+            "items": {
+              "$ref": "#/components/schemas/Player"
+            },
+            "title": "Players",
+            "type": "array"
+          },
+          "routes": {
+            "items": {
+              "$ref": "#/components/schemas/Route"
+            },
+            "title": "Routes",
+            "type": "array"
+          },
+          "schemaVersion": {
+            "const": 2,
+            "title": "Schemaversion",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "schemaVersion",
+          "installationId",
+          "players",
+          "groups",
+          "messages",
+          "outputs",
+          "routes"
+        ],
+        "title": "Installation",
+        "type": "object"
+      },
+      "MediaTrack": {
+        "additionalProperties": false,
+        "properties": {
+          "file": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "File",
+            "type": "string"
+          },
+          "gainDb": {
+            "default": 0,
+            "maximum": 12.0,
+            "minimum": -80.0,
+            "title": "Gaindb",
+            "type": "number"
+          },
+          "id": {
+            "maximum": 65535.0,
+            "minimum": 1.0,
+            "title": "Id",
+            "type": "integer"
+          },
+          "mode": {
+            "default": "mix",
+            "enum": [
+              "mix",
+              "left",
+              "right",
+              "equal"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "storage": {
+            "default": "media",
+            "enum": [
+              "media",
+              "ram",
+              "usb"
+            ],
+            "title": "Storage",
+            "type": "string"
+          },
+          "stream": {
+            "default": false,
+            "title": "Stream",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "file"
+        ],
+        "title": "MediaTrack",
+        "type": "object"
+      },
+      "Message": {
+        "additionalProperties": false,
+        "properties": {
+          "category": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "favorite": {
+            "default": false,
+            "title": "Favorite",
+            "type": "boolean"
+          },
+          "id": {
+            "maximum": 65535.0,
+            "minimum": 1.0,
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "Message",
+        "type": "object"
+      },
+      "Order": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "play",
+              "stop",
+              "pause",
+              "resume",
+              "restart",
+              "random",
+              "reshuffle",
+              "seek",
+              "gainDb",
+              "mute"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "groups": {
+            "items": {
+              "maximum": 65535.0,
+              "minimum": 1.0,
+              "type": "integer"
+            },
+            "maxItems": 65535,
+            "title": "Groups",
+            "type": "array"
+          },
+          "intersection": {
+            "default": false,
+            "title": "Intersection",
+            "type": "boolean"
+          },
+          "output": {
+            "anyOf": [
+              {
+                "maximum": 8.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output"
+          },
+          "players": {
+            "items": {
+              "maximum": 65535.0,
+              "minimum": 1.0,
+              "type": "integer"
+            },
+            "maxItems": 64,
+            "title": "Players",
+            "type": "array"
+          },
+          "position": {
+            "anyOf": [
+              {
+                "maximum": 9.223372036854776e+18,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Position"
+          },
+          "relative": {
+            "anyOf": [
+              {
+                "maximum": 4147200000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Relative"
+          },
+          "revision": {
+            "minimum": 1.0,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "track": {
+            "anyOf": [
+              {
+                "maximum": 65535.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Track"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "revision",
+          "action"
+        ],
+        "title": "Order",
+        "type": "object"
+      },
+      "Player": {
+        "additionalProperties": false,
+        "properties": {
+          "gainDb": {
+            "default": 0,
+            "maximum": 12.0,
+            "minimum": -80.0,
+            "title": "Gaindb",
+            "type": "number"
+          },
+          "id": {
+            "maximum": 65535.0,
+            "minimum": 1.0,
+            "title": "Id",
+            "type": "integer"
+          },
+          "inMs": {
+            "anyOf": [
+              {
+                "maximum": 60000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inms"
+          },
+          "loop": {
+            "default": false,
+            "title": "Loop",
+            "type": "boolean"
+          },
+          "mode": {
+            "enum": [
+              "playlist",
+              "single"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "mute": {
+            "default": false,
+            "title": "Mute",
+            "type": "boolean"
+          },
+          "name": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "normalize": {
+            "default": false,
+            "title": "Normalize",
+            "type": "boolean"
+          },
+          "outMs": {
+            "anyOf": [
+              {
+                "maximum": 60000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outms"
+          },
+          "protected": {
+            "default": false,
+            "title": "Protected",
+            "type": "boolean"
+          },
+          "role": {
+            "enum": [
+              "music",
+              "messages"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "startup": {
+            "default": "stop",
+            "enum": [
+              "stop",
+              "always",
+              "restore",
+              "random"
+            ],
+            "title": "Startup",
+            "type": "string"
+          },
+          "tracks": {
+            "items": {
+              "$ref": "#/components/schemas/MediaTrack"
+            },
+            "maxItems": 4096,
+            "title": "Tracks",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "role",
+          "mode",
+          "tracks",
+          "name"
+        ],
+        "title": "Player",
+        "type": "object"
+      },
+      "PlayerScope": {
+        "additionalProperties": false,
+        "properties": {
+          "control": {
+            "default": false,
+            "title": "Control",
+            "type": "boolean"
+          },
+          "expires": {
+            "anyOf": [
+              {
+                "maximum": 31536000.0,
+                "minimum": 60.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": 86400,
+            "title": "Expires"
+          },
+          "name": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "networks": {
+            "items": {
+              "format": "ipvanynetwork",
+              "type": "string"
+            },
+            "maxItems": 32,
+            "title": "Networks",
+            "type": "array"
+          },
+          "players": {
+            "items": {
+              "type": "integer"
+            },
+            "minItems": 1,
+            "title": "Players",
+            "type": "array",
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "name",
+          "players"
+        ],
+        "title": "PlayerScope",
+        "type": "object"
+      },
+      "Recall": {
+        "additionalProperties": false,
+        "properties": {
+          "players": {
+            "items": {
+              "maximum": 65535.0,
+              "minimum": 1.0,
+              "type": "integer"
+            },
+            "maxItems": 64,
+            "minItems": 1,
+            "title": "Players",
+            "type": "array"
+          },
+          "ticket": {
+            "title": "Ticket",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ticket",
+          "players"
+        ],
+        "title": "Recall",
+        "type": "object"
+      },
+      "Route": {
+        "additionalProperties": false,
+        "properties": {
+          "attackMs": {
+            "default": 200,
+            "maximum": 60000.0,
+            "minimum": 0.0,
+            "title": "Attackms",
+            "type": "integer"
+          },
+          "before": {
+            "default": true,
+            "title": "Before",
+            "type": "boolean"
+          },
+          "depthDb": {
+            "default": -20,
+            "maximum": 0.0,
+            "minimum": -80.0,
+            "title": "Depthdb",
+            "type": "number"
+          },
+          "effect": {
+            "default": "OFF",
+            "enum": [
+              "OFF",
+              "DUCK",
+              "MUTE"
+            ],
+            "title": "Effect",
+            "type": "string"
+          },
+          "gainDb": {
+            "default": 0,
+            "maximum": 12.0,
+            "minimum": -80.0,
+            "title": "Gaindb",
+            "type": "number"
+          },
+          "holdMs": {
+            "default": 300,
+            "maximum": 60000.0,
+            "minimum": 0.0,
+            "title": "Holdms",
+            "type": "integer"
+          },
+          "mute": {
+            "default": false,
+            "title": "Mute",
+            "type": "boolean"
+          },
+          "output": {
+            "maximum": 65535.0,
+            "minimum": 1.0,
+            "title": "Output",
+            "type": "integer"
+          },
+          "player": {
+            "maximum": 65535.0,
+            "minimum": 1.0,
+            "title": "Player",
+            "type": "integer"
+          },
+          "releaseMs": {
+            "default": 1500,
+            "maximum": 60000.0,
+            "minimum": 0.0,
+            "title": "Releasems",
+            "type": "integer"
+          },
+          "sources": {
+            "default": [],
+            "items": {
+              "maximum": 65535.0,
+              "minimum": 1.0,
+              "type": "integer"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "trigger": {
+            "default": "AUTO",
+            "enum": [
+              "AUTO",
+              "MANUAL"
+            ],
+            "title": "Trigger",
+            "type": "string"
+          }
+        },
+        "required": [
+          "player",
+          "output"
+        ],
+        "title": "Route",
+        "type": "object"
+      },
+      "Selection": {
+        "additionalProperties": false,
+        "properties": {
+          "groups": {
+            "items": {
+              "maximum": 65535.0,
+              "minimum": 1.0,
+              "type": "integer"
+            },
+            "maxItems": 65535,
+            "title": "Groups",
+            "type": "array"
+          },
+          "intersection": {
+            "default": false,
+            "title": "Intersection",
+            "type": "boolean"
+          },
+          "players": {
+            "items": {
+              "maximum": 65535.0,
+              "minimum": 1.0,
+              "type": "integer"
+            },
+            "maxItems": 64,
+            "title": "Players",
+            "type": "array"
+          }
+        },
+        "title": "Selection",
+        "type": "object"
+      },
+      "Showfile": {
+        "additionalProperties": false,
+        "properties": {
+          "installationId": {
+            "pattern": "^[a-zA-Z0-9_-]{1,40}$",
+            "title": "Installationid",
+            "type": "string"
+          },
+          "players": {
+            "items": {
+              "$ref": "#/components/schemas/Slot"
+            },
+            "minItems": 1,
+            "title": "Players",
+            "type": "array"
+          },
+          "schemaVersion": {
+            "const": 2,
+            "title": "Schemaversion",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "schemaVersion",
+          "installationId",
+          "players"
+        ],
+        "title": "Showfile",
+        "type": "object"
+      },
+      "Slot": {
+        "additionalProperties": false,
+        "description": "Exactly the fields transferable in a show.",
+        "properties": {
+          "gainDb": {
+            "default": 0,
+            "maximum": 12.0,
+            "minimum": -80.0,
+            "title": "Gaindb",
+            "type": "number"
+          },
+          "id": {
+            "maximum": 65535.0,
+            "minimum": 1.0,
+            "title": "Id",
+            "type": "integer"
+          },
+          "inMs": {
+            "anyOf": [
+              {
+                "maximum": 60000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inms"
+          },
+          "loop": {
+            "default": false,
+            "title": "Loop",
+            "type": "boolean"
+          },
+          "mode": {
+            "enum": [
+              "playlist",
+              "single"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "mute": {
+            "default": false,
+            "title": "Mute",
+            "type": "boolean"
+          },
+          "normalize": {
+            "default": false,
+            "title": "Normalize",
+            "type": "boolean"
+          },
+          "outMs": {
+            "anyOf": [
+              {
+                "maximum": 60000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outms"
+          },
+          "role": {
+            "enum": [
+              "music",
+              "messages"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "startup": {
+            "default": "stop",
+            "enum": [
+              "stop",
+              "always",
+              "restore",
+              "random"
+            ],
+            "title": "Startup",
+            "type": "string"
+          },
+          "tracks": {
+            "items": {
+              "$ref": "#/components/schemas/MediaTrack"
+            },
+            "maxItems": 4096,
+            "title": "Tracks",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "role",
+          "mode",
+          "tracks"
+        ],
+        "title": "Slot",
+        "type": "object"
+      },
+      "ValidationError": {
+        "properties": {
+          "ctx": {
+            "title": "Context",
+            "type": "object"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Location",
+            "type": "array"
+          },
+          "msg": {
+            "title": "Message",
+            "type": "string"
+          },
+          "type": {
+            "title": "Error Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError",
+        "type": "object"
+      }
+    }
+  },
+  "info": {
+    "title": "Управление AES67",
+    "version": "2.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/api/v2/apply": {
+      "post": {
+        "operationId": "apply_players_api_v2_apply_post",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "revision",
+            "required": true,
+            "schema": {
+              "title": "Revision",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "title": "Version",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Apply Players"
+      }
+    },
+    "/api/v2/auth/login": {
+      "post": {
+        "operationId": "login_api_v2_auth_login_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Credentials"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Login"
+      }
+    },
+    "/api/v2/auth/logout": {
+      "post": {
+        "operationId": "logout_api_v2_auth_logout_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Logout"
+      }
+    },
+    "/api/v2/auth/password": {
+      "post": {
+        "operationId": "password_api_v2_auth_password_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_password_api_v2_auth_password_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Password"
+      }
+    },
+    "/api/v2/auth/session": {
+      "get": {
+        "operationId": "session_api_v2_auth_session_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Session"
+      }
+    },
+    "/api/v2/auth/sessions": {
+      "get": {
+        "operationId": "sessions_api_v2_auth_sessions_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Sessions"
+      }
+    },
+    "/api/v2/auth/sessions/{key}": {
+      "delete": {
+        "operationId": "revoke_api_v2_auth_sessions__key__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "title": "Key",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Revoke"
+      }
+    },
+    "/api/v2/auth/tokens": {
+      "get": {
+        "operationId": "tokens_api_v2_auth_tokens_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Tokens"
+      },
+      "post": {
+        "operationId": "issue_players_api_v2_auth_tokens_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlayerScope"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Issue Players"
+      }
+    },
+    "/api/v2/auth/tokens/{key}": {
+      "delete": {
+        "operationId": "revoke_token_api_v2_auth_tokens__key__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "title": "Key",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Revoke Token"
+      }
+    },
+    "/api/v2/backup": {
+      "get": {
+        "operationId": "backup_api_v2_backup_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Backup"
+      }
+    },
+    "/api/v2/command": {
+      "post": {
+        "operationId": "player_command_api_v2_command_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Order"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Player Command"
+      }
+    },
+    "/api/v2/device": {
+      "get": {
+        "operationId": "device_api_v2_device_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Device"
+      }
+    },
+    "/api/v2/diagnostics": {
+      "get": {
+        "operationId": "diagnostics_api_v2_diagnostics_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Diagnostics"
+      }
+    },
+    "/api/v2/diagnostics/export": {
+      "get": {
+        "operationId": "export_api_v2_diagnostics_export_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Export"
+      }
+    },
+    "/api/v2/diagnostics/{code}/ack": {
+      "post": {
+        "operationId": "ack_api_v2_diagnostics__code__ack_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "title": "Code",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Ack"
+      }
+    },
+    "/api/v2/draft": {
+      "get": {
+        "operationId": "draft_api_v2_draft_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Draft"
+      },
+      "put": {
+        "operationId": "save_players_api_v2_draft_put",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "revision",
+            "required": true,
+            "schema": {
+              "title": "Revision",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "title": "Version",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Installation"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Save Players"
+      }
+    },
+    "/api/v2/files": {
+      "get": {
+        "operationId": "files_api_v2_files_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Files"
+      },
+      "post": {
+        "operationId": "upload_api_v2_files_post",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "storage",
+            "required": false,
+            "schema": {
+              "default": "media",
+              "title": "Storage",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_api_v2_files_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Upload"
+      }
+    },
+    "/api/v2/files/{key}": {
+      "get": {
+        "operationId": "download_api_v2_files__key__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "title": "Key",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "storage",
+            "required": false,
+            "schema": {
+              "default": "media",
+              "title": "Storage",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Download"
+      }
+    },
+    "/api/v2/files/{key}/{action}": {
+      "post": {
+        "operationId": "edit_api_v2_files__key___action__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "title": "Key",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "action",
+            "required": true,
+            "schema": {
+              "title": "Action",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "storage",
+            "required": false,
+            "schema": {
+              "default": "media",
+              "title": "Storage",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "name",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "target",
+            "required": false,
+            "schema": {
+              "default": "media",
+              "title": "Target",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "mode",
+            "required": false,
+            "schema": {
+              "default": "mix",
+              "title": "Mode",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Edit"
+      }
+    },
+    "/api/v2/generator": {
+      "post": {
+        "operationId": "generator_api_v2_generator_post",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "channel",
+            "required": true,
+            "schema": {
+              "title": "Channel",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "confirm",
+            "required": true,
+            "schema": {
+              "title": "Confirm",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "title": "Kind",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "hz",
+            "required": false,
+            "schema": {
+              "default": 400,
+              "title": "Hz",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "seconds",
+            "required": false,
+            "schema": {
+              "default": 5,
+              "title": "Seconds",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "gainDb",
+            "required": false,
+            "schema": {
+              "default": -30,
+              "title": "Gaindb",
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Generator"
+      }
+    },
+    "/api/v2/generator/stop": {
+      "post": {
+        "operationId": "generator_stop_api_v2_generator_stop_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Generator Stop"
+      }
+    },
+    "/api/v2/installation": {
+      "get": {
+        "operationId": "active_api_v2_installation_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Active"
+      }
+    },
+    "/api/v2/jobs": {
+      "get": {
+        "operationId": "jobs_api_v2_jobs_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Jobs"
+      }
+    },
+    "/api/v2/mqtt": {
+      "get": {
+        "operationId": "mqtt_status_api_v2_mqtt_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Mqtt Status"
+      }
+    },
+    "/api/v2/mqtt/{client}": {
+      "put": {
+        "operationId": "broker_api_v2_mqtt__client__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "client",
+            "required": true,
+            "schema": {
+              "title": "Client",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_broker_api_v2_mqtt__client__put"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Broker"
+      }
+    },
+    "/api/v2/network/confirm": {
+      "post": {
+        "operationId": "confirm_api_v2_network_confirm_post",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Confirm"
+      }
+    },
+    "/api/v2/network/plan": {
+      "post": {
+        "operationId": "plan_api_v2_network_plan_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "title": "Profile",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Plan"
+      }
+    },
+    "/api/v2/network/stage": {
+      "post": {
+        "operationId": "stage_api_v2_network_stage_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_stage_api_v2_network_stage_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Stage"
+      }
+    },
+    "/api/v2/preflight": {
+      "post": {
+        "operationId": "preflight_api_v2_preflight_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Preflight"
+      }
+    },
+    "/api/v2/shows/export": {
+      "post": {
+        "operationId": "show_api_v2_shows_export_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Selection"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Show"
+      }
+    },
+    "/api/v2/shows/preview": {
+      "post": {
+        "operationId": "preview_api_v2_shows_preview_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Showfile"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview"
+      }
+    },
+    "/api/v2/shows/recall": {
+      "post": {
+        "operationId": "recall_api_v2_shows_recall_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Recall"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Recall"
+      }
+    },
+    "/api/v2/state": {
+      "get": {
+        "operationId": "state_api_v2_state_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "State"
+      }
+    },
+    "/api/v2/stopAll": {
+      "post": {
+        "operationId": "stop_api_v2_stopAll_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Stop"
+      }
+    },
+    "/api/v2/storage": {
+      "get": {
+        "operationId": "storage_api_v2_storage_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Storage"
+      }
+    }
+  }
+}

@@ -5,7 +5,7 @@ from player.ipc import Error
 from player.model import Key
 
 
-class Broker(BaseModel):
+class Connection(BaseModel):
     host: str = Field(pattern=r"^[a-zA-Z0-9_.:-]+$")
     port: int = Field(ge=1, le=65535, default=8883)
     client: Key
@@ -21,6 +21,9 @@ class Broker(BaseModel):
     events: bool = True
     wb: bool = False
     ha: bool = False
+
+
+class Broker(Connection):
     scenes: set[int] | None = None
 
 
@@ -66,11 +69,14 @@ def controls(doc, scene):
 
 
 class Bridge:
+    def addresses(self, s, cfg):
+        base = cfg.prefix + "/" + s.doc.playerId
+        return base, base + "/node/" + s.doc.nodeId
+
     def __init__(self, s, cfg):
         self.s = s
         self.cfg = cfg
-        self.base = cfg.prefix + "/" + s.doc.playerId
-        self.node = self.base + "/node/" + s.doc.nodeId
+        self.base, self.node = self.addresses(s, cfg)
         self.will = self.node + "/availability"
         self.online = False
         self.error = None
@@ -428,7 +434,7 @@ class Bridge:
                     self.client.publish(self.node + "/health", "error", retain=True)
 
 
-def persist(service, configs):
+def persist(service, configs, filename="mqtt.json"):
     data = [
         dict(
             c.model_dump(mode="json", exclude={"password"}),
@@ -442,7 +448,7 @@ def persist(service, configs):
         json.dump(data, f)
         f.flush()
         os.fsync(f.fileno())
-    os.replace(f.name, service.home / "mqtt.json")
+    os.replace(f.name, service.home / filename)
 
 
 def load(service):

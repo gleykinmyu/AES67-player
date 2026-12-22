@@ -1,0 +1,221 @@
+"""MQTT v2 adapter. Brokers share neither command topics nor credentials."""
+
+import json
+import re
+
+from pydantic import ConfigDict
+
+from player.control_v2 import Order
+from player.ipc import Error
+from player.model import Id
+from player.mqtt import (
+    Bridge as Base,
+    Connection,
+    mqtt,
+    parse,
+    stringify,
+    persist as store,
+)
+
+
+class Broker(Connection):
+    model_config = ConfigDict(extra="forbid")
+    players: set[Id] | None = None
+
+
+class Bridge(Base):
+    def addresses(self, s, cfg):
+        base = f"{cfg.prefix}/{s.doc.installationId}/v2"
+        return base, base + "/node/" + s.node
+
+    def connected(self, c, userdata, flags, reason, properties):
+        if reason.is_failure:
+            self.error = "AUTH"
+            return
+        self.last = {}
+        self.since = None
+        self.error = None
+        if self.cfg.commands:
+            topics = [
+                self.base + "/" + kind + "/+/cmd/+"
+                for kind in ("player", "group", "output")
+            ]
+            if self.cfg.wb:
+                topics.append("/devices/+/controls/+/on")
+            for topic in topics:
+                c.subscribe(
+                    topic,
+                    options=mqtt.SubscribeOptions(
+                        qos=1, noLocal=True, retainAsPublished=True, retainHandling=2
+                    ),
+                )
+        self.online = True
+
+    def receive(self, c, userdata, msg):
+        if not self.cfg.commands or msg.retain or msg.dup or len(msg.payload) > 4096:
+            return
+        m = re.fullmatch(
+            re.escape(self.base)
+            + r"/(player|group|output)/([1-9][0-9]{0,4})/cmd/([A-Za-z]+)",
+            msg.topic,
+        )
+        if m:
+            kind, number, action = m.groups()
+        elif self.cfg.wb:
+            pattern = (
+                "/devices/"
+                + re.escape(self.s.doc.installationId)
+                + r"_p([1-9][0-9]{0,4})/controls/(play|stop|pause|resume|mute|gainDb)/on"
+            )
+            m = re.fullmatch(pattern, msg.topic)
+            if not m:
+                return
+            number, action = m.groups()
+            kind = "player"
+        else:
+            return
+        try:
+            target = (
+                {"players": [int(number)]}
+                if kind == "player"
+                else (
+                    {"groups": [int(number)]}
+                    if kind == "group"
+                    else {"output": int(number)}
+                )
+            )
+            payload = msg.payload
+            fields = {}
+            key = ""
+            if payload.startswith(b"{"):
+                fields = json.loads(payload)
+                if set(fields) - {
+                    "track",
+                    "position",
+                    "value",
+                    "revision",
+                    "requestId",
+                }:
+                    raise ValueError()
+                key = fields.pop("requestId", "")
+                if not isinstance(key, str) or len(key) > 128:
+                    raise ValueError()
+            elif action == "gainDb":
+                fields["value"] = parse(payload)
+            elif action == "mute" and payload in (b"0", b"1"):
+                fields["value"] = payload == b"1"
+            elif payload != b"1":
+                raise ValueError()
+            with self.s.lock:
+                fields.setdefault("revision", self.s.rev)
+                order = Order(action=action, **target, **fields)
+                reply = self.s.command(
+                    order,
+                    self.cfg.players,
+                    f"mqtt:{self.cfg.client}:{key}" if key else "",
+                )
+            self.event(self.base + "/event/accepted", reply)
+        except (ValueError, Error, TypeError) as exc:
+            self.event(self.base + "/event/error", getattr(exc, "code", "VALUE"))
+
+    def refresh(self):
+        with self.s.lock:
+            status = self.s.state(since=self.since)
+            doc = self.s.doc
+        items = {self.will: "online"}
+        if self.cfg.states:
+            items[self.node + "/ptp"] = status["ptp"]
+            items[self.base + "/revision"] = status["revision"]
+        permitted = self.cfg.players
+        for p in doc.players:
+            if permitted is not None and p.id not in permitted:
+                continue
+            root = f"{self.base}/player/{p.id}"
+            row = status["players"][str(p.id)]
+            dev = f"{doc.installationId}_p{p.id}"
+            if self.cfg.states:
+                for field in (
+                    "status",
+                    "track",
+                    "gainDb",
+                    "mute",
+                    "position",
+                    "duration",
+                ):
+                    if field in row:
+                        items[root + "/state/" + field] = row[field]
+                if self.cfg.wb:
+                    wb = "/devices/" + dev
+                    items[wb + "/meta/name"] = p.name
+                    for control in (
+                        "play",
+                        "pause",
+                        "resume",
+                        "stop",
+                        "gainDb",
+                        "mute",
+                        "status",
+                    ):
+                        typ = {
+                            "status": "text",
+                            "gainDb": "value",
+                            "mute": "switch",
+                        }.get(control, "pushbutton")
+                        items[wb + "/controls/" + control + "/meta"] = {
+                            "type": typ,
+                            "readonly": control == "status" or not self.cfg.commands,
+                        }
+                        items[wb + "/controls/" + control] = row.get(control, 0)
+                if self.cfg.ha:
+                    info = dict(identifiers=[dev], name=p.name)
+                    items["homeassistant/sensor/" + dev + "/state/config"] = dict(
+                        name="Состояние",
+                        unique_id=dev + "_state",
+                        device=info,
+                        state_topic=root + "/state/status",
+                        availability_topic=self.will,
+                    )
+                    if self.cfg.commands:
+                        for action in ("play", "stop", "pause", "resume"):
+                            items[f"homeassistant/button/{dev}/{action}/config"] = dict(
+                                name=action,
+                                unique_id=dev + "_" + action,
+                                device=info,
+                                command_topic=root + "/cmd/" + action,
+                                payload_press="1",
+                                availability_topic=self.will,
+                            )
+        if self.instance == status["engine"] and self.since is not None:
+            for event in status["events"]:
+                if "player" in event and (
+                    permitted is None or event["player"] in permitted
+                ):
+                    self.event(
+                        self.base + f"/player/{event['player']}/event/" + event["type"],
+                        event,
+                    )
+        self.since = status["seq"]
+        self.instance = status["engine"]
+        items = {k: stringify(v) for k, v in items.items()}
+        for path in self.last.keys() - items.keys():
+            self.client.publish(path, b"", retain=True)
+        for path, value in items.items():
+            if self.last.get(path) != value:
+                self.client.publish(path, value, retain=not path.endswith("/position"))
+        self.last = items
+
+
+def persist(service, configs):
+    store(service, configs, "mqtt-v2.json")
+
+
+def load(service):
+    path = service.home / "mqtt-v2.json"
+    configs = (
+        [Broker.model_validate(x) for x in json.loads(path.read_text(encoding="utf8"))]
+        if path.exists()
+        else []
+    )
+    if len({c.client for c in configs}) != len(configs):
+        raise ValueError("Client ID")
+    return [Bridge(service, c) for c in configs]

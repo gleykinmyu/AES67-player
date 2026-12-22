@@ -71,6 +71,11 @@ class Library:
     def users(self, h, v):
         users = set()
         for doc in [self.s.doc.model_dump(), self.s.draft()["document"]]:
+            if "players" in doc:
+                for p in doc["players"]:
+                    if any(t["file"] == h and t["storage"] == v for t in p["tracks"]):
+                        users.add(f"P{p['id']} · {p['name']}")
+                continue
             for name, show in doc["shows"].items():
                 for b in show["blocks"].values():
                     if any(t["file"] == h and t["storage"] == v for t in b["tracks"]):
@@ -212,9 +217,10 @@ class Library:
             elif action == "delete":
                 if self.users(key, storage):
                     raise HTTPException(409, "Файл используется")
+                state = self.s.state()
                 if any(
                     b.get("previousMedia") == storage + "/" + key
-                    for b in self.s.state().get("blocks", {}).values()
+                    for b in state.get("blocks", state.get("players", {})).values()
                 ):
                     raise HTTPException(409, "Дождитесь завершения старой версии трека")
                 path.unlink()
