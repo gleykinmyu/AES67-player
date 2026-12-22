@@ -45,3 +45,35 @@ def test_transfer(player, tmp_path, monkeypatch):
             volume(tmp_path, "usb")
     finally:
         lib.workers.shutdown()
+
+
+def test_v2_preload_removed_file(player, tmp_path):
+    """Simulate file visibility, without pretending to mount a device."""
+    from player.tests.test_runtime_v2 import installation, apply, command, wait_for
+    from player.ipc import Error, call
+
+    doc = installation(tmp_path)
+    track = doc.players[0].tracks[0]
+    track.storage = "usb"
+    track.stream = False
+    original = tmp_path / "media" / track.file
+    content = original.read_bytes()
+    original.unlink()
+    with pytest.raises(Error, match="UNAVAILABLE"):
+        apply(doc)
+    assert call("status")["revision"] == 0
+    usb = tmp_path / "usb"
+    usb.mkdir()
+    source = usb / track.file
+    source.write_bytes(content)
+    apply(doc)
+    source.unlink()
+    command(11, track=31)
+    status = wait_for(lambda ps: ps["11"]["position"] > 0.7)
+    assert not original.exists()
+    assert not status["drops"]
+    player[0].terminate()
+    player[0].wait(timeout=5)
+    data = (tmp_path / "test.raw").read_bytes()
+    i = (status["frame"] - 4800) * 24 + 12
+    assert int.from_bytes(data[i : i + 3], "little", signed=True) == 2048 * 256
