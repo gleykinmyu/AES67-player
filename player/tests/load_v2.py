@@ -43,3 +43,4 @@ def test_load(player, tmp_path):
         time.sleep(0.045)
     print("samples", count, "max DSP us", peak, "frames", s["frame"])
     call("stopAll")
+    assert peak <= 5000, f"DSP deadline exceeded: {peak} us"
