@@ -111,6 +111,7 @@ def test_four_voices(player, tmp_path):
     frames = {e["player"]: e["frame"] for e in starts}
     assert frames[11] == frames[200] == frames[41] - 240 == frames[42] - 240
     both = status["frame"] - 2400
+    assert status["routes"][0]["attenuationDb"] == pytest.approx(-20, abs=.01)
     command(41, "stop")
     time.sleep(0.08)
     status = wait_for(
@@ -123,6 +124,7 @@ def test_four_voices(player, tmp_path):
         lambda ps: ps["42"]["status"] == "stopped" and ps["11"]["position"] > 0.25
     )
     music = status["frame"] - 2400
+    assert status["routes"][0]["attenuationDb"] == pytest.approx(0, abs=.01)
     assert status["drops"] == status["xruns"] == 0
     command(42, relative=4800)
     call("stopAll")

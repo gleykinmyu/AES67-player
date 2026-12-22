@@ -104,6 +104,11 @@ class Monitor:
                         "ptp",
                         "ready",
                         "xruns",
+                        "rtp",
+                        "packetRate",
+                        "rtpGaps",
+                        "gmChanges",
+                        "rtpTimestamps",
                         "drops",
                         "renderUs",
                         "wakeUs",
@@ -119,6 +124,17 @@ class Monitor:
             self.flag("FALLBACK", data["fallback"], "warning")
             self.flag("MEDIA", data["degraded"])
             self.flag("CHECKPOINT", state.get("checkpointError", False))
+            if "players" in state and data["ptp"] != "disabled":
+                self.flag("RTP", data["rtp"] is False, "critical")
+                self.flag("RTP_UNKNOWN", data["rtp"] is None, "warning")
+                for field, code in (
+                    ("rtpGaps", "RTP_SEQUENCE"),
+                    ("gmChanges", "PTP_MASTER"),
+                    ("rtpTimestamps", "RTP_TIME"),
+                ):
+                    self.flag(
+                        code, (data[field] or 0) > (previous.get(field) or 0), "warning"
+                    )
             same = data["engine"] == previous.get("engine")
             self.flag("XRUN", same and data["xruns"] > previous.get("xruns", 0))
             self.flag("CAPTURE", same and data["drops"] > previous.get("drops", 0))

@@ -14,7 +14,7 @@ from .ipc import Error, call
 def api_ready(origin, context):
     conn = http.client.HTTPSConnection(origin.hostname, origin.port, context=context, timeout=2)
     try:
-        conn.request("GET", "/api/v1/state")
+        conn.request("GET", "/api/v2/state" if os.getenv("PLAYER_V2")=="1" else "/api/v1/state")
         return conn.getresponse().status == 401
     except (OSError, http.client.HTTPException):
         return False

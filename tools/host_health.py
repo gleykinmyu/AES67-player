@@ -54,10 +54,12 @@ def check_v1(panel, context, opener, alsa):
     try:
         conn.request('GET', '/')
         response = conn.getresponse()
-        response.read()
+        body = response.read()
         result['panel'] = response.status
         if response.status == 200:
-            conn.request('GET', '/api/v1/state')
+            if isinstance(body,bytes) and b'data-api="v2"' in body:
+                result['profile']='v2'
+            conn.request('GET', '/api/'+result['profile']+'/state')
             response = conn.getresponse()
             result['api'] = response.status
             response.read()

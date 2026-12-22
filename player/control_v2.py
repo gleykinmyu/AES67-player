@@ -4,6 +4,7 @@ import json
 import secrets
 import sqlite3
 import threading
+from pathlib import Path
 import time
 from typing import Literal
 from pydantic import Field, ValidationError
@@ -76,6 +77,8 @@ class Control:
             self.db.execute("SELECT device FROM v2_origin").fetchone()[0]
         )["nodeId"]
         self.tickets = {}
+        self.telemetry = {}
+        self.next_probe = 0
 
     def draft(self):
         with self.lock:
@@ -140,6 +143,9 @@ class Control:
                     self.rev = 1
                 call("apply", config=self.doc.program(self.rev, self.metadata))
                 state = call("status")
+            ensure(
+                state.get("installationId") == self.doc.installationId, "IDENTITY", 503
+            )
             self._finish(state["revision"])
             ensure(
                 "players" in state and self.rev == state["revision"], "REVISION", 503
@@ -153,6 +159,31 @@ class Control:
                         if int(i) in allowed
                     },
                 )
+            if state["ptp"] != "disabled":
+                if time.monotonic() >= self.next_probe:
+                    self.next_probe = time.monotonic() + 0.5
+                    self.telemetry = {}
+                    try:
+                        data = json.loads(
+                            Path("/run/player-telemetry/status.json").read_bytes()
+                        )
+                        if 0 <= time.time() - data["timestamp"] < 4:
+                            self.telemetry = {
+                                k: data[k]
+                                for k in (
+                                    "rtp",
+                                    "packetRate",
+                                    "packets",
+                                    "rtpGaps",
+                                    "rtpTimestamps",
+                                    "streamChanges",
+                                    "gmChanges",
+                                    "jitter",
+                                )
+                            }
+                    except (ValueError, OSError, KeyError, TypeError):
+                        pass
+                state.update(self.telemetry)
             return state
 
     def apply(self, revision, version):

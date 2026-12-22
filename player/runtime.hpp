@@ -112,6 +112,7 @@ struct Snapshot {
   std::array<audio::Meter, 64> buses;
   std::array<audio::Meter, 8> pre, post;
   std::array<float, 8> reduction;
+  std::array<float, 256> routeLevel{};
   std::array<uint64_t, 8> guards;
 };
 struct Runtime {
@@ -565,6 +566,9 @@ struct Runtime {
     if (test)
       generate(n);
     engine.mix(n, duck.data(), program ? outGain.data() : nullptr);
+    if (program)
+      for (int j = 0; j < program->links.size(); ++j)
+        state.routeLevel[j] = engine.routes[j].duck.value;
     if (test)
       engine.routes.pop_back();
     for (int j = 0; j < 8; j++) {

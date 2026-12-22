@@ -4,6 +4,18 @@ import pytest
 
 
 def test_ui(tmp_path, monkeypatch, player):
+    run_ui(tmp_path, monkeypatch, player)
+
+
+def test_ui_v2(tmp_path, monkeypatch, player):
+    from player.tests.test_control_v2 import seed
+
+    seed(tmp_path, player[2])
+    monkeypatch.setenv("PLAYER_V2", "1")
+    run_ui(tmp_path, monkeypatch, player, True)
+
+
+def run_ui(tmp_path, monkeypatch, player, v2=False):
     from playwright.sync_api import sync_playwright, expect
     from player.ipc import call
 
@@ -85,6 +97,10 @@ def test_ui(tmp_path, monkeypatch, player):
             login()
             page.reload()
             expect(page.locator("main")).to_be_visible()
+            if v2:
+                exercise_v2(page, click, expect, artifacts, errors)
+                browser.close()
+                return
             click("Сцены")
             click("Создать блок сообщений")
             submit = page.locator("#editor .play")
@@ -436,3 +452,62 @@ def test_ui(tmp_path, monkeypatch, player):
         if server.poll() is None:
             server.terminate()
         server.wait()
+
+
+def exercise_v2(page, click, expect, artifacts, errors):
+    expect(page.locator("#engine")).to_have_class("good")
+    tabs = page.locator("nav button")
+    assert tabs.count() == 9
+    for width in (1440, 768, 390, 320):
+        page.set_viewport_size({"width": width, "height": 900})
+        for index in range(9):
+            tabs.nth(index).click()
+            expect(page.locator("h1:visible")).to_have_text(
+                tabs.nth(index).inner_text()
+            )
+            page.wait_for_timeout(110)
+            assert page.evaluate("document.documentElement.scrollWidth<=innerWidth"), (
+                index,
+                width,
+            )
+            if width == 1440 or width == 390:
+                page.screenshot(path=artifacts / f"control-v2-{index}-{width}.png")
+            assert not errors, errors
+    page.set_viewport_size({"width": 1440, "height": 900})
+    click("Обзор")
+    click("Пуск")
+    expect(page.locator("article.live")).to_have_count(2)
+    page.locator("#panic").click()
+    expect(page.locator("article.live")).to_have_count(0)
+    click("Плееры")
+    click("+ Группа")
+    page.locator("dialog input[type=text]").fill("Общие")
+    page.locator("dialog input[type=checkbox]").first.check()
+    click("Готово")
+    page.locator("#apply").click()
+    expect(page.locator("#revision")).to_contain_text("№ 2")
+    click("Матрица")
+    page.locator("td button").first.click()
+    page.locator("dialog select").first.select_option("DUCK")
+    click("Готово")
+    page.locator("#apply").click()
+    expect(page.locator("#revision")).to_contain_text("№ 3")
+    click("Сообщения")
+    expect(page.locator("#transport")).to_have_count(1)
+    click("Плеер")
+    expect(page.locator("#transport")).to_have_count(1)
+    with page.expect_download() as download:
+        click("Сохранить как…")
+        click("Сохранить файл")
+    show = json.loads(download.value.path().read_bytes())
+    assert len(show["players"]) == 2
+    page.locator("#pick").set_input_files(
+        {
+            "name": "show.json",
+            "mimeType": "application/json",
+            "buffer": json.dumps(show).encode(),
+        }
+    )
+    expect(page.locator("dialog")).to_contain_text("Без изменений")
+    page.locator("#close").click()
+    assert not errors, errors

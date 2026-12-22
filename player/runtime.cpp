@@ -360,26 +360,39 @@ struct Controller {
         entry["role"] = b.speech ? "messages" : "music";
         entry["mode"] = b.single ? "single" : "playlist";
       }
-    return {{"engine", std::to_string(instance)},
-            {"revision", current.revision},
-            {"frame", current.frame},
-            {v2 ? "players" : "blocks", blocks},
-            {"outputs", outputs},
-            {"seq", current.seq},
-            {"events", events},
-            {"ready", !diagnostic && locked() && healthy},
-            {"configSource", source},
-            {"configReadOnly", readOnly},
-            {"ptp", live ? (locked() ? "locked" : "unknown") : "disabled"},
-            {"generator",
-             current.generator.frames ? current.generator.channel + 1 : 0},
-            {"degraded", active->degraded},
-            {"checkpointError", checkpointError},
-            {"fallback", fallback},
-            {"renderUs", processing.load()},
-            {"wakeUs", late.load()},
-            {"xruns", xruns.load()},
-            {"drops", drops.load()}};
+    J result = {{"engine", std::to_string(instance)},
+                {"revision", current.revision},
+                {"frame", current.frame},
+                {v2 ? "players" : "blocks", blocks},
+                {"outputs", outputs},
+                {"seq", current.seq},
+                {"events", events},
+                {"ready", !diagnostic && locked() && healthy},
+                {"configSource", source},
+                {"configReadOnly", readOnly},
+                {"ptp", live ? (locked() ? "locked" : "unknown") : "disabled"},
+                {"generator",
+                 current.generator.frames ? current.generator.channel + 1 : 0},
+                {"degraded", active->degraded},
+                {"checkpointError", checkpointError},
+                {"fallback", fallback},
+                {"renderUs", processing.load()},
+                {"wakeUs", late.load()},
+                {"xruns", xruns.load()},
+                {"drops", drops.load()}};
+    if (v2) {
+      result["installationId"] = active->installation;
+      result["routes"] = J::array();
+      for (int i = 0; i < active->links.size(); ++i) {
+        auto &r = active->links[i];
+        result["routes"].push_back(
+            {{"player", active->blocks[r.bus].playerId},
+             {"output", r.out + 1},
+             {"attenuationDb",
+              20 * std::log10(std::max(0.0001f, current.routeLevel[i]))}});
+      }
+    }
+    return result;
   }
   J handle(J j) {
     drain();

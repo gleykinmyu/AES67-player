@@ -1,0 +1,25 @@
+[Unit]
+Description=AES67 outgoing RTP and PTP monitor
+After=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+RuntimeDirectory=player-telemetry
+RuntimeDirectoryMode=0755
+EnvironmentFile=/etc/aes67-player/telemetry.conf
+ExecStart=/usr/bin/python3 -I /usr/local/lib/aes67-player/observe.py
+AmbientCapabilities=CAP_NET_RAW
+CapabilityBoundingSet=CAP_NET_RAW
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_PACKET AF_INET AF_UNIX AF_NETLINK
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+Restart=on-failure
+RestartSec=15
+RuntimeDirectoryPreserve=restart
+Nice=10
+
+[Install]
+WantedBy=multi-user.target

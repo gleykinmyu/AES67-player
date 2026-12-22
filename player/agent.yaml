@@ -2,3 +2,4 @@ services:
   control:
     volumes:
       - /run/player-agent:/run/player-agent:ro
+      - /run/player-telemetry:/run/player-telemetry:ro

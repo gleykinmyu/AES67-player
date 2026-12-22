@@ -1,32 +1,67 @@
 <!doctype html>
-<html lang="ru">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="dark">
-<title>AES67 Player</title>
-<link rel="stylesheet" href="panel.css?v=2">
-<script type="module" src="panel.js?v=2"></script>
-</head>
-<body>
-<form id="login" hidden>
-<b class="brand">AES67 / PLAYER</b><h1>Вход в панель</h1>
-<label>Пароль администратора<input type="password" name="password" autocomplete="current-password" required></label>
-<button class="primary">Войти</button>
-</form>
-<main hidden>
-<header class="line">
-<svg width="30" height="32" viewBox="0 0 30 32" aria-hidden="true"><path stroke="currentColor" stroke-width="3" stroke-linecap="round" d="M3 13v6M9 7v18M15 3v26M21 9v14M27 13v6"/></svg>
-<div class="ident"><b class="brand">AES67 / PLAYER</b><small id="identity"></small></div>
-<div class="line actions"><button id="open">Открыть…</button><button id="export">Сохранить как…</button></div>
-<div class="line lamps"><button id="engine">Движок</button><button id="rtp">AES67</button><button id="ptp">PTP</button></div>
-<button class="danger" id="panic">■ Стоп всё</button><button id="exit">Выйти</button>
-</header>
-<nav></nav>
-<div class="line" id="changes"><span class="grow" id="revision"></span><button id="discard">Отменить</button><button id="save">В черновик</button><button id="apply" class="primary">Применить</button></div>
-<section id="body"></section>
-</main>
-<input id="pick" hidden type="file" accept=".json,.show,application/json">
-<dialog><div class="line"><h2 class="grow"></h2><button id="close" title="Закрыть">×</button></div><div id="content"></div></dialog>
-<div id="toast" role="status" hidden></div>
-</body></html>
+<html lang="ru" data-api="v2">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <title>AES67 Player</title>
+    <link rel="stylesheet" href="panel.css?v=2" />
+    <script type="module" src="panel.js?v=2"></script>
+  </head>
+  <body>
+    <form id="login" hidden>
+      <b class="brand">AES67 / PLAYER</b>
+      <h1>Вход в панель</h1>
+      <label
+        >Пароль администратора<input
+          type="password"
+          name="password"
+          autocomplete="current-password"
+          required
+      /></label>
+      <button class="primary">Войти</button>
+    </form>
+    <main hidden>
+      <header class="line">
+        <svg width="30" height="32" viewBox="0 0 30 32" aria-hidden="true">
+          <path
+            stroke="currentColor"
+            stroke-width="3"
+            stroke-linecap="round"
+            d="M3 13v6M9 7v18M15 3v26M21 9v14M27 13v6"
+          />
+        </svg>
+        <div class="ident">
+          <b class="brand">AES67 / PLAYER</b><small id="identity"></small>
+        </div>
+        <div class="line actions">
+          <button id="open">Открыть…</button
+          ><button id="export">Сохранить как…</button>
+        </div>
+        <div class="line lamps">
+          <button id="engine">Движок</button><button id="rtp">AES67</button
+          ><button id="ptp">PTP</button>
+        </div>
+        <button class="danger" id="panic">■ Стоп всё</button
+        ><button id="exit">Выйти</button>
+      </header>
+      <nav></nav>
+      <div class="line" id="changes">
+        <span class="grow" id="revision"></span
+        ><button id="discard">Отменить</button
+        ><button id="save">В черновик</button
+        ><button id="apply" class="primary">Применить</button>
+      </div>
+      <section id="body"></section>
+    </main>
+    <input id="pick" hidden type="file" accept=".json,.show,application/json" />
+    <dialog>
+      <div class="line">
+        <h2 class="grow"></h2>
+        <button id="close" title="Закрыть">×</button>
+      </div>
+      <div id="content"></div>
+    </dialog>
+    <div id="toast" role="status" hidden></div>
+  </body>
+</html>
