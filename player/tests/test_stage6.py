@@ -138,3 +138,63 @@ def test_reconnect():
     b.client.reset_mock()
     b.refresh()
     b.client.publish.assert_any_call(b.node + "/health", "ok", retain=True)
+
+
+def test_timing_window(player):
+    import time
+    from player.ipc import call
+
+    time.sleep(0.12)
+    s = call("status")
+    window = s["timing"]
+    assert window["samples"] >= 10
+    for key in ("renderUs", "wakeUs", "sinkUs", "periodErrorUs"):
+        assert sum(window[key]["bins"]) == window["samples"]
+        assert window[key]["max"] >= 0
+
+
+def test_mqtt_correlation():
+    from player.mqtt_v2 import Bridge, Broker
+    from types import SimpleNamespace
+    from threading import RLock
+    from unittest.mock import Mock
+    import json
+
+    cfg = Broker(
+        host="localhost",
+        client="test6",
+        username="local",
+        password="test",
+        tls=False,
+        commands=True,
+    )
+    status = dict(ready=True, engine="e", events=[], seq=1, revision=1, ptp="locked")
+    service = SimpleNamespace(
+        lock=RLock(),
+        rev=1,
+        node="test",
+        doc=SimpleNamespace(installationId="demo", players=[]),
+        state=lambda **kw: status,
+        command=Mock(return_value=dict(engine="e", commandId=7)),
+    )
+    bridge = Bridge(service, cfg)
+    bridge.online = True
+    bridge.client = Mock()
+    bridge.refresh()
+    message = SimpleNamespace(
+        topic=bridge.base + "/group/1/cmd/play",
+        payload=b'{"requestId":"x"}',
+        retain=False,
+        dup=False,
+    )
+    bridge.receive(None, None, message)
+    status.update(seq=2, events=[dict(commandId=7, type="cancelled", seq=2)])
+    bridge.refresh()
+    for name in ("accepted", "cancelled"):
+        assert any(
+            c.args[0] == bridge.base + "/event/" + name
+            and json.loads(c.args[1])["requestId"] == "x"
+            for c in bridge.client.publish.call_args_list
+        )
+    assert bridge.journal()[-1]["type"] == "cancelled"
+    assert "requestId" not in str(bridge.journal())

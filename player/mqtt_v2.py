@@ -2,6 +2,9 @@
 
 import json
 import re
+import time
+from collections import deque, OrderedDict
+from threading import Lock
 
 from pydantic import ConfigDict
 
@@ -24,16 +27,37 @@ class Broker(Connection):
 
 
 class Bridge(Base):
+    def __init__(self, s, cfg):
+        super().__init__(s, cfg)
+        self.requests = OrderedDict()
+        self.records = deque(maxlen=100)
+        self.record_lock = Lock()
+
+    def record(self, kind):
+        with self.record_lock:
+            self.records.append(
+                dict(time=int(time.time()), type=kind, client=self.cfg.client)
+            )
+
+    def journal(self):
+        with self.record_lock:
+            return list(self.records)
+
+    def disconnected(self, *args):
+        super().disconnected(*args)
+        self.record("disconnected")
+
     def addresses(self, s, cfg):
         base = f"{cfg.prefix}/{s.doc.installationId}/v2"
         return base, base + "/node/" + s.node
 
     def connected(self, c, userdata, flags, reason, properties):
         if reason.is_failure:
+            self.record("authError")
             self.error = "AUTH"
             return
         self.reconnect = getattr(self, "reconnect", 0) + 1
-        self.since = None
+        self.record("connected")
         self.error = None
         if self.cfg.commands:
             topics = [
@@ -52,7 +76,8 @@ class Bridge(Base):
         self.online = True
 
     def receive(self, c, userdata, msg):
-        if not self.cfg.commands or msg.retain or msg.dup or len(msg.payload) > 4096:
+        key = ""
+        if not self.cfg.commands or msg.retain or len(msg.payload) > 4096:
             return
         m = re.fullmatch(
             re.escape(self.base)
@@ -86,7 +111,6 @@ class Bridge(Base):
             )
             payload = msg.payload
             fields = {}
-            key = ""
             if payload.startswith(b"{"):
                 fields = json.loads(payload)
                 if set(fields) - {
@@ -106,6 +130,8 @@ class Bridge(Base):
                 fields["value"] = payload == b"1"
             elif payload != b"1":
                 raise ValueError()
+            if msg.dup and not key:
+                return
             with self.s.lock:
                 fields.setdefault("revision", self.s.rev)
                 order = Order(action=action, **target, **fields)
@@ -114,9 +140,22 @@ class Bridge(Base):
                     self.cfg.players,
                     f"mqtt:{self.cfg.client}:{key}" if key else "",
                 )
+                if key:
+                    identity = (reply["engine"], reply["commandId"])
+                    self.requests[identity] = key
+                    if len(self.requests) > 1024:
+                        self.requests.popitem(last=False)
+                    reply = dict(reply, requestId=key)
+            self.record("accepted")
             self.event(self.base + "/event/accepted", reply)
         except (ValueError, Error, TypeError) as exc:
-            self.event(self.base + "/event/error", getattr(exc, "code", "VALUE"))
+            self.record("error")
+            code = getattr(exc, "code", "VALUE")
+            self.event(self.base + "/event/error", code)
+            if isinstance(key, str) and 0 < len(key) <= 128:
+                self.event(
+                    self.base + "/event/rejected", dict(requestId=key, code=code)
+                )
 
     def refresh(self):
         generation = getattr(self, "reconnect", 0)
@@ -124,6 +163,11 @@ class Bridge(Base):
         with self.s.lock:
             status = self.s.state(since=self.since)
             doc = self.s.doc
+            requests = {
+                e["commandId"]: self.requests.get((status["engine"], e["commandId"]))
+                for e in status.get("events", [])
+                if "commandId" in e
+            }
         health = self.node + "/health"
         items = {self.will: "online", health: "ok" if status["ready"] else "critical"}
         if self.cfg.states:
@@ -190,6 +234,12 @@ class Bridge(Base):
                             )
         if self.instance == status["engine"] and self.since is not None:
             for event in status["events"]:
+                key = requests.get(event.get("commandId"))
+                if key:
+                    event = dict(event, requestId=key)
+                    self.record(event["type"])
+                    if "player" not in event:
+                        self.event(self.base + "/event/" + event["type"], event)
                 if "player" in event and (
                     permitted is None or event["player"] in permitted
                 ):

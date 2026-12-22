@@ -439,7 +439,8 @@ def create(v2=None):
             dict(
                 **b.cfg.model_dump(mode="json", exclude={"password"}),
                 online=b.online,
-                error=b.error
+                error=b.error,
+                **({"journal": b.journal()} if v2 else {}),
             )
             for b in app.state.bridges
         ]

@@ -13,6 +13,28 @@ struct Controller {
   std::mt19937_64 random{std::random_device{}()};
   uint64_t instance = random(), counter = 0;
   Snapshot current{};
+  using Timing = std::array<uint64_t, 4>;
+  audio::Queue<Timing> periods{2048};
+  std::atomic<uint64_t> missedPeriods = 0;
+  std::deque<Timing> window;
+  J timing() const {
+    constexpr std::array<uint64_t, 7> limits{50, 100, 250, 500, 1000, 2500, 5000};
+    J report = {{"samples", window.size()}, {"upperUs", limits},
+                {"lost", missedPeriods.load()}};
+    int index = 0;
+    for (auto name : {"wakeUs", "renderUs", "sinkUs", "periodErrorUs"}) {
+      std::array<unsigned, 8> bins{};
+      uint64_t peak = 0;
+      for (const auto &sample : window) {
+        auto x = sample[index];
+        peak = std::max(peak, x);
+        ++bins[std::lower_bound(limits.begin(), limits.end(), x) - limits.begin()];
+      }
+      report[name] = {{"max", peak}, {"bins", bins}};
+      ++index;
+    }
+    return report;
+  }
   std::array<std::shared_ptr<Source>, 64> pins;
   std::deque<Event> history;
   struct Entry {
@@ -36,6 +58,11 @@ struct Controller {
     return stamp > 0 && age >= 0 && age < 4;
   }
   void drain() {
+    Timing sample;
+    while (periods.pop(sample)) {
+      if (window.size() == 2000) window.pop_front();
+      window.push_back(sample);
+    }
     Event e;
     while (rt.events.pop(e)) {
       history.push_back(e);
@@ -390,6 +417,7 @@ struct Controller {
                 {"degraded", active->degraded},
                 {"checkpointError", checkpointError},
                 {"fallback", fallback},
+                {"timing", timing()},
                 {"renderUs", processing.load()},
                 {"wakeUs", late.load()},
                 {"xruns", xruns.load()},
@@ -619,6 +647,7 @@ int main(int argc, char **argv) {
     c->restore();
     std::thread render([&]() {
       auto tick = Clock::now();
+      auto previous = tick - 5ms;
       for (;;) {
         auto start = Clock::now();
         c->rt.render(240);
@@ -631,8 +660,18 @@ int main(int argc, char **argv) {
                 .count());
         if (!c->healthy)
           std::fill_n(c->rt.engine.pcm.data(), 240 * 24, 0);
+        auto io = Clock::now();
         auto before = sink.xruns;
         bool ok = sink.send(c->rt.engine.pcm.data()) && sink.xruns == before;
+        auto done = Clock::now();
+        auto micros = [](auto duration) -> uint64_t {
+          return std::abs(std::chrono::duration_cast<std::chrono::microseconds>(duration).count());
+        };
+        // Blocking ALSA drives its own clock. No timer wake is measured there.
+        if (!c->periods.push({sink.live ? 0 : c->late.load(), c->processing.load(),
+                              micros(done - io), micros(start - previous - 5ms)}))
+          ++c->missedPeriods;
+        previous = start;
         if (!ok) {
           auto now = Clock::now();
           auto lag =

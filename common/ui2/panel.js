@@ -3096,13 +3096,21 @@ async function brokers() {
       ['Журнал', [logs]],
     ]),
   )
-  api('diagnostics').then((d) => {
-    const entries = d.events.filter(([, code]) => code.includes('MQTT'))
-    if (!entries.length)
-      logs.append(small('Нет зарегистрированных событий MQTT'))
-    for (const [ts, code, s] of entries.reverse())
-      logs.append(box('row', small(ts), text(code), small(s)))
-  })
+  const rows = box('stack')
+  function history() {
+    rows.replaceChildren()
+    const entries = list[picker?.value || 0]?.journal || []
+    if (!entries.length) rows.append(small('Нет зарегистрированных событий MQTT'))
+    for (const entry of [...entries].reverse())
+      rows.append(box('row', small(new Date(entry.time * 1000).toLocaleTimeString()),
+        text(entry.client), small(entry.type)))
+  }
+  const picker = list.length
+    ? select(list.map((b, i) => [i, b.client]), 0, history)
+    : null
+  if (picker) logs.append(picker)
+  logs.append(rows)
+  history()
   if (!list.length)
     grid.append(
       card(
@@ -3149,6 +3157,7 @@ function brokerForm(b) {
     players: null,
     ...b,
   }
+  delete cfg.journal
   delete cfg.online
   delete cfg.error
   const password = input('', () => {}, 'password'),
