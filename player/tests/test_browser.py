@@ -15,7 +15,16 @@ def test_ui_v2(tmp_path, monkeypatch, player):
     run_ui(tmp_path, monkeypatch, player, True)
 
 
-def run_ui(tmp_path, monkeypatch, player, v2=False):
+def test_console_v2(tmp_path, monkeypatch, player):
+    from player.tests.test_control_v2 import seed
+    from player.tests.test_runtime_v2 import tone
+
+    seed(tmp_path, tone(tmp_path, 1, 16384)["file"])
+    monkeypatch.setenv("PLAYER_V2", "1")
+    run_ui(tmp_path, monkeypatch, player, True, exercise_console)
+
+
+def run_ui(tmp_path, monkeypatch, player, v2=False, exercise=None):
     from playwright.sync_api import sync_playwright, expect
     from player.ipc import call
 
@@ -98,7 +107,7 @@ def run_ui(tmp_path, monkeypatch, player, v2=False):
             page.reload()
             expect(page.locator("main")).to_be_visible()
             if v2:
-                exercise_v2(page, click, expect, artifacts, errors)
+                (exercise or exercise_v2)(page, click, expect, artifacts, errors)
                 browser.close()
                 return
             click("Сцены")
@@ -580,4 +589,212 @@ def exercise_v2(page, click, expect, artifacts, errors):
     click("Проверить и сохранить черновик")
     expect(page.locator("dialog")).not_to_be_visible()
     expect(page.locator("#revision")).to_contain_text("№ 3")
+    assert not errors, errors
+
+
+def exercise_console(page, click, expect, artifacts, errors):
+    click("Настройки")
+    click("Копии и версии")
+    click("Редактор JSON")
+    edit = page.locator("dialog textarea")
+    doc = json.loads(edit.input_value())
+    names = ["Фойе", "Буфет", "Улица", "Малый зал", "Балкон", "Кассы", "Холл", "Резерв"]
+    for i, ch in enumerate(doc["outputs"]):
+        ch.update(
+            name=names[i],
+            gainDb=[-6, -3, -12, 0, -18, -8, -24, 0][i],
+            mute=i == 5,
+            bypass=i == 6,
+            ceiling=[-1, -6, -2, -1, -1, -3, -1, -1][i],
+        )
+    music, speech = doc["players"]
+    doc["messages"] = [
+        dict(id=i, name=name)
+        for i, name in enumerate(
+            [
+                "Первый звонок",
+                "Второй звонок",
+                "Третий звонок",
+                "Антракт",
+                "Начало спектакля",
+            ],
+            1,
+        )
+    ]
+    speech["tracks"] = [dict(speech["tracks"][0], id=i) for i in range(1, 6)]
+    doc["players"].extend(
+        [
+            dict(music, id=3, name="Музыка зала"),
+            dict(speech, id=4, name="Объявления", tracks=speech["tracks"][2:]),
+        ]
+    )
+    doc["routes"] = [
+        dict(player=music["id"], output=i, gainDb=g)
+        for i, g in enumerate([6, 9, 3, 12, 0, 6, 12], 1)
+    ] + [
+        dict(player=speech["id"], output=2),
+        dict(player=3, output=4),
+        dict(player=4, output=7),
+    ]
+    doc["groups"] = [
+        dict(id=1, name="Большая", players=[1, 2, 4]),
+        dict(id=2, name="Малая", players=[1, 3, 4]),
+        dict(id=3, name="Вся музыка", players=[1, 3]),
+        dict(id=4, name="Все сообщения", players=[2, 4]),
+    ]
+    doc["routes"][1].update(
+        effect="DUCK", depthDb=-20, attackMs=20, holdMs=50, releaseMs=200
+    )
+    doc["routes"][6].update(effect="DUCK", depthDb=-12)
+    doc["routes"][0], doc["routes"][1] = doc["routes"][1], doc["routes"][0]
+    edit.fill(json.dumps(doc))
+    page.once("dialog", lambda d: d.accept())
+    click("Проверить и сохранить черновик")
+    expect(page.locator("dialog")).not_to_be_visible()
+    page.locator("#apply").click()
+    expect(page.locator("#revision")).to_contain_text("№ 2")
+    click("Обзор")
+    voice = page.locator(".deck:not(.speech)").first
+    voice.locator(".mainPlay").click()
+    expect(page.locator(".deck.live")).to_have_count(1)
+    click("Аудио")
+    strips = page.locator("#aes67-outputs .strip")
+    ch = strips.nth(1)
+    ch.locator(".channel").click()
+    expect(page.locator("#toast")).to_be_hidden(timeout=8000)
+    page.screenshot(path=artifacts / "mixer-live-test.png")
+    expect(ch.locator(".reduction")).to_have_text("6,0")
+    expect(ch.locator(".peak")).to_have_text("−6,0")
+    expect(ch.locator(".hold")).to_be_visible()
+    expect(page.locator(".flow .pre")).to_have_text("+3,0")
+    expect(page.locator(".flow .post")).to_have_text("0,0")
+    expect(page.locator(".flow .out")).to_have_text("−6,0")
+    expect(strips.nth(5).locator(".peak")).to_have_text("−∞")
+    expect(strips.nth(6).locator(".reduction")).to_have_text("—")
+    expect(strips.nth(7).locator(".peak")).to_have_text("−∞")
+
+    def off(meter):
+        return float(
+            ch.locator(meter + " .fill")
+            .evaluate("el=>el.style.getPropertyValue('--off')")
+            .rstrip("%")
+        )
+
+    assert off(".gr") == pytest.approx(50, abs=0.5)
+    assert off(".meter:not(.gr)") == pytest.approx(200 / 9, abs=0.1)
+    page.set_viewport_size({"width": 1366, "height": 900})
+    tabs = page.locator("nav button")
+    for index in range(9):
+        tabs.nth(index).click()
+        expect(page.locator("h1:visible")).to_have_text(tabs.nth(index).inner_text())
+        if index in (2, 5):
+            expect(page.locator(".wave")).to_be_visible()
+        page.wait_for_timeout(250)
+        assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+        page.screenshot(path=artifacts / f"review-{index}.png", full_page=True)
+    click("Диагностика")
+    click("Готовность →")
+    expect(page.get_by_role("button", name="Проверить готовность")).to_be_visible()
+    click("MQTT")
+    fields = page.locator("#body .fields select")
+    page.locator('[data-kind="group"]').click()
+    fields.first.select_option("4")
+    fields.nth(1).select_option("track")
+    expect(page.locator("#body")).to_contain_text("отклонена для всей группы")
+    fields.nth(2).select_option("3")
+    expect(page.locator("#body")).not_to_contain_text("отклонена для всей группы")
+    expect(page.locator("code").first).to_contain_text("/group/4/cmd/play")
+    expect(page.locator("code").nth(1)).to_have_text('{"track":3}')
+    page.locator('[data-kind="output"]').click()
+    fields.first.select_option("8")
+    fields.nth(1).select_option("mute")
+    fields.nth(2).select_option("0")
+    expect(page.locator("code").first).to_contain_text("/output/8/cmd/mute")
+    expect(page.locator("code").nth(1)).to_have_text("0")
+    click("Плееры")
+    page.locator(".roster button").nth(2).click()
+    expect(page.locator("[data-edit-track]")).to_have_count(1)
+    page.locator("[data-edit-track]").first.click()
+    click("Убрать")
+    expect(page.locator("[data-edit-track]")).to_have_count(0)
+    page.locator("#discard").click()
+    expect(page.locator("[data-edit-track]")).to_have_count(1)
+    click("Обзор")
+    click("Вся музыка · 2")
+    expect(page.locator(".deck")).to_have_count(2)
+    expect(page.locator(".speech.deck")).to_have_count(0)
+    click("Все · 4")
+    page.locator(".speech .mini").first.click()
+    click("Матрица")
+    expect(page.locator('[data-duck="1:2"]')).to_contain_text("-20.0")
+    expect(page.locator('[data-duck="1:7"]')).to_have_text("")
+    page.locator(".rule .depth").last.click()
+    expect(page.locator(".inlineRoute")).to_contain_text("CH7")
+    click("Готово")
+    click("Аудио")
+    expect(ch.locator(".reduction")).to_have_text("6,0")
+    click("Тест выхода")
+    expect(page.locator("dialog")).to_contain_text("Проверка CH2")
+    # Intercept the request before it reaches the generator.
+    page.route("**/api/v2/generator?*", lambda route: route.fulfill(json={}))
+    with page.expect_request("**/api/v2/generator?*") as tone_request:
+        click("Подать тон")
+    assert "&channel=2&" in tone_request.value.url
+    click("Имя выхода")
+    page.locator("dialog input").first.fill("Бар")
+    click("Готово")
+    expect(ch.locator(".channel")).to_contain_text("Бар")
+    fader = ch.locator(".fader")
+    fader.press("ArrowDown")
+    expect(ch.locator(".gain button")).to_have_text("−3,1")
+    fader.press("Shift+ArrowUp")
+    expect(ch.locator(".gain button")).to_have_text("−2,1")
+    page.once("dialog", lambda d: d.accept("-12,5"))
+    ch.locator(".gain button").click()
+    expect(ch.locator(".gain button")).to_have_text("−12,5")
+    page.locator("#aes67-ceiling").press("ArrowDown")
+    expect(page.locator(".ceilingValue")).to_contain_text("−6,1")
+    ch.locator(".lim").click()
+    ch.locator(".mute").click()
+    expect(ch.locator(".lim")).to_have_text("Bypass")
+    expect(page.locator(".pending")).to_be_visible()
+    expect(ch.locator(".reduction")).to_have_text("6,0")
+    page.locator("#discard").click()
+    expect(ch.locator(".gain button")).to_have_text("−3,0")
+    expect(ch.locator(".channel")).to_contain_text("Буфет")
+    click("Эфир")
+    page.set_viewport_size({"width": 390, "height": 900})
+    expect(page.locator(".strip:visible")).to_have_count(4)
+    page.screenshot(path=artifacts / "mixer-phone.png", full_page=True)
+    # Drag from the -3 mark to -24 and wait for actual DSP telemetry before release.
+    bounds = fader.bounding_box()
+    x = bounds["x"] + bounds["width"] / 2
+    y = bounds["y"] + 13
+    travel = bounds["height"] - 26
+    page.mouse.move(x, y + travel / 9)
+    page.mouse.down()
+    page.mouse.move(x, y + travel * 5 / 9, steps=8)
+    expect(ch.locator(".reduction")).to_have_text("0,0")
+    page.wait_for_function("""() => {
+        const value = document.querySelector('[data-output="1"] .peak').textContent
+        return Math.abs(Number(value.replace('−','-').replace(',','.')) + 21) <= 1
+    }""")
+    page.mouse.up()
+    page.locator(".bank button").last.click()
+    seven = strips.nth(6)
+    expect(seven).to_be_visible()
+    seven.locator(".fader").press("End")
+    expect(seven.locator(".peak")).to_have_text("CLIP")
+    expect(page.locator(".status")).to_contain_text("CLIP")
+    seven.locator(".mute").click()
+    expect(seven.locator(".peak")).to_have_text("−∞")
+    expect(seven.locator(".mute")).to_have_attribute("aria-pressed", "true")
+    seven.locator(".fader").press("Home")
+    expect(seven.locator(".gain button")).to_have_text("−80,0")
+    seven.locator(".mute").click()
+    expect(seven.locator(".peak")).to_have_text("−74,0")
+    click("Обзор")
+    click("Аудио")
+    expect(page.locator(".heading .on")).to_have_text("Настройки")
+    expect(page.locator("#changes")).to_be_hidden()
     assert not errors, errors
