@@ -27,8 +27,13 @@ def test_restore(player, tmp_path):
     p.kill()
     p.wait()
     p = start()
-    time.sleep(0.7)
-    status = call("status")["blocks"]
+    # The v1 restore policy starts at frame zero. Wait for actual progress.
+    deadline = time.monotonic() + 3
+    while True:
+        status = call("status")["blocks"]
+        if status["restore"]["position"] > 1 or time.monotonic() >= deadline:
+            break
+        time.sleep(0.05)
     for name in ("restore", "random", "always"):
         assert status[name]["status"] == "playing"
     assert not call("status")["generator"]

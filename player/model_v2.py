@@ -5,6 +5,7 @@ from typing import Literal
 from pydantic import ConfigDict, Field, model_validator
 
 from player.model import Gain, Id, Key, Ms, Name, Output, Strict, Track
+from player.ipc import Error
 
 
 class Record(Strict):
@@ -133,6 +134,39 @@ class Installation(Record):
             if route.trigger == "AUTO" and route.sources:
                 raise ValueError("AUTO_SOURCES")
         return self
+
+    def program(self, revision, metadata):
+        """Compile the installation once per player, regardless of group membership."""
+        blocks = {}
+        for player in self.players:
+            data = player.model_dump(
+                exclude={"id", "name", "protected", "role"}, exclude_none=True
+            )
+            data["kind"] = player.role
+            for track in data["tracks"]:
+                info = metadata(track["file"], track["storage"], track["mode"])
+                if track["stream"] and not info.get("frames"):
+                    raise Error("ANALYSIS_REQUIRED")
+                for key in ("frames", "lufs", "truePeak"):
+                    if key in info:
+                        track[key] = info[key]
+            blocks[str(player.id)] = data
+        links = [
+            dict(
+                block=str(r.player),
+                sources=[str(i) for i in r.sources],
+                **r.model_dump(exclude={"player", "sources"}),
+            )
+            for r in self.routes
+        ]
+        return dict(
+            schemaVersion=2,
+            revision=revision,
+            installationId=self.installationId,
+            blocks=blocks,
+            links=links,
+            outputs=[o.model_dump() for o in self.outputs],
+        )
 
     def select(self, players=(), groups=(), *, intersection=False):
         """Resolve the group filter once, then include explicit player IDs."""

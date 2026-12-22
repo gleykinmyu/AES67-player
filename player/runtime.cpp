@@ -48,16 +48,36 @@ struct Controller {
   void swap(Program *p) {
     auto previous = rt.program;
     p->mapping.fill(-1);
-    for (int i = 0; i < p->blocks.size(); ++i)
+    for (int i = 0; i < p->blocks.size(); ++i) {
+      auto &a = p->blocks[i];
+      a.remap.clear();
+      if (p->installation != previous->installation)
+        continue;
       for (int j = 0; j < rt.program->blocks.size(); ++j) {
-        auto &a = p->blocks[i];
         auto &b = rt.program->blocks[j];
-        if (a.id == b.id && a.speech == b.speech &&
-            std::equal(a.tracks.begin(), a.tracks.end(), b.tracks.begin(),
-                       b.tracks.end(),
-                       [](auto &x, auto &y) { return x.id == y.id; }))
-          p->mapping[i] = j;
+        if (a.id != b.id || a.speech != b.speech)
+          continue;
+        if (a.playerId) {
+          // Precompute index changes here, never search or allocate in
+          // render().
+          std::map<int, int> byId;
+          for (int k = 0; k < a.tracks.size(); ++k)
+            byId[a.tracks[k].id] = k;
+          for (auto &prior : b.tracks) {
+            if (!byId.contains(prior.id))
+              break;
+            a.remap.push_back(byId.at(prior.id));
+          }
+          if (a.remap.size() != b.tracks.size())
+            continue;
+        } else if (!std::equal(a.tracks.begin(), a.tracks.end(),
+                               b.tracks.begin(), b.tracks.end(),
+                               [](auto &x, auto &y) { return x.id == y.id; }))
+          continue;
+        p->mapping[i] = j;
+        break;
       }
+    }
     rt.nextProgram.store(p);
     for (;;) {
       drain();
@@ -68,9 +88,14 @@ struct Controller {
           if (!v.pinned)
             continue;
           int j = p->mapping[i];
-          next[i] = pins[j].get() == v.pinned
-                        ? pins[j]
-                        : previous->blocks[j].tracks[v.track].source;
+          if (pins[j].get() == v.pinned)
+            next[i] = pins[j];
+          else
+            for (auto &track : previous->blocks[j].tracks)
+              if (track.source.get() == v.pinned) {
+                next[i] = track.source;
+                break;
+              }
         }
         pins = std::move(next);
         return;
@@ -82,25 +107,43 @@ struct Controller {
   bool checkpointError = false;
   bool bootPending = true;
   Clock::time_point nextCheck{};
-  void savePlayback() {
+  Clock::time_point nextPosition{};
+  void savePlayback(bool stopped = false) {
     if (current.revision != active->revision || !current.revision)
       return;
-    J playing = J::array(), levels = J::array();
+    J playing = J::array(), levels = J::array(), positions = J::object();
     for (int i = 0; i < active->blocks.size(); ++i) {
       auto &v = current.voices[i];
-      if (!active->blocks[i].speech && v.playing && !v.paused)
-        playing.push_back(active->blocks[i].id);
+      auto &b = active->blocks[i];
+      if (!stopped && !b.speech && v.playing && !v.paused) {
+        playing.push_back(b.id);
+        if (b.playerId && config.at("blocks").at(b.id).value(
+                              "startup", "stop") == "restore") {
+          auto &t = b.tracks[v.track];
+          positions[b.id] = {{"track", t.id}, {"frame", v.pinned ? 0 : v.pos}};
+          if (Clock::now() < nextPosition && saved.contains("positions") &&
+              saved.at("positions").contains(b.id) &&
+              saved.at("positions").at(b.id).at("track") == t.id)
+            positions[b.id] = saved.at("positions").at(b.id);
+        }
+      }
     }
     for (auto &l : current.levels)
       levels.push_back({l.gain, l.mute});
     J doc = {{"revision", current.revision},
              {"playing", playing},
              {"levels", levels}};
+    if (!active->installation.empty()) {
+      doc["positions"] = positions;
+      doc["installationId"] = active->installation;
+    }
     if (saved == doc)
       return;
     stage(doc, "playback.tmp");
     fs::rename("playback.tmp", "playback");
     saved = doc;
+    if (!positions.empty() && Clock::now() >= nextPosition)
+      nextPosition = Clock::now() + 10s;
   }
   void tick() {
     drain();
@@ -125,17 +168,41 @@ struct Controller {
                              b.id) != saved["playing"].end();
         if (policy == "always" ||
             (was && (policy == "restore" || policy == "random"))) {
-          if (!current.voices[i].playing)
-            handle({{"op", "command"},
-                    {"revision", active->revision},
-                    {"action", policy == "random" ? "random" : "play"},
-                    {"block", b.id}});
+          if (current.voices[i].playing)
+            continue;
+          J order = {{"op", "command"},
+                     {"revision", active->revision},
+                     {"action", policy == "random" ? "random" : "play"}};
+          if (b.playerId) {
+            order["player"] = b.playerId;
+            if (policy == "restore" && saved.contains("positions") &&
+                saved.at("positions").contains(b.id)) {
+              auto &point = saved.at("positions").at(b.id);
+              for (auto &t : b.tracks)
+                if (point.contains("track") && point.at("track") == t.id &&
+                    point.contains("frame") &&
+                    point.at("frame").is_number_unsigned() &&
+                    point.at("frame") < t.length) {
+                  order["action"] = "seek";
+                  order["track"] = t.id;
+                  order["position"] = point.at("frame");
+                  break;
+                }
+            }
+          } else
+            order["block"] = b.id;
+          try {
+            handle(order);
+          } catch (const std::exception &) {
+            checkpointError = true;
+          }
         }
       }
       return;
     }
     try {
-      savePlayback();
+      if (!rt.emergency.load())
+        savePlayback();
       checkpointError = false;
     } catch (...) {
       checkpointError = true;
@@ -190,6 +257,7 @@ struct Controller {
       if (fs::exists("playback")) {
         auto snapshot = readConfig("playback");
         if (snapshot.at("revision") == active->revision &&
+            snapshot.value("installationId", "") == active->installation &&
             snapshot.at("levels").size() == 72) {
           saved = snapshot;
           for (int i = 0; i < 72; ++i) {
@@ -229,7 +297,10 @@ struct Controller {
       auto &b = active->blocks[i];
       auto v = current.voices[i];
       if (b.tracks.empty()) {
-        blocks[b.id] = {{"status", "error"}, {"gainDb", 0}, {"mute", true}};
+        blocks[b.id] = {
+            {"status", b.playerId && b.signature == "[]" ? "empty" : "error"},
+            {"gainDb", 0},
+            {"mute", true}};
         continue;
       }
       auto &t = b.tracks.at(v.track);
@@ -266,17 +337,33 @@ struct Controller {
                            "started",     "finished", "stopped",
                            "interrupted", "failed",   "cancelled"};
     for (auto &e : history)
-      if (e.seq > since)
+      if (e.seq > since) {
         events.push_back({{"seq", e.seq},
                           {"frame", e.frame},
                           {"commandId", e.id},
                           {"slot", e.slot},
                           {"track", e.track},
                           {"type", types[e.type]}});
+        if (!active->installation.empty() && e.slot >= 0 &&
+            e.slot < active->blocks.size()) {
+          auto &b = active->blocks[e.slot];
+          events.back()["player"] = b.playerId;
+          if (e.track >= 0 && e.track < b.tracks.size())
+            events.back()["track"] = b.tracks[e.track].id;
+        }
+      }
+    bool v2 = !active->installation.empty();
+    if (v2)
+      for (auto &b : active->blocks) {
+        auto &entry = blocks[b.id];
+        entry["id"] = b.playerId;
+        entry["role"] = b.speech ? "messages" : "music";
+        entry["mode"] = b.single ? "single" : "playlist";
+      }
     return {{"engine", std::to_string(instance)},
             {"revision", current.revision},
             {"frame", current.frame},
-            {"blocks", blocks},
+            {v2 ? "players" : "blocks", blocks},
             {"outputs", outputs},
             {"seq", current.seq},
             {"events", events},
@@ -302,6 +389,15 @@ struct Controller {
     if (op == "stopAll") {
       rt.emergency = true;
       bootPending = false;
+      if (!active->installation.empty()) {
+        // Publish the stop first; checkpoint I/O belongs to the control thread.
+        try {
+          savePlayback(true);
+          nextCheck = Clock::now() + 500ms;
+        } catch (...) {
+          checkpointError = true;
+        }
+      }
       return {{"status", "accepted"}};
     }
     require(!diagnostic, "DIAGNOSTIC");
@@ -378,25 +474,55 @@ struct Controller {
       if (action != Stop && action != Pause && action != Gain && action != Mute)
         require(locked() && healthy, "TRANSPORT");
       Command cmd{0, action};
+      bool v2 = !active->installation.empty();
+      require(j.count("output") + j.count("player") + j.count("block") == 1 &&
+                  !j.contains("group") && (!v2 || !j.contains("message")) &&
+                  (!j.contains("track") ||
+                   (v2 && j.contains("player") &&
+                    (action == Play || action == Restart || action == Seek))),
+              "TARGET");
       if (j.contains("output")) {
+        require(j.at("output").is_number_unsigned() && j.at("output") <= 8);
         int o = j.at("output");
         require(o >= 1 && o <= 8 && (action == Gain || action == Mute));
         cmd.slot = 63 + o;
       } else {
+        if (v2)
+          require(j.contains("player") && j.at("player").is_number_integer() &&
+                      j.at("player") > 0 && j.at("player") <= 65535,
+                  "PLAYER");
+        else
+          require(j.contains("block"), "BLOCK");
         auto &blocks = active->blocks;
         auto it = std::find_if(blocks.begin(), blocks.end(), [&](auto &b) {
-          return b.id == j.at("block").get<std::string>();
+          return v2 ? b.playerId == j.at("player")
+                    : b.id == j.at("block").get<std::string>();
         });
-        require(it != blocks.end(), "BLOCK");
+        require(it != blocks.end(), v2 ? "PLAYER" : "BLOCK");
         require(!it->tracks.empty(), "UNAVAILABLE");
         cmd.slot = it - blocks.begin();
-        if (it->speech && action == Play) {
+        if (v2 && j.contains("track")) {
+          auto &id = j.at("track");
+          require(id.is_number_integer() && id > 0 && id <= 65535, "TRACK");
+          auto t = std::find_if(it->tracks.begin(), it->tracks.end(),
+                                [&](auto &a) { return a.id == id; });
+          require(t != it->tracks.end(), "TRACK");
+          cmd.targeted = true;
+          cmd.track = t - it->tracks.begin();
+          if (action == Seek) {
+            auto &pos = j.at("position");
+            require(pos.is_number_unsigned() && pos < t->length, "POSITION");
+            cmd.position = pos.get<uint64_t>();
+          }
+        } else if (!v2 && it->speech && action == Play) {
           auto t =
               std::find_if(it->tracks.begin(), it->tracks.end(),
                            [&](auto &a) { return a.id == j.at("message"); });
           require(t != it->tracks.end(), "MESSAGE_NOT_ASSIGNED");
           cmd.track = t - it->tracks.begin();
         } else if (action == Random || action == Shuffle || action == Seek) {
+          if (action == Seek)
+            require(j.at("position").is_number_unsigned(), "POSITION");
           uint64_t total = 0;
           for (auto &t : it->tracks)
             total += t.length;
@@ -417,6 +543,9 @@ struct Controller {
     };
     Task task{};
     if (j.contains("batch")) {
+      require(!j.contains("action") && !j.contains("player") &&
+                  !j.contains("block") && !j.contains("output"),
+              "BATCH");
       auto &items = j.at("batch");
       require(items.is_array() && items.size() && items.size() <= 16, "BATCH");
       Batch batch;

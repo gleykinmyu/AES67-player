@@ -4,7 +4,7 @@ from player.ipc import call, Error
 
 
 @pytest.fixture
-def player(tmp_path, monkeypatch):
+def player(tmp_path, monkeypatch, request):
     binary = Path(
         os.environ.get(
             "RUNTIME", "state/build/runtime" + (".exe" if os.name == "nt" else "")
@@ -37,9 +37,13 @@ def player(tmp_path, monkeypatch):
     children = []
 
     def start():
-        p = subprocess.Popen([str(binary), "file:test.raw"], cwd=tmp_path)
+        sink = getattr(request, "param", "file:test.raw")
+        assert sink in ("null", "file:test.raw")
+        p = subprocess.Popen([str(binary), sink], cwd=tmp_path)
         children.append(p)
         for _ in range(200):
+            if p.poll() is not None:
+                raise AssertionError(f"Runtime exited at startup: {p.returncode}")
             try:
                 call("status")
                 return p

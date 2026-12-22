@@ -11,6 +11,9 @@ struct Track {
 };
 struct Block {
   std::string id, signature;
+  int playerId = 0;
+  bool single = false;
+  std::vector<int> remap;
   bool speech = false, loop = false;
   int in = 480, out = 4800, wait = 0;
   std::vector<Track> tracks;
@@ -30,6 +33,7 @@ struct Level {
   float ceiling = .89125094f;
 };
 struct Program {
+  std::string installation;
   std::vector<Block> blocks;
   std::vector<Link> links;
   std::array<Level, 8> outputs;
@@ -55,6 +59,7 @@ struct Command {
   int track = 0;
   uint64_t position = 0;
   float level = 1;
+  bool targeted = false;
 };
 struct Generator {
   int channel = -1, kind = 0, hz = 400, frames = 0;
@@ -161,6 +166,14 @@ struct Runtime {
         v = {};
       } else if (skipped && !v.paused && !v.changing) {
         uint64_t offset = v.pos + skipped;
+        if (b.single) {
+          if (offset >= (v.pinned ? v.length : b.tracks[v.track].length)) {
+            emit(Finished, v.id, i, v.track);
+            v = {};
+          } else
+            v.pos = offset;
+          continue;
+        }
         uint64_t total = 0;
         for (auto &t : b.tracks)
           total += t.length;
@@ -221,8 +234,16 @@ struct Runtime {
           mapping[i] = j;
           state.voices[i] = old[j];
           auto &v = state.voices[i];
+          if (v.changing)
+            v.next.slot = i;
+          int priorTrack = v.track;
+          if (v.playing && !b.remap.empty()) {
+            v.track = b.remap[priorTrack];
+            if (v.changing)
+              v.next.track = b.remap[v.next.track];
+          }
           if (v.playing && !v.pinned) {
-            const auto &track = a.tracks[v.track];
+            const auto &track = a.tracks[priorTrack];
             if (track.source.get() != b.tracks[v.track].source.get()) {
               v.pinned = track.source.get();
               v.length = track.length;
@@ -370,7 +391,8 @@ struct Runtime {
     if ((cmd.op == Pause && (!v.playing || v.paused)) ||
         (cmd.op == Resume && !v.paused) || (cmd.op == Stop && !v.playing) ||
         ((cmd.op == Play || cmd.op == Random) && v.playing && !v.paused &&
-         (!b.speech || (v.changing ? v.next.track : v.track) == cmd.track))) {
+         (!(cmd.targeted || (b.speech && !b.playerId)) ||
+          (v.changing ? v.next.track : v.track) == cmd.track))) {
       emit(Ignored, t.id, i);
       return;
     }
@@ -451,10 +473,12 @@ struct Runtime {
             v.pos = length - 1;
           continue;
         }
-        if (!b.speech && (v.track + 1 < b.tracks.size() || b.loop)) {
+        if (!b.single && (v.track + 1 < b.tracks.size() || b.loop)) {
           v.track = (v.track + 1) % b.tracks.size();
           v.pinned = nullptr;
           v.pos = 0;
+          if (b.playerId)
+            v.started = false;
         } else {
           emit(Finished, v.id, i, v.track);
           v = {};

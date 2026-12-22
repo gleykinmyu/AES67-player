@@ -32,9 +32,15 @@ inline int timing(const J &j, const char *key, int fallback) {
 inline std::unique_ptr<Program>
 prepare(const J &j, const Program *existing = nullptr, bool partial = false) {
   auto p = std::make_unique<Program>();
-  require(j.at("schemaVersion") == 1 && j.at("blocks").is_object() &&
+  bool v2 = j.at("schemaVersion") == 2;
+  require((v2 || j.at("schemaVersion") == 1) && j.at("blocks").is_object() &&
           j.at("links").is_array() && j.at("blocks").size() <= 64 &&
           j.at("links").size() <= 256);
+  if (v2) {
+    p->installation = j.at("installationId").get<std::string>();
+    require(!p->installation.empty() && p->installation.size() <= 40);
+  }
+  require(j.at("revision").is_number_unsigned());
   p->revision = j.at("revision").get<uint64_t>();
   require(p->revision > 0);
   size_t remaining = 256 * 1024 * 1024 / 4;
@@ -43,12 +49,27 @@ prepare(const J &j, const Program *existing = nullptr, bool partial = false) {
   std::map<std::string, int> ids;
   for (auto &[key, d] : j.at("blocks").items()) {
     require(!key.empty() && key.size() <= 96 && d.at("tracks").is_array() &&
-            !d.at("tracks").empty());
+            (v2 || !d.at("tracks").empty()));
     Block b;
     b.id = key;
     ids[key] = p->blocks.size();
     b.speech = d.at("kind") == "messages";
     require(b.speech || d.at("kind") == "music");
+    b.single = b.speech;
+    if (v2) {
+      require(key.size() <= 5 && key.front() != '0' &&
+                  key.find_first_not_of("0123456789") == std::string::npos,
+              "PLAYER");
+      b.playerId = std::stoi(key);
+      require(b.playerId <= 65535, "PLAYER");
+      require(d.at("mode") == "playlist" || d.at("mode") == "single");
+      b.single = d.at("mode") == "single";
+      auto startup = d.value("startup", "stop");
+      require(startup == "stop" ||
+              (!b.speech && (startup == "restore" || startup == "always" ||
+                             startup == "random")));
+      require(d.at("tracks").size() <= 4096);
+    }
     b.loop = d.value("loop", false);
     b.gain = db(d.value("gainDb", 0.));
     b.mute = d.value("mute", false);
@@ -74,6 +95,8 @@ prepare(const J &j, const Program *existing = nullptr, bool partial = false) {
       auto storage = a.value("storage", "media");
       require(storage == "media" || storage == "ram" || storage == "usb");
       auto path = storage + "/" + file;
+      require(a.at("id").is_number_integer() && a.at("id") > 0 &&
+              a.at("id") <= 65535);
       int id = a.at("id");
       require(id > 0 && id <= 65535 && seen.insert(id).second);
       auto available = remaining;
@@ -161,6 +184,8 @@ prepare(const J &j, const Program *existing = nullptr, bool partial = false) {
       auto add = [&](int s) {
         auto &b = p->blocks[s];
         require(b.speech);
+        if (b.tracks.empty())
+          return;
         r.triggers |= uint64_t(1) << s;
         if (a.value("before", true))
           b.wait = std::max(b.wait, r.attack);
