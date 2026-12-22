@@ -85,6 +85,9 @@ prepare(const J &j, const Program *existing = nullptr, bool partial = false) {
           break;
         }
     std::set<int> seen;
+    std::shared_ptr<StreamCatalog> catalog;
+    std::shared_ptr<Stream> lane;
+    std::map<std::string, std::shared_ptr<Source>> entries;
     for (auto &a : d.at("tracks")) {
       std::string file = a.at("file"), mode = a.value("mode", "mix");
       require(file.size() == 64 && file.find_first_not_of("0123456789abcdef") ==
@@ -113,20 +116,36 @@ prepare(const J &j, const Program *existing = nullptr, bool partial = false) {
           auto &prior = same->tracks[b.tracks.size()];
           length = prior.length;
           source = prior.source;
-          if (a.value("stream", false))
-            require(++streams <= 32, "STREAM_LIMIT");
-          else if (!cache.contains(path + mode)) {
+          if (a.value("stream", false)) {
+            if (entries.empty())
+              require(++streams <= 32, "STREAM_LIMIT");
+            if (entries.emplace(path + mode, source).second) {
+              require(source->samples.size() <= remaining, "CACHE_LIMIT");
+              remaining -= source->samples.size();
+            }
+          } else if (!cache.contains(path + mode)) {
             require(length <= remaining, "CACHE_LIMIT");
             remaining -= length;
             cache[path + mode] = source;
           }
         } else if (a.value("stream", false)) {
-          require(++streams <= 32, "STREAM_LIMIT");
-          auto stream = std::make_shared<Stream>(path, mode);
-          require(!stream->samples.empty(), "DECODE");
           length = a.at("frames");
           require(length && length <= uint64_t(48000) * 86400 * 30, "DURATION");
-          source = stream;
+          if (entries.contains(path + mode))
+            source = entries.at(path + mode);
+          else {
+            if (!lane) {
+              require(++streams <= 32, "STREAM_LIMIT");
+              catalog = std::make_shared<StreamCatalog>(d.at("tracks").size());
+            }
+            auto item = std::make_shared<PlaylistStream>(
+                catalog, lane, b.tracks.size(), path, mode);
+            require(!item->samples.empty(), "DECODE");
+            require(item->samples.size() <= remaining, "CACHE_LIMIT");
+            remaining -= item->samples.size();
+            lane = item->stream;
+            source = entries[path + mode] = item;
+          }
         } else {
           auto &cached = cache[path + mode];
           if (!cached) {

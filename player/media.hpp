@@ -54,4 +54,21 @@ struct Stream : Source {
   void cancel();
   ~Stream() { cancel(); }
 };
+// One sequential reader per player. Each entry owns its short attack cache.
+// The worker captures the catalog, never a pointer into a retired graph.
+struct StreamCatalog {
+  struct Item { std::string path, mode; };
+  std::vector<Item> entries;
+  std::atomic<size_t> selected = 0;
+  explicit StreamCatalog(size_t count) : entries(count) {}
+};
+struct PlaylistStream : Source {
+  std::shared_ptr<StreamCatalog> catalog;
+  std::shared_ptr<Stream> stream;
+  size_t index;
+  PlaylistStream(std::shared_ptr<StreamCatalog>, std::shared_ptr<Stream>,
+                 size_t, const std::string &, const std::string &);
+  bool read(uint64_t i, float &v) override;
+  uint64_t buffered(uint64_t i) const override;
+};
 } // namespace player

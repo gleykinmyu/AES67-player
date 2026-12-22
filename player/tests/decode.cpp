@@ -1,8 +1,18 @@
 #include "media.hpp"
 #include <cassert>
 #include <iostream>
+#include <fstream>
 int main(int argc, char **argv) {
-  if (argc == 3 && std::string_view(argv[2]) == "long") {
+  if (argc >= 3 && std::string_view(argv[2]) == "long") {
+    float reference[120];
+    if (argc == 4) {
+      std::ifstream file(argv[3]);
+      for (auto &value : reference)
+        assert(file >> value);
+    } else {
+      for (int i = 0; i < 120; ++i)
+        reference[i] = (i + 1) / 256.f;
+    }
     player::Stream stream(argv[1], "mix");
     for (int minute : {0, 110, 1, 119, 60, 0}) {
       auto start = std::chrono::steady_clock::now();
@@ -13,7 +23,8 @@ int main(int argc, char **argv) {
       }
       std::cerr << minute << ' ' << stream.w->decoded << std::endl;
       assert(stream.w->decoded < 20 * 48000);
-      assert(std::abs(x - (minute + 1) / 256.f) < .0001f);
+      std::cerr << x << ' ' << reference[minute] << std::endl;
+      assert(std::abs(x - reference[minute]) < .0001f);
     }
     return 0;
   }

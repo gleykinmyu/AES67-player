@@ -329,7 +329,7 @@ def test_stop_busy_ipc(player, tmp_path):
 
     apply(installation(tmp_path))
     command(11)
-    wait_for(lambda ps: ps["11"]["position"] > .1)
+    wait_for(lambda ps: ps["11"]["position"] > 0.1)
     if os.name == "nt":
         busy = socket.create_connection(("127.0.0.1", int(os.environ["PLAYER_PORT"])))
     else:
@@ -337,10 +337,29 @@ def test_stop_busy_ipc(player, tmp_path):
         busy.connect(str(tmp_path / "runtime.sock"))
     with busy:
         busy.sendall(b"{")
-        time.sleep(.05)
+        time.sleep(0.05)
         start = time.monotonic()
         reply = call("stopAll")
         elapsed = time.monotonic() - start
-        assert elapsed <= .1
+        assert elapsed <= 0.1
         assert reply["status"] == "accepted"
     wait_for(lambda ps: ps["11"]["status"] == "stopped")
+
+
+def test_stream_playlist(player, tmp_path):
+    doc = installation(tmp_path)
+    one = doc.players[0].tracks[0]
+    doc.players[0].tracks = [
+        one.model_copy(update={"id": i, "stream": True}) for i in range(1, 101)
+    ]
+    doc.players[0].tracks[0].file = tone(tmp_path, 1, -2048, 12000)["file"]
+    call(
+        "apply",
+        config=doc.program(
+            1, lambda file, *_: {"frames": 144000 if file == one.file else 12000}
+        ),
+    )
+    command(11, track=100)
+    wait_for(lambda ps: ps["11"]["track"] == 100 and ps["11"]["position"] > 0.65)
+    command(11, "seek", track=2, position=72000)
+    wait_for(lambda ps: ps["11"]["track"] == 2 and ps["11"]["position"] > 1.55)

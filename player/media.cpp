@@ -164,8 +164,12 @@ void decode(const std::string &path, const std::string &mode,
                     " -ar 48000 -f f32le -";
 
   cmd.insert(cmd.find(" -ar"), "\"");
-  if (start)
-    cmd.insert(cmd.find(" -i "), " -ss " + std::to_string(start / 48000.0));
+  if (start) {
+    auto preroll = std::min<uint64_t>(48000, start);
+    cmd.insert(cmd.find(" -i "), " -ss " + std::to_string((start - preroll) / 48000.0));
+    cmd.insert(cmd.find("\" -ar"), ",aresample=48000,atrim=start_sample=" +
+                                    std::to_string(preroll));
+  }
   auto pipe = _popen(cmd.c_str(), "rb");
   if (!pipe)
     throw std::runtime_error("FFMPEG");
@@ -278,10 +282,8 @@ void Stream::Worker::pump(
         }
         return !stop.load();
       });
-      if (!ready) {
+      if (!ready)
         ready = true;
-        return;
-      }
       if (stop)
         return;
       if (epoch != version || !flush())
@@ -314,5 +316,56 @@ bool Stream::read(uint64_t i, float &v) {
       break;
   }
   return false;
+}
+PlaylistStream::PlaylistStream(std::shared_ptr<StreamCatalog> files,
+                               std::shared_ptr<Stream> lane, size_t slot,
+                               const std::string &file, const std::string &mode)
+    : catalog(files), stream(lane), index(slot) {
+  files->entries[index] = {file, mode};
+  if (!stream) {
+    files->selected = index;
+    stream = std::make_shared<Stream>(
+        [files](uint64_t start, const SampleSink &sink) {
+          auto &entry = files->entries[files->selected.load()];
+          decode(entry.path, entry.mode, sink, start);
+        }, 5s);
+    samples = std::move(stream->samples);
+  } else {
+    // Bound preparation even if a removable device disappears.
+    Stream prefix([file, mode](const SampleSink &sink) {
+      int left = 24000;
+      decode(file, mode, [&](const float *p, int n) {
+        int take = std::min(left, n);
+        left -= take;
+        return sink(p, take) && left > 0;
+      });
+    }, 5s);
+    samples = std::move(prefix.samples);
+  }
+}
+bool PlaylistStream::read(uint64_t i, float &v) {
+  if (catalog->selected.load() != index) {
+    catalog->selected = index;
+    stream->w->requested = i;
+    stream->w->available = 0;
+    stream->w->eof = false;
+    ++stream->w->epoch;
+  }
+  if (i < samples.size()) {
+    if (i < stream->w->requested) {
+      stream->w->requested = i;
+      stream->w->available = 0;
+      stream->w->eof = false;
+      ++stream->w->epoch;
+    }
+    return Source::read(i, v);
+  }
+  return stream->read(i, v);
+}
+uint64_t PlaylistStream::buffered(uint64_t i) const {
+  auto prefix = i < samples.size() ? samples.size() - i : 0;
+  if (catalog->selected.load() != index)
+    return prefix;
+  return std::max<uint64_t>(prefix, stream->buffered(i));
 }
 } // namespace player
