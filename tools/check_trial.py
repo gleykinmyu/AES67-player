@@ -1,0 +1,96 @@
+"""Read-only second opinion for stage 6 music logs. No device or network access."""
+import argparse
+import json
+from pathlib import Path
+
+COUNTERS = ("xruns", "drops", "gaps", "timestamps", "streamChanges",
+            "masterChanges", "continuousErrors", "captureDrops", "failedSamples")
+
+
+def check(lines, hours):
+    first = prev = None
+    bad, review = set(), set()
+    for number, line in enumerate(lines, 1):
+        if not line.endswith("\n"):
+            review.add("partial last line")
+            break
+        try:
+            row = json.loads(line)
+            if not isinstance(row, dict):
+                raise ValueError
+            for k in (*COUNTERS, "elapsed", "samples", "packets", "frame", "wraps", "time"):
+                if type(row.get(k)) is not int or row[k] < 0:
+                    review.add(f"invalid {k}")
+            if any(type(row.get(k)) is not int for k in
+                   ("elapsed", "samples", "packets", "frame", "wraps", "time")):
+                if row.get("failedSamples") or row.get("errors"):
+                    bad.add("monitor failure")
+                continue
+        except ValueError:
+            review.add(f"malformed line {number}")
+            continue
+        if any(row.get(k) for k in COUNTERS) or row.get("errors") or row.get("passed") is False:
+            bad.add("monitor failure or nonzero counters")
+        for k in ("locked", "ready", "rtp", "programActive", "signal"):
+            if row.get(k) is False:
+                bad.add(k)
+            elif row.get(k) is not True:
+                review.add(f"unknown {k}")
+        if row.get("programErrors"):
+            bad.add("program")
+        if not first:
+            first = row
+            if number != 1 or row["elapsed"] or row["samples"] != 1:
+                review.add("missing start")
+        if prev:
+            dt = row["elapsed"] - prev["elapsed"]
+            if prev.get("complete") or dt <= 0 or dt > 85:
+                review.add("log interval")
+            if abs(row["time"] - prev["time"] - dt) > 3:
+                review.add("clock discontinuity")
+            if row["wraps"] < prev["wraps"] or row["samples"] <= prev["samples"]:
+                bad.add("counter reset")
+            for k, hz in (("frame", 48000), ("packets", 1000)):
+                delta = row[k] - prev[k]
+                if delta <= 0:
+                    bad.add(k + " stalled")
+                # Integer seconds and asynchronous observer snapshots.
+                if abs(delta / hz - dt) > 4:
+                    review.add(k + " interval rate")
+        prev = row
+    summary = {}
+    if prev:
+        sec = prev["elapsed"]
+        packets = prev["packets"] - first["packets"]
+        wraps = prev["wraps"] - first["wraps"]
+        low, remainder = divmod(packets * 48, 2**32)
+        if wraps not in (low, low + bool(remainder)):
+            bad.add("timestamp wraps inconsistent with packet count")
+        if sec >= 60:
+            for k, hz in (("frame", 48000), ("packets", 1000)):
+                delta = prev[k] - first[k]
+                if abs(delta / hz - sec) > 4 + sec * 0.001:
+                    bad.add(k + " aggregate rate")
+        if prev.get("complete") is not True or prev.get("passed") is not True:
+            review.add("no successful final record")
+        if not hours * 3600 <= sec <= hours * 3600 + 15:
+            review.add("duration")
+        if not 0.95 * sec / 10 <= prev["samples"] <= sec / 10 + 2:
+            review.add("sample count")
+        summary.update(elapsed=sec, packetsDelta=packets, wrapsDelta=wraps,
+                       lastUnix=prev["time"], samples=prev["samples"])
+    else:
+        review.add("no usable records")
+    return dict(summary, result="FAIL" if bad else "REVIEW" if review else "PASS",
+                failures=sorted(bad), review=sorted(review))
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("log", type=Path)
+    p.add_argument("hours", type=int, choices=(24, 72))
+    args = p.parse_args()
+    with args.log.open(encoding="utf-8-sig") as source:
+        result = check(source, args.hours)
+    print(json.dumps(result, indent=2))
+    raise SystemExit({"PASS": 0, "FAIL": 1, "REVIEW": 2}[result["result"]])
