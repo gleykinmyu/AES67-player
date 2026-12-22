@@ -1750,6 +1750,7 @@ function messages() {
     preview = mid
     await audio.play()
   }
+  const stopPlayer = tool('stop', 'Остановить плеер', () => command(target, 'stop'))
   const center = card(
     line(badge('#' + m.id), title(m.name)),
     transport,
@@ -1758,7 +1759,7 @@ function messages() {
       tool('play', 'Запустить сообщение в эфире', play, 'primary'),
       tool('pause', 'Пауза в эфире', () => command(target, 'pause')),
       btn('Продолжить', () => command(target, 'resume')),
-      tool('stop', 'Остановить плеер', () => command(target, 'stop')),
+      stopPlayer,
     ),
     bar,
   )
@@ -1808,7 +1809,11 @@ function messages() {
   if (perPlayer)
     controls
       .querySelectorAll('button')
-      .forEach((b) => (b.disabled = !current || changed()))
+      .forEach((b) => {
+        b.disabled = b === stopPlayer
+          ? !active.players.some((p) => p.id === target)
+          : !current || changed()
+      })
   const ports = doc.routes.filter((r) => r.player === target && !r.mute)
   center.append(
     line(

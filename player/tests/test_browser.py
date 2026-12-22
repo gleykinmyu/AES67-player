@@ -814,3 +814,24 @@ def exercise_console(page, click, expect, artifacts, errors):
     expect(ch.locator(".gain button")).to_have_text(expected)
     expect(page.locator("#save")).to_be_enabled()
     assert not errors, errors
+    click("Сообщения")
+    sent = []
+    page.on("request", lambda req: sent.append(req.url) if "/api/v2/command" in req.url else None)
+    page.evaluate("""() => {
+        window.previewStarts = []
+        const play = HTMLMediaElement.prototype.play
+        HTMLMediaElement.prototype.play = function() {
+            previewStarts.push(this.currentTime)
+            return play.call(this)
+        }
+    }""")
+    click("Первый звонок")
+    click("Прослушать в браузере")
+    page.wait_for_timeout(350)
+    click("Пауза")
+    click("Второй звонок")
+    click("Прослушать в браузере")
+    assert page.evaluate("previewStarts") == [0, 0]
+    assert sent == []
+    click("Плеер")
+    expect(page.get_by_role("button", name="Остановить плеер", exact=True)).to_be_enabled()
