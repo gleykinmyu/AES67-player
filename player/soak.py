@@ -8,7 +8,24 @@ import time
 from player.ipc import call, Error
 
 
-def sample():
+def program_metrics(state, player, outputs):
+    voice = state["players"][str(player)]
+    playing = voice["status"] == "playing" and not voice["mute"]
+    signal = any(state["outputs"][n - 1]["post"]["peak"] > 0 for n in outputs)
+    timing = state["timing"]
+    errors = []
+    if not playing:
+        errors.append("program")
+    if not signal:
+        errors.append("noSignal")
+    if timing["lost"]:
+        errors.append("timingLost")
+    if timing["renderUs"]["max"] > 5000:
+        errors.append("render")
+    return dict(programActive=playing, signal=signal, programErrors=errors)
+
+
+def sample(player=None, outputs=()):
     s = call("status")
     m = json.loads(Path("/run/player-telemetry/status.json").read_bytes())
     return dict(
@@ -30,6 +47,7 @@ def sample():
         wraps=m["timestampWraps"],
         streamChanges=m["streamChanges"],
         masterChanges=m["gmChanges"],
+        **(program_metrics(s, player, outputs) if player is not None else {}),
     )
 
 
@@ -63,10 +81,11 @@ def problems(prev, cur):
     for key in ("continuousErrors", "captureDrops"):
         if cur.get(key) != (prev.get(key) if prev else 0) and (prev or cur.get(key)):
             errors.append(key)
+    errors.extend(cur.get("programErrors", []))
     return errors
 
 
-def run(log, seconds):
+def run(log, seconds, *, player=None, outputs=()):
     start = time.monotonic()
     prev = None
     count = failures = 0
@@ -76,14 +95,14 @@ def run(log, seconds):
         elapsed = int(time.monotonic() - start)
         count += 1
         try:
-            cur = sample()
+            cur = sample() if player is None else sample(player, outputs)
             errors = problems(prev, cur)
             coverage &= bool(cur["observer"]) and all(
                 type(cur.get(k)) is int and cur[k] >= 0
                 for k in ("captureDrops", "continuousErrors")
             )
             prev = cur
-        except (Error, KeyError, TypeError, OSError, ValueError):
+        except (Error, KeyError, IndexError, TypeError, OSError, ValueError):
             errors = ["unavailable"]
             cur = {}
         failures += bool(errors)
@@ -117,8 +136,16 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("output", type=Path)
     parser.add_argument("--seconds", type=int, default=72 * 3600)
+    parser.add_argument("--player", type=int)
+    parser.add_argument(
+        "--output-channel", type=int, choices=range(1, 9), action="append"
+    )
     args = parser.parse_args()
+    if (args.player is None) != (args.output_channel is None):
+        parser.error("specify both --player and --output-channel")
     if not 1 <= args.seconds <= 72 * 3600:
         parser.error("duration must be between 1 and 259200 seconds")
     with args.output.open("x", encoding="utf8") as log:
-        raise SystemExit(run(log, args.seconds))
+        raise SystemExit(
+            run(log, args.seconds, player=args.player, outputs=args.output_channel)
+        )

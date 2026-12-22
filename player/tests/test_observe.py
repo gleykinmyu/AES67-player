@@ -80,3 +80,23 @@ def test_unknown_coverage_is_not_success(monkeypatch):
         log = io.StringIO()
         assert soak.run(log, 0) == (2 if missing else 0)
         assert json.loads(log.getvalue())["passed"] is (None if missing else True)
+
+
+def test_music_coverage():
+    from player.soak import program_metrics
+
+    state = {
+        "players": {"7": {"status": "playing", "mute": False}},
+        "outputs": [{"post": {"peak": 0.0}}, {"post": {"peak": 0.3}}],
+        "timing": {"lost": 0, "renderUs": {"max": 5000}},
+    }
+    assert program_metrics(state, 7, (2,))["programErrors"] == []
+    assert program_metrics(state, 7, (1,))["programErrors"] == ["noSignal"]
+    state["players"]["7"]["status"] = "stopped"
+    state["timing"]["renderUs"]["max"] += 1
+    state["timing"]["lost"] = 1
+    assert program_metrics(state, 7, (2,))["programErrors"] == [
+        "program",
+        "timingLost",
+        "render",
+    ]
