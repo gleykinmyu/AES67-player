@@ -1,6 +1,7 @@
 """Loopback only. Run inside the isolated integration image."""
 
 import json
+import json
 import shutil
 import socket
 import subprocess
@@ -85,7 +86,30 @@ def test_multi(player, tmp_path):
         assert not any(n == 1 and "/player/2/" in path for n, path, _ in events)
         brokers[2].terminate()
         until(lambda: not bridges[2].online)
-        clients[0].publish(base + "group/1/cmd/play", "1").wait_for_publish(2)
+        topic = base + "group/1/cmd/play"
+        for _ in range(2):
+            clients[0].publish(
+                topic, '{"requestId":"group-start"}', qos=1
+            ).wait_for_publish(2)
+
+        def receipts():
+            return [
+                json.loads(payload)
+                for n, path, payload in events
+                if n == 0 and path.endswith("/event/accepted")
+            ]
+
+        until(lambda: len(receipts()) >= 2)
+        assert len({r["commandId"] for r in receipts()}) == 1
+        assert all(r["requestId"] == "group-start" for r in receipts())
+        until(
+            lambda: any(
+                n == 0
+                and path.endswith("/event/applied")
+                and json.loads(payload).get("requestId") == "group-start"
+                for n, path, payload in events
+            )
+        )
         until(
             lambda: all(
                 p["status"] == "playing" for p in service.state()["players"].values()
@@ -98,6 +122,30 @@ def test_multi(player, tmp_path):
             )
         )
         assert not any(n == 1 and "event/accepted" in path for n, path, _ in events)
+        bridge = bridges[0]
+        health = bridge.node + "/health"
+        original = bridge.refresh
+
+        def failed():
+            raise RuntimeError("state unavailable")
+
+        bridge.refresh = failed
+        until(
+            lambda: any(
+                n == 0 and path == health and p == b"error" for n, path, p in events
+            )
+        )
+        bridge.refresh = original
+        until(lambda: bridge.error is None)
+        retained = []
+        late = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, protocol=mqtt.MQTTv5)
+        late.on_connect = lambda c, *args: c.subscribe(health)
+        late.on_message = lambda c, u, m: retained.append((m.retain, m.payload))
+        late.connect("127.0.0.1", bridge.cfg.port)
+        clients.append(late)
+        late.loop_start()
+        until(lambda: bool(retained))
+        assert retained[0] == (True, b"ok")
         clients[1].publish("/devices/player_p1/controls/stop/on", "1")
         until(lambda: service.state()["players"]["1"]["status"] == "stopped")
         assert service.state()["players"]["2"]["status"] == "playing"
