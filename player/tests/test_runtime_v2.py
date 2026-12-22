@@ -293,3 +293,31 @@ def test_recovery(player, tmp_path):
     start()
     time.sleep(0.2)
     assert all(p["status"] == "stopped" for p in call("status")["players"].values())
+
+
+def test_remove_future_track(player, tmp_path):
+    doc = installation(tmp_path)
+    apply(doc)
+    command(11, track=31)
+    command(11, "gainDb", value=-9)
+    before = wait_for(lambda ps: ps["11"]["position"] > 0.05)["players"]["11"]
+    doc.players[0].tracks.pop()
+    apply(doc, 2)
+    after = call("status")["players"]["11"]
+    assert after["playbackId"] == before["playbackId"]
+    assert after["position"] >= before["position"]
+    assert after["gainDb"] == pytest.approx(-9, abs=0.01)
+
+
+def test_remove_current_track(player, tmp_path):
+    doc = installation(tmp_path)
+    apply(doc)
+    command(11, track=31)
+    before = wait_for(lambda ps: ps["11"]["position"] > 0.05)["players"]["11"]
+    doc.players[0].tracks.clear()
+    apply(doc, 2)
+    after = call("status")["players"]["11"]
+    assert after["playbackId"] == before["playbackId"]
+    assert after["track"] == 31 and after["pendingReplacement"]
+    command(11, "stop", revision=2)
+    wait_for(lambda ps: ps["11"]["status"] == "empty")

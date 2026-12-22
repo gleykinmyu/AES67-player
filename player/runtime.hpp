@@ -102,6 +102,7 @@ struct Voice {
   int missing = 0;
   // Control retains the playing version until the next track boundary.
   Source *pinned = nullptr;
+  int detachedId = 0;
   uint64_t length = 0;
   float gain = 1;
 };
@@ -184,7 +185,16 @@ struct Runtime {
           continue;
         }
         if (v.pinned) {
-          offset = offset - v.length + b.tracks[v.track].length;
+          offset -= v.length;
+          if (v.track < 0) {
+            if (b.tracks.empty()) {
+              emit(Finished, v.id, i);
+              v = {};
+              continue;
+            }
+            v.track = 0;
+          } else
+            offset += b.tracks[v.track].length;
           v.pinned = nullptr;
         }
         if (b.loop)
@@ -242,13 +252,24 @@ struct Runtime {
             v.next.slot = i;
           int priorTrack = v.track;
           if (v.playing && !b.remap.empty()) {
-            v.track = b.remap[priorTrack];
-            if (v.changing)
-              v.next.track = b.remap[v.next.track];
+            if (priorTrack >= 0) {
+              v.track = b.remap[priorTrack];
+              if (v.track < 0)
+                v.detachedId = a.tracks[priorTrack].id;
+            }
+            if (v.changing && v.next.op != Stop && v.next.op != Pause) {
+              int target = b.remap[v.next.track];
+              if (target < 0 || v.next.position >= b.tracks[target].length) {
+                emit(Cancelled, v.nextId, i);
+                v.changing = false;
+                v.fade.set(1, b.in);
+              } else
+                v.next.track = target;
+            }
           }
           if (v.playing && !v.pinned) {
             const auto &track = a.tracks[priorTrack];
-            if (track.source.get() != b.tracks[v.track].source.get()) {
+            if (v.track < 0 || track.source.get() != b.tracks[v.track].source.get()) {
               v.pinned = track.source.get();
               v.length = track.length;
               v.gain = track.gain;
@@ -334,8 +355,8 @@ struct Runtime {
         return false;
       slots |= mask;
       auto &b = program->blocks[cmd.slot];
-      if (cmd.track >= b.tracks.size() ||
-          cmd.position >= b.tracks[cmd.track].length)
+      if (cmd.op != Stop && cmd.op != Pause && cmd.op != Resume &&
+          (cmd.track >= b.tracks.size() || cmd.position >= b.tracks[cmd.track].length))
         return false;
       if (!state.voices[cmd.slot].playing &&
           (cmd.op == Play || cmd.op == Random || cmd.op == Restart ||
@@ -387,8 +408,9 @@ struct Runtime {
     }
     auto &v = state.voices[i];
     auto &b = program->blocks[i];
-    if (cmd.track < 0 || cmd.track >= b.tracks.size() ||
-        cmd.position >= b.tracks[cmd.track].length) {
+    if (cmd.op != Stop && cmd.op != Pause && cmd.op != Resume &&
+        (cmd.track < 0 || cmd.track >= b.tracks.size() ||
+         cmd.position >= b.tracks[cmd.track].length)) {
       emit(Rejected, t.id, i);
       return;
     }
@@ -446,9 +468,9 @@ struct Runtime {
         --v.delay;
         continue;
       }
-      auto &t = b.tracks[v.track];
-      auto source = v.pinned ? v.pinned : t.source.get();
-      auto length = v.pinned ? v.length : t.length;
+      const Track *t = v.pinned ? nullptr : &b.tracks[v.track];
+      auto source = v.pinned ? v.pinned : t->source.get();
+      auto length = v.pinned ? v.length : t->length;
       if (!b.speech) {
         auto remaining = source->buffered(v.pos);
         if (remaining <= 480 && v.pos + remaining < length)
@@ -468,7 +490,7 @@ struct Runtime {
         emit(Started, v.id, i, v.track);
         v.started = true;
       }
-      x = audio::clean(x * (v.pinned ? v.gain : t.gain) * v.fade.next() *
+      x = audio::clean(x * (v.pinned ? v.gain : t->gain) * v.fade.next() *
                        v.supply.next());
       if (++v.pos == length) {
         if (v.changing) {
@@ -477,7 +499,7 @@ struct Runtime {
             v.pos = length - 1;
           continue;
         }
-        if (!b.single && (v.track + 1 < b.tracks.size() || b.loop)) {
+        if (!b.single && !b.tracks.empty() && (v.track + 1 < b.tracks.size() || b.loop)) {
           v.track = (v.track + 1) % b.tracks.size();
           v.pinned = nullptr;
           v.pos = 0;

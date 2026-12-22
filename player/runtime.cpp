@@ -63,13 +63,8 @@ struct Controller {
           std::map<int, int> byId;
           for (int k = 0; k < a.tracks.size(); ++k)
             byId[a.tracks[k].id] = k;
-          for (auto &prior : b.tracks) {
-            if (!byId.contains(prior.id))
-              break;
-            a.remap.push_back(byId.at(prior.id));
-          }
-          if (a.remap.size() != b.tracks.size())
-            continue;
+          for (auto &prior : b.tracks)
+            a.remap.push_back(byId.contains(prior.id) ? byId.at(prior.id) : -1);
         } else if (!std::equal(a.tracks.begin(), a.tracks.end(),
                                b.tracks.begin(), b.tracks.end(),
                                [](auto &x, auto &y) { return x.id == y.id; }))
@@ -115,7 +110,7 @@ struct Controller {
     for (int i = 0; i < active->blocks.size(); ++i) {
       auto &v = current.voices[i];
       auto &b = active->blocks[i];
-      if (!stopped && !b.speech && v.playing && !v.paused) {
+      if (v.track >= 0 && !stopped && !b.speech && v.playing && !v.paused) {
         playing.push_back(b.id);
         if (b.playerId && config.at("blocks").at(b.id).value(
                               "startup", "stop") == "restore") {
@@ -296,15 +291,16 @@ struct Controller {
     for (int i = 0; i < active->blocks.size(); i++) {
       auto &b = active->blocks[i];
       auto v = current.voices[i];
-      if (b.tracks.empty()) {
+      if (b.tracks.empty() && !v.playing) {
         blocks[b.id] = {
             {"status", b.playerId && b.signature == "[]" ? "empty" : "error"},
             {"gainDb", 0},
             {"mute", true}};
         continue;
       }
-      auto &t = b.tracks.at(v.track);
-      uint64_t start = 0, total = 0;
+      const Track detached{v.detachedId, {}, v.length};
+      const auto &t = v.track < 0 ? detached : b.tracks.at(v.track);
+      uint64_t start = 0, total = v.track < 0 ? v.length : 0;
       for (int j = 0; j < b.tracks.size(); ++j) {
         if (j == v.track)
           start = total;
@@ -515,7 +511,8 @@ struct Controller {
                     : b.id == j.at("block").get<std::string>();
         });
         require(it != blocks.end(), v2 ? "PLAYER" : "BLOCK");
-        require(!it->tracks.empty(), "UNAVAILABLE");
+        require(!it->tracks.empty() || (v2 && (action == Stop || action == Pause ||
+                action == Resume || action == Gain || action == Mute)), "UNAVAILABLE");
         cmd.slot = it - blocks.begin();
         if (v2 && j.contains("track")) {
           auto &id = j.at("track");
