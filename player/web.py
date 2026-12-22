@@ -1,3 +1,4 @@
+from collections import deque
 import os, asyncio, time, hashlib, threading
 from common.diagnostics import Monitor
 from pathlib import Path
@@ -29,17 +30,39 @@ from player.ipc import Error, call
 class Snapshots:
     """One in-flight read per application, for full cookie sessions only."""
 
-    def __init__(self, read):
+    def __init__(self, read, events=False):
         self.read = read
+        self.history = deque(maxlen=2048) if events else None
+        self.cursor = None
         self.task = None
         self.until = 0
 
-    async def get(self):
+    async def fetch(self):
+        if self.history is None:
+            return await asyncio.to_thread(self.read)
+        since = self.cursor[1] if self.cursor else 0
+        data = await asyncio.to_thread(self.read, since=since)
+        if self.cursor and self.cursor[0] != data["engine"]:
+            self.history.clear()
+        self.cursor = data["engine"], data["seq"]
+        self.history.extend(data["events"])
+        return data
+
+    async def get(self, cursor=None):
         now = time.monotonic()
         if self.task is None or (self.task.done() and now >= self.until):
             self.until = now + 0.05
-            self.task = asyncio.create_task(asyncio.to_thread(self.read))
-        return dict(await asyncio.shield(self.task))
+            self.task = asyncio.create_task(self.fetch())
+        data = dict(await asyncio.shield(self.task))
+        if self.history is not None:
+            seq = data["seq"]
+            start = cursor[1] if cursor else seq
+            events = [e for e in self.history if start < e["seq"] <= seq]
+            data["resync"] = bool(
+                cursor and (cursor[0] != data["engine"] or seq - start != len(events))
+            )
+            data["events"] = [] if data["resync"] else events
+        return data
 
 
 def create(v2=None):
@@ -79,7 +102,7 @@ def create(v2=None):
         title="Управление AES67", version="2.0" if v2 else "1.0", lifespan=lifespan
     )
     app.state.service = service
-    snapshots = Snapshots(service.state)
+    snapshots = Snapshots(service.state, events=v2)
     app.state.auth = auth
     api = APIRouter(prefix="/api/v2" if v2 else "/api/v1")
 
@@ -385,7 +408,9 @@ def create(v2=None):
         def show(selection: Selection):
             try:
                 return service.doc.showfile(
-                    selection.players, selection.groups, intersection=selection.intersection
+                    selection.players,
+                    selection.groups,
+                    intersection=selection.intersection,
                 )
             except ValueError:
                 raise Error("TARGET")
@@ -410,9 +435,18 @@ def create(v2=None):
                 return await socket.close(code=4400)
             channels = set(sub["channels"])
             last = None
+            cursor = None
+            if (
+                v2
+                and isinstance(sub.get("engine"), str)
+                and type(sub.get("since")) is int
+            ):
+                cursor = sub["engine"], sub["since"]
             while auth.valid(sid):
                 try:
-                    data = await snapshots.get()
+                    data = await snapshots.get(cursor)
+                    if v2:
+                        cursor = data["engine"], data["seq"]
                     if "jobs" in channels:
                         data["jobs"] = library.jobs.copy()
                 except Error as e:

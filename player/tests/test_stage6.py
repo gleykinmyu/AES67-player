@@ -198,3 +198,64 @@ def test_mqtt_correlation():
         )
     assert bridge.journal()[-1]["type"] == "cancelled"
     assert "requestId" not in str(bridge.journal())
+
+
+def test_ipc_size(monkeypatch):
+    from player.ipc import call, Error
+    import pytest
+
+    monkeypatch.delenv("PLAYER_PORT", raising=False)
+    with pytest.raises(Error, match="IPC_SIZE"):
+        call("apply", config={"field": "x" * (2**21)})
+
+
+def test_event_replay():
+    from player.web import Snapshots
+    import asyncio
+
+    def read(since=None):
+        return dict(
+            engine="test",
+            seq=3,
+            events=[
+                dict(seq=i) for i in range(1, 4) if since is not None and i > since
+            ],
+        )
+
+    async def run():
+        snapshots = Snapshots(read, events=True)
+        a, b = await asyncio.gather(
+            snapshots.get(("test", 1)), snapshots.get(("test", 2))
+        )
+        assert [e["seq"] for e in a["events"]] == [2, 3]
+        assert [e["seq"] for e in b["events"]] == [3]
+        assert (await snapshots.get(("old", 99)))["resync"]
+
+    asyncio.run(run())
+
+
+def test_pending_recovery(player, tmp_path):
+    from player.tests.test_control_v2 import seed
+    from player.control_v2 import Control
+    from player.ipc import call
+
+    seed(tmp_path, player[2])
+    c = Control(tmp_path)
+    c.state()
+    baseline = c.rev
+    for committed in [False] + [True] * 12:
+        candidate = c.doc.model_copy(deep=True)
+        candidate.players[0].name = "Версия " + str(c.rev + 1)
+        rev = c.rev + 1
+        c.db.execute(
+            "INSERT INTO v2_pending VALUES(1,?,?,1)", (rev, candidate.model_dump_json())
+        )
+        if committed:
+            call("apply", config=candidate.program(rev, c.metadata))
+        c.db.close()
+        c = Control(tmp_path)
+        c.state()
+        assert c.rev == rev if committed else c.rev == baseline
+        assert not c.db.execute("SELECT * FROM v2_pending").fetchall()
+    assert c.db.execute("SELECT count(*) FROM v2_history").fetchone()[0] == 10
+    c.db.close()

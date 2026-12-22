@@ -9,9 +9,24 @@ class Error(Exception):
         super().__init__(code)
 
 
+def encode(msg):
+    data = (
+        json.dumps(
+            msg, allow_nan=False, separators=(",", ":"), ensure_ascii=False
+        ).encode()
+        + b"\n"
+    )
+    if len(data) > 2 * 1024 * 1024:
+        raise Error("IPC_SIZE", 413)
+    return data
+
+
 def call(op, **params):
     msg = dict(op=op, version=1, **params)
     try:
+        if os.name == "nt":
+            msg["key"] = os.getenv("PLAYER_KEY", "")
+        wire = encode(msg)
         home = Path(os.getenv("PLAYER_HOME", "."))
         if os.name == "nt":
             port = int(os.environ["PLAYER_PORT"])
@@ -23,8 +38,9 @@ def call(op, **params):
                 except (OSError, ValueError):
                     pass  # Legacy Runtime has only the ordinary endpoint.
             if s is None:
-                s = socket.create_connection(("127.0.0.1", port), 0.2 if op == "status" else 2)
-            msg["key"] = os.environ["PLAYER_KEY"]
+                s = socket.create_connection(
+                    ("127.0.0.1", port), 0.2 if op == "status" else 2
+                )
         else:
             s = socket.socket(socket.AF_UNIX)
             s.settimeout(2)
@@ -37,7 +53,7 @@ def call(op, **params):
                 s.connect(str(home / "runtime.sock"))
         with s:
             s.settimeout(90 if op == "apply" else 3)
-            s.sendall(json.dumps(msg, allow_nan=False).encode() + b"\n")
+            s.sendall(wire)
             data = json.loads(s.makefile("rb").readline(4194304))
     except (OSError, ValueError, KeyError):
         raise Error("ENGINE", 503)
