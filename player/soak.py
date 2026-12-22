@@ -78,7 +78,10 @@ def run(log, seconds):
         try:
             cur = sample()
             errors = problems(prev, cur)
-            coverage &= cur["captureDrops"] is not None and cur["observer"] is not None
+            coverage &= bool(cur["observer"]) and all(
+                type(cur.get(k)) is int and cur[k] >= 0
+                for k in ("captureDrops", "continuousErrors")
+            )
             prev = cur
         except (Error, KeyError, TypeError, OSError, ValueError):
             errors = ["unavailable"]
@@ -106,7 +109,7 @@ def run(log, seconds):
             print(json.dumps(row), file=log, flush=True)
             due = elapsed + 60
         if elapsed >= seconds:
-            return bool(failures)
+            return 1 if failures else 0 if coverage else 2
         time.sleep(min(10, seconds - elapsed))
 
 
