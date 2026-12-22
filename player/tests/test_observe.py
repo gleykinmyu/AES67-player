@@ -57,9 +57,23 @@ def test_unknown_coverage_is_not_success(monkeypatch):
     from player import soak
 
     for missing in ("observer", "captureDrops", "continuousErrors", None):
-        row = dict(ready=True, locked=True, rtp=True, engine="e", observer="o",
-                   frame=1, packets=1, xruns=0, drops=0, gaps=0, timestamps=0,
-                   streamChanges=0, masterChanges=0, continuousErrors=0, captureDrops=0)
+        row = dict(
+            ready=True,
+            locked=True,
+            rtp=True,
+            engine="e",
+            observer="o",
+            frame=1,
+            packets=1,
+            xruns=0,
+            drops=0,
+            gaps=0,
+            timestamps=0,
+            streamChanges=0,
+            masterChanges=0,
+            continuousErrors=0,
+            captureDrops=0,
+        )
         if missing:
             row[missing] = None
         monkeypatch.setattr(soak, "sample", lambda: row)
