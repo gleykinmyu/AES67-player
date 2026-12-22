@@ -76,6 +76,7 @@ class Control:
         self.node = json.loads(
             self.db.execute("SELECT device FROM v2_origin").fetchone()[0]
         )["nodeId"]
+        self.supports_issued_ns = False
         self.tickets = {}
         self.telemetry = {}
         self.next_probe = 0
@@ -146,6 +147,7 @@ class Control:
             ensure(
                 state.get("installationId") == self.doc.installationId, "IDENTITY", 503
             )
+            self.supports_issued_ns = state.pop("supportsIssuedNs", False)
             self._finish(state["revision"])
             ensure(
                 "players" in state and self.rev == state["revision"], "REVISION", 503
@@ -238,7 +240,9 @@ class Control:
             if order.track is not None:
                 ensure(action in ("play", "restart", "seek"), "TRACK", 422)
                 params["track"] = order.track
-            args = dict(revision=self.rev, requestId=key, issuedNs=issued)
+            args = dict(revision=self.rev, requestId=key)
+            if self.supports_issued_ns:
+                args["issuedNs"] = issued
             if order.relative is not None:
                 args["relative"] = order.relative
             ids = []

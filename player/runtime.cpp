@@ -413,6 +413,7 @@ struct Controller {
                 {"revision", current.revision},
                 {"frame", current.frame},
                 {"stopEpoch", current.epoch},
+                {"supportsIssuedNs", true},
                 {v2 ? "players" : "blocks", blocks},
                 {"outputs", outputs},
                 {"seq", current.seq},

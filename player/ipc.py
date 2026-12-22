@@ -22,7 +22,8 @@ def encode(msg):
 
 
 def call(op, **params):
-    if op in ("generator", "command"):
+    # Legacy engines compare the entire command body for idempotent requests.
+    if op in ("generator", "command") and not params.get("requestId"):
         params.setdefault("issuedNs", time.perf_counter_ns())
     msg = dict(op=op, version=1, **params)
     try:
