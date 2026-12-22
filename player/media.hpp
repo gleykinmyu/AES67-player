@@ -8,7 +8,8 @@
 #include <thread>
 namespace player {
 using SampleSink = std::function<bool(const float *, int)>;
-void decode(const std::string &, const std::string &, const SampleSink &);
+void decode(const std::string &, const std::string &, const SampleSink &, uint64_t start = 0);
+using Reader = std::function<void(uint64_t, const SampleSink &)>;
 struct Source {
   std::string path;
   std::vector<float> samples;
@@ -28,12 +29,13 @@ struct Stream : Source {
     float data[480];
   };
   struct Worker {
+    std::atomic<uint64_t> decoded = 0;
     audio::Queue<Chunk> ring{200};
     std::vector<float> prefix;
     std::atomic<bool> ready = false, stop = false, failed = false, eof = false,
                       done = false;
     std::atomic<uint64_t> requested = 0, epoch = 0, available = 0;
-    void pump(const std::function<void(const SampleSink &)> &decodeNext);
+    void pump(const Reader &decodeNext);
   };
   std::shared_ptr<Worker> w = std::make_shared<Worker>();
   Chunk current{};
@@ -41,6 +43,7 @@ struct Stream : Source {
   explicit Stream(std::string path, std::string mode);
   explicit Stream(std::function<void(const SampleSink &)> reader,
                   std::chrono::milliseconds deadline);
+  Stream(Reader reader, std::chrono::milliseconds deadline);
   bool read(uint64_t i, float &v) override;
   uint64_t buffered(uint64_t i) const override {
     if (w->eof)

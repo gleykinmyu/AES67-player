@@ -31,7 +31,7 @@ static void check(int code) {
     throw std::runtime_error("DECODE");
 }
 void decode(const std::string &path, const std::string &mode,
-            const SampleSink &send) {
+            const SampleSink &send, uint64_t start) {
   Decoder d;
   AVDictionary *options = nullptr;
   av_dict_set(&options, "protocol_whitelist", "file", 0);
@@ -72,8 +72,33 @@ void decode(const std::string &path, const std::string &mode,
       std::string_view(d.format->iformat->name).starts_with("mov"))
     limit =
         av_rescale_q(track->duration, track->time_base, AVRational{1, 48000});
+  int64_t skip = 0;
+  bool align = start != 0;
+  auto origin = track->start_time == AV_NOPTS_VALUE ? 0 : track->start_time;
+  if (align) {
+    // Decode a preroll to rebuild codec history and resampler state.
+    auto target = origin + av_rescale_q(std::max<int64_t>(0, int64_t(start) - 48000),
+                                       AVRational{1, 48000}, track->time_base);
+    if (avformat_seek_file(d.format, index, INT64_MIN, target, target, 0) < 0)
+      throw std::runtime_error("SEEK");
+    avcodec_flush_buffers(c);
+    swr_close(d.swr);
+    check(swr_init(d.swr));
+  }
   std::vector<float> buffer;
   auto convert = [&](AVFrame *f) {
+    if (align && f) {
+      if (f->best_effort_timestamp == AV_NOPTS_VALUE)
+        throw std::runtime_error("SEEK");
+      auto first = av_rescale_q(f->best_effort_timestamp - origin,
+                                track->time_base, AVRational{1, 48000});
+      skip = int64_t(start) - first;
+      if (skip < 0)
+        throw std::runtime_error("SEEK");
+      if (limit != INT64_MAX)
+        limit = std::max<int64_t>(0, limit - first);
+      align = false;
+    }
     int n = f ? f->nb_samples : 0;
     int cap = swr_get_out_samples(d.swr, n);
     check(cap);
@@ -84,7 +109,9 @@ void decode(const std::string &path, const std::string &mode,
     check(got);
     got = static_cast<int>(std::min<int64_t>(got, limit));
     limit -= got;
-    return got && !send(buffer.data(), got) ? -1 : got;
+    int discard = static_cast<int>(std::min<int64_t>(skip, got));
+    skip -= discard;
+    return got > discard && !send(buffer.data() + discard, got - discard) ? -1 : got;
   };
   auto receive = [&](AVPacket *p) {
     check(avcodec_send_packet(c, p));
@@ -111,7 +138,7 @@ void decode(const std::string &path, const std::string &mode,
 }
 #else
 void decode(const std::string &path, const std::string &mode,
-            const SampleSink &send) {
+            const SampleSink &send, uint64_t start) {
   if (path.find_first_not_of("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLM"
                              "NOPQRSTUVWXYZ/_.-") != std::string::npos ||
       path.starts_with("-"))
@@ -137,6 +164,8 @@ void decode(const std::string &path, const std::string &mode,
                     " -ar 48000 -f f32le -";
 
   cmd.insert(cmd.find(" -ar"), "\"");
+  if (start)
+    cmd.insert(cmd.find(" -i "), " -ss " + std::to_string(start / 48000.0));
   auto pipe = _popen(cmd.c_str(), "rb");
   if (!pipe)
     throw std::runtime_error("FFMPEG");
@@ -157,10 +186,14 @@ void decode(const std::string &path, const std::string &mode,
 }
 #endif
 Stream::Stream(std::string path, std::string mode)
-    : Stream([path, mode](const SampleSink &sink) { decode(path, mode, sink); },
+    : Stream([path, mode](uint64_t start, const SampleSink &sink) { decode(path, mode, sink, start); },
              5s) {}
 Stream::Stream(std::function<void(const SampleSink &)> reader,
-               std::chrono::milliseconds deadline) {
+               std::chrono::milliseconds deadline)
+    : Stream([reader = std::move(reader)](uint64_t, const SampleSink &send) {
+        reader(send);
+      }, deadline) {}
+Stream::Stream(Reader reader, std::chrono::milliseconds deadline) {
   static std::atomic<int> workers{};
   if (workers.fetch_add(1) >= 64) {
     --workers;
@@ -197,11 +230,12 @@ void Stream::cancel() {
     worker.detach();
 }
 void Stream::Worker::pump(
-    const std::function<void(const SampleSink &)> &decodeNext) {
+    const Reader &decodeNext) {
   try {
     prefix.reserve(24000);
     do {
-      uint64_t offset = 0, version = epoch;
+      uint64_t version = epoch, offset = ready ? requested.load() : 0;
+      if (offset < 24000) offset = 0;
       eof = false;
       Chunk chunk{version, 0, 0};
       auto flush = [&] {
@@ -216,7 +250,8 @@ void Stream::Worker::pump(
         chunk.count = 0;
         return true;
       };
-      decodeNext([&](const float *p, int n) {
+      decodeNext(offset, [&](const float *p, int n) {
+        decoded += n;
         while (n && !stop) {
           if (!ready && prefix.size() < 24000) {
             int take = std::min<int>(n, 24000 - prefix.size());
@@ -261,12 +296,12 @@ void Stream::Worker::pump(
   }
 }
 bool Stream::read(uint64_t i, float &v) {
-  if (i < w->requested) {
+  auto prior = w->requested.exchange(i);
+  if (i < prior || i > prior + 96000) {
     w->available = 0;
     w->eof = false;
     ++w->epoch;
   }
-  w->requested = i;
   if (i < samples.size())
     return Source::read(i, v);
   for (int k = 0; k < 201; k++) {

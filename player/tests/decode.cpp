@@ -2,6 +2,21 @@
 #include <cassert>
 #include <iostream>
 int main(int argc, char **argv) {
+  if (argc == 3 && std::string_view(argv[2]) == "long") {
+    player::Stream stream(argv[1], "mix");
+    for (int minute : {0, 110, 1, 119, 60, 0}) {
+      auto start = std::chrono::steady_clock::now();
+      float x = 0;
+      while (!stream.read(uint64_t(minute) * 60 * 48000 + 12000, x)) {
+        assert(std::chrono::steady_clock::now() - start < std::chrono::seconds(2));
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      }
+      std::cerr << minute << ' ' << stream.w->decoded << std::endl;
+      assert(stream.w->decoded < 20 * 48000);
+      assert(std::abs(x - (minute + 1) / 256.f) < .0001f);
+    }
+    return 0;
+  }
   std::vector<float> pcm;
   player::decode(argv[1], "mix", [&](auto p, int n) {
     pcm.insert(pcm.end(), p, p + n);
