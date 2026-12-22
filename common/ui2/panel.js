@@ -1,7 +1,70 @@
+const pict = [
+  'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+  'M4 4h16v16H4zM10 8l6 4-6 4z',
+  'M3 10h4l12-6v16L7 14H3zM7 14l2 6h4l-2-4',
+  'M3 4h6v6H3zM15 4h6v6h-6zM3 15h6v6H3zM15 15h6v6h-6zM9 7h6M6 10v5M18 10v5',
+  'M3 9v6M8 4v16M13 2v20M18 6v12M22 9v6',
+  'M3 5h6l3 3h9v12H3zM3 11h18',
+  'M9 3h6v5H9zM2 16h7v5H2zM15 16h7v5h-7zM12 8v4M5 16v-4h14v4',
+  'M2 12h5l4-9 3 17 3-8h5',
+  'M3 7h4m4 0h10M3 17h10m4 0h4M7 5h4v4H7zm6 10h4v4h-4z',
+]
+const paths = {
+  play: 'M6 3.6v16.8a1 1 0 0 0 1.5.8l14-8.4a1 1 0 0 0 0-1.6l-14-8.4a1 1 0 0 0-1.5.8Z',
+  stop: 'M5 4h14q1 0 1 1v14q0 1-1 1H5q-1 0-1-1V5q0-1 1-1',
+  pause: 'M5 4h5v16H5zM14 4h5v16h-5z',
+  start: 'M4 4h2v16H4zM20 4 7 12l13 8z',
+  note: 'M9 18V5l12-3v13M9 9l12-3M9 18c0 4-7 5-7 1s7-5 7-1m12-3c0 4-7 5-7 1s7-5 7-1',
+  bell: 'M4 17h16l-2-4V9a6 6 0 0 0-12 0v4ZM10 20q2 2 4 0M12 1v2',
+  mic: 'M3 9h5l11-5v15L8 14H3zM8 9v5m-3 0 2 7h4l-2-6m13-6v5',
+  sound: 'M3 9h4l6-5v16l-6-5H3zM16 8q4 4 0 8m3-11q6 7 0 14',
+  mute: 'M3 9h4l6-5v16l-6-5H3zM16 10l5 5m0-5-5 5',
+  check: 'm4 12 5 5L20 6',
+  down: 'm5 9 7 7 7-7',
+  x: 'M5 5l14 14M19 5 5 19',
+  pen: 'm15 5 4 4M4 20l4-1 13-13a2 2 0 0 0-4-4L4 15z',
+  equal: 'M3 10v4m4-8v12m5-16v20m5-15v10m4-7v4',
+  common:
+    'M15 12a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0M22 12a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0',
+}
+function glyph(k, cls = '') {
+  const ns = 'http://www.w3.org/2000/svg'
+  const svg = document.createElementNS(ns, 'svg'),
+    path = document.createElementNS(ns, 'path')
+  svg.setAttribute('viewBox', '0 0 24 24')
+  svg.setAttribute('aria-hidden', 'true')
+  svg.setAttribute(
+    'class',
+    'icon ' +
+      cls +
+      (['play', 'pause', 'stop', 'start'].includes(k) ? ' solid' : ''),
+  )
+  path.setAttribute('d', paths[k] || pict[k])
+  svg.append(path)
+  return svg
+}
+function swap(b, k, t) {
+  if (b.title === t) return
+  b.title = t
+  b.setAttribute('aria-label', t)
+  b.replaceChildren(glyph(k))
+}
+function tool(k, t, fn, cls = '') {
+  const b = btn('', fn, 'tool ' + cls)
+  swap(b, k, t)
+  return b
+}
+function heading() {
+  return body.firstElementChild
+}
 const $ = (q) => document.querySelector(q),
   body = $('#body'),
   dialog = $('dialog'),
   content = $('#content')
+paths.folder = 'M3 10V5h7l3 3h8v3M2 12h20l-3 8H4Z'
+paths.save = 'M3 3h14l4 4v14H3zM7 3v6h9V3M7 21v-8h10v8'
+$('#open').prepend(glyph('folder'))
+$('#export').prepend(glyph('save'))
 const pages = [
   'Обзор',
   'Плееры',
@@ -128,12 +191,22 @@ function num(value, fn, min = 0, max = 60000, step = 1) {
   Object.assign(a, { min, max, step })
   return a
 }
+function paint(r) {
+  const frac =
+    (+r.value - Number(r.min || 0)) /
+    (Number(r.max || 100) - Number(r.min || 0) || 1)
+  r.style.setProperty('--fill', 100 * frac + '%')
+}
+document.addEventListener('input', (e) => {
+  if (e.target.type === 'range') paint(e.target)
+})
 function level(value, fn, min = -80, max = 12, vertical = false) {
   const r = input(value, () => {}, 'range'),
     n = num(
       value,
       (v) => {
         r.value = v
+        paint(r)
         fn(v)
       },
       min,
@@ -144,6 +217,7 @@ function level(value, fn, min = -80, max = 12, vertical = false) {
   r.setAttribute('aria-label', 'Уровень, дБ')
   n.className = 'db'
   n.title = 'Уровень, дБ'
+  paint(r)
   r.oninput = () => (n.value = r.value)
   r.onchange = () => fn(+r.value)
   return vertical ? [r, n] : box('grade', r, line(n, small('дБ')))
@@ -183,6 +257,7 @@ function notifyChange() {
     ' · ' +
     (dirty() ? 'Не сохранено' : changed() ? 'Ожидает применения' : 'Применён') +
     (state.revision > rev ? '   ·   Есть новая редакция' : '')
+  $('#changes').hidden = !dirty() && !changed() && !(state.revision > rev)
   $('#apply').disabled = pending || !changed()
   $('#save').disabled = pending || !dirty()
   $('#discard').disabled = !dirty()
@@ -245,7 +320,9 @@ function logout() {
   dialog.close()
   $('main').hidden = true
   $('#login').hidden = false
+  body.querySelectorAll('audio').forEach((a) => a.pause())
   body.replaceChildren()
+  historyData.length = 0
   state = {}
   selected.clear()
   assign.clear()
@@ -297,7 +374,63 @@ const statusName = (s) =>
     empty: 'Пусто',
     error: 'Ошибка',
   })[s] || '—'
+const historyData = []
+function plot(s) {
+  const now = performance.now()
+  if (s.engine && (!historyData.length || now - historyData.at(-1)[0] > 900))
+    historyData.push([now, s.renderUs, s.wakeUs])
+  while (historyData.length && historyData[0][0] < now - 60000)
+    historyData.shift()
+  const canvas = body.querySelector('canvas.cycle')
+  if (!canvas) return
+  const banner = body.querySelector('.banner h2')
+  const ok =
+    s.engine &&
+    s.ready &&
+    !s.degraded &&
+    s.rtp === true &&
+    s.ptp === 'locked' &&
+    !s.drops &&
+    !s.xruns &&
+    !s.rtpGaps &&
+    !s.rtpTimestamps
+  banner.textContent = ok
+    ? 'Передатчик работает штатно · приёмник не проверен'
+    : s.ptp === 'disabled'
+      ? 'Локальный выход · AES67 выключен'
+      : 'Проверьте готовность передатчика'
+  banner.className = ok ? 'good' : 'warn'
+  const ctx = canvas.getContext('2d')
+  ctx.clearRect(0, 0, 1200, 180)
+  const high = Math.max(
+    5000,
+    ...historyData.flatMap((r) => r.slice(1)).filter(Number.isFinite),
+  )
+  ctx.font = '13px system-ui'
+  for (const v of [0, 2500, 5000]) {
+    const y = 166 - (150 * v) / high
+    ctx.fillStyle = v === 5000 ? '#b59360' : '#3b5253'
+    ctx.fillRect(45, y, 1155, 1)
+    ctx.fillText(v, 0, y)
+  }
+  for (const i of [1, 2]) {
+    ctx.beginPath()
+    ctx.strokeStyle = i === 1 ? '#88e8c7' : '#99d0f6'
+    ctx.lineWidth = 2
+    let prev = 0
+    for (const r of historyData) {
+      if (!Number.isFinite(r[i])) continue
+      const x = 1200 - (now - r[0]) * 19.2,
+        y = 166 - (150 * r[i]) / high
+      if (!prev || r[0] - prev > 2000) ctx.moveTo(x, y)
+      else ctx.lineTo(x, y)
+      prev = r[0]
+    }
+    ctx.stroke()
+  }
+}
 function meters() {
+  plot(state)
   const s = state,
     local = s.ptp === 'disabled',
     ok = !!s.engine
@@ -344,27 +477,50 @@ function meters() {
     const v = s.players?.[a.dataset.voice]
     syncGain(a, v)
     a.classList.toggle('live', v?.status === 'playing')
-    set(
-      a.querySelector('.status'),
-      statusName(v?.status) +
-        ' · ' +
-        clock(v?.position) +
-        ' / ' +
-        clock(v?.duration),
-    )
+    a.refresh(v, set)
     const seek = a.querySelector('.seek')
-    if (seek && document.activeElement !== seek) {
+    if (seek && !seek.matches(':active')) {
       seek.max = v?.duration || 1
       seek.value = v?.position || 0
+      paint(seek)
     }
     for (const row of a.querySelectorAll('[data-track]'))
       row.classList.toggle('selected', v?.track === +row.dataset.track)
   }
+  if ($('#playing')) {
+    const chosen = filtered(active)
+    set(
+      $('#playing'),
+      'Играют ' +
+        chosen.filter((p) => s.players?.[p.id]?.status === 'playing').length +
+        ' из ' +
+        chosen.length,
+    )
+    set(
+      $('#silence'),
+      (chosen.length && chosen.every((p) => s.players?.[p.id]?.mute)
+        ? 'Включить звук'
+        : 'Выключить звук') +
+        ' · ' +
+        chosen.length,
+    )
+    set(
+      $('.duckInfo'),
+      (s.routes || [])
+        .filter((r) => r.attenuationDb < -0.05)
+        .map((r) => 'CH' + r.output + ' ' + r.attenuationDb.toFixed(1) + ' дБ')
+        .join(' · '),
+    )
+  }
+  for (const b of document.querySelectorAll('[data-player-status]'))
+    set(b, statusName(s.players?.[b.dataset.playerStatus]?.status))
   for (const a of document.querySelectorAll('[data-meter]')) {
     const [kind, id] = a.dataset.meter.split(':'),
       out = s.outputs?.[id]
     const x = kind === 'p' ? s.players?.[id]?.meter?.peak : out?.[kind]?.peak
     a.value = db(x)
+    if (a.parentElement.classList.contains('out'))
+      set(a.nextSibling, x ? Math.round(db(x)) : '−∞')
     a.title = a.value.toFixed(1) + ' дБFS'
   }
   for (const a of document.querySelectorAll('[data-output]')) {
@@ -394,6 +550,7 @@ function meters() {
   for (const a of document.querySelectorAll('[data-mute]'))
     a.classList.toggle('warn', !!s.players?.[a.dataset.mute]?.mute)
   if ($('#transport')) updateTransport()
+  if (s.revision > rev) $('#changes').hidden = false
   if (s.revision > rev)
     set(
       $('#revision'),
@@ -463,7 +620,12 @@ function idFor(kind) {
   return id
 }
 function nav(name) {
-  if (page !== name) audio.pause()
+  body.querySelectorAll('audio').forEach((a) => a.pause())
+  if (page !== name) {
+    audio.pause()
+    perPlayer = false
+  }
+  selectedRoute = undefined
   page = name
   render()
   window.scrollTo(0, 0)
@@ -475,10 +637,12 @@ function render() {
   $('nav').replaceChildren(
     ...pages.map((t) => {
       const b = btn(t, () => nav(t))
+      b.prepend(glyph(pages.indexOf(t)))
       if (t === page) b.setAttribute('aria-current', 'page')
       return b
     }),
   )
+  body.querySelectorAll('audio').forEach((a) => a.pause())
   body.replaceChildren(
     line(
       el('h1', 'grow', page),
@@ -491,6 +655,13 @@ function render() {
       ),
     ),
   )
+  body.dataset.page = page
+  heading().classList.add('heading')
+  const refresh = heading().lastChild
+  refresh.title = 'Обновить'
+  refresh.ariaLabel = 'Обновить'
+  refresh.className = 'refresh'
+  refresh.textContent = '↻'
   notifyChange()
   ;[
     overview,
@@ -517,6 +688,7 @@ function toggle(list, id, on) {
   return on ? [...new Set([...list, id])] : list.filter((i) => i !== id)
 }
 function filtered(d) {
+  if (scope.length < 2) intersection = false
   return d.players.filter(
     (p) =>
       !scope.length ||
@@ -526,7 +698,8 @@ function filtered(d) {
   )
 }
 function scopeBar(d) {
-  return line(
+  return box(
+    'line filters',
     btn(
       'Все',
       () => {
@@ -545,10 +718,11 @@ function scopeBar(d) {
         scope.includes(g.id) ? 'on' : '',
       ),
     ),
-    flag('Только общие', intersection, (v) => {
-      intersection = v
-      render()
-    }),
+    scope.length > 1 &&
+      flag('Только общие', intersection, (v) => {
+        intersection = v
+        render()
+      }),
   )
 }
 function trackLabel(p, t, d) {
@@ -561,48 +735,100 @@ function trackLabel(p, t, d) {
 function overview() {
   const shown = filtered(active),
     ids = shown.map((p) => p.id)
-  body.append(
-    scopeBar(active),
+  const music = box('stack decks'),
+    speech = box('stack decks')
+  const count = small('')
+  count.id = 'playing'
+  const muteAll = btn('Выключить звук · ' + ids.length, () => {
+    const muted = ids.every((id) => state.players?.[id]?.mute)
+    return command(ids, 'mute', { value: !muted })
+  })
+  muteAll.id = 'silence'
+  const batch = el('details', 'batchMenu')
+  batch.append(
+    el('summary', '', 'Группа'),
     line(
-      small('Выбрано ' + ids.length + ' из ' + active.players.length),
       ...['Пуск', 'Пауза', 'Продолжить', 'Стоп'].map((name, i) =>
-        btn(name, () => command(ids, ['play', 'pause', 'resume', 'stop'][i])),
+        btn(
+          name,
+          () => command(ids, ['play', 'pause', 'resume', 'stop'][i]),
+          'compact',
+        ),
       ),
     ),
   )
-  const grid = box('cards')
+  const group = box('line batch', count, batch, muteAll)
+  group.querySelectorAll('button').forEach((b) => (b.disabled = !ids.length))
+  heading().insertBefore(scopeBar(active), heading().lastChild)
+  body.append(group)
   for (const p of shown) {
-    const s = state.players?.[p.id],
-      transport = line(
-        btn('▶ Пуск', () => command(p.id, 'play'), 'primary'),
-        btn('Ⅱ', () => command(p.id, 'pause')),
-        btn('▷', () => command(p.id, 'resume')),
-        btn('■', () => command(p.id, 'stop')),
-        btn('↻', () => command(p.id, 'restart')),
-        btn('Случайно', () => command(p.id, 'reshuffle')),
-      )
-    const tracks = box(
-      'tracks',
-      ...p.tracks.map((t) => {
-        const row = box(
-          'row',
-          badge('#' + t.id),
-          text(trackLabel(p, t, active)),
-          btn('▶', () => command(p.id, 'play', { track: t.id })),
-        )
-        row.dataset.track = t.id
-        return row
-      }),
+    const msg = p.role === 'messages',
+      v = () => state.players?.[p.id]
+    const run = (op, val) => command(p.id, op, val)
+    const open = (t) => {
+      scope = []
+      intersection = false
+      if (!player(p.id)) return note('Плеера нет в черновике')
+      pid = p.id
+      if (msg && t) {
+        target = pid
+        mid = t.id
+        category = filter = assignmentFilter = ''
+        favorite = false
+        perPlayer = false
+        nav('Сообщения')
+      } else {
+        nav('Плееры')
+        if (t) body.querySelector('[data-edit-track="' + t.id + '"]')?.click()
+      }
+    }
+    const channels = active.routes
+      .filter((r) => r.player === p.id && !r.mute)
+      .map((r) => 'CH' + r.output)
+    const info = stack(
+      title(p.name),
+      small(
+        [
+          'ID ' + p.id,
+          channels.join(' · ') || 'Нет выходов',
+          members(p.id, active)
+            .map((g) => g.name)
+            .join(' / '),
+        ]
+          .filter(Boolean)
+          .join('  ·  '),
+      ),
+    )
+    info.classList.add('grow')
+    const head = line(glyph(msg ? 'bell' : 'note', 'roleIcon'), info, small(''))
+    const stop = tool(
+      'stop',
+      'Стоп · ' + p.name,
+      () => run('stop'),
+      'round stop',
+    )
+    const primary = tool(
+      'play',
+      'Пуск · ' + p.name,
+      () =>
+        run(
+          v()?.status === 'playing'
+            ? 'pause'
+            : v()?.status === 'paused'
+              ? 'resume'
+              : 'play',
+        ),
+      'round mainPlay',
     )
     const seek = input(
       0,
-      (v) => {
-        const a = state.players?.[p.id]
-        if (a?.track)
-          command(p.id, 'seek', {
+      (val) => {
+        const a = v()
+        if (a?.track && a.duration > 0)
+          run('seek', {
             track: a.track,
             position: Math.min(
-              Math.floor(+v * 48000),
+              Math.floor(+val * 48000),
               Math.ceil(a.duration * 48000) - 1,
             ),
           })
@@ -612,71 +838,139 @@ function overview() {
     seek.className = 'seek'
     seek.step = '.01'
     seek.title = 'Позиция трека'
-    const mute = btn('Mute', async () => {
-      await command(p.id, 'mute', { value: !state.players?.[p.id]?.mute })
-    })
-    mute.dataset.mute = p.id
-    const a = card(
-      line(
-        badge('P' + p.id),
-        title(p.name),
-        btn('✎', () => {
-          pid = p.id
-          nav('Плееры')
-        }),
-      ),
-      small(
-        (p.mode === 'playlist' ? 'Плейлист' : 'По одному') +
-          ' · ' +
-          members(p.id, active)
-            .map((g) => g.name)
-            .join(' / '),
-      ),
-      el('strong', 'status'),
-      seek,
-      transport,
-      tracks,
-      meter('p:' + p.id),
-      level(s?.gainDb ?? p.gainDb, (v) =>
-        command(p.id, 'gainDb', { value: v }),
-      ),
-      line(
-        mute,
-        small(
-          'Выходы ' +
-            active.routes
-              .filter((r) => r.player === p.id && !r.mute)
-              .map((r) => 'CH' + r.output)
-              .join(' · '),
+    const pos = small(''),
+      dur = small(''),
+      timeline = box(
+        'line timeline',
+        pos,
+        seek,
+        dur,
+        tool('start', 'С начала', () => run('restart'), 'round'),
+        primary,
+      )
+    const status = head.lastChild
+    status.className = 'status'
+    if (msg) {
+      stop.append('Стоп')
+      stop.classList.add('compact')
+      head.append(stop)
+    } else timeline.append(stop)
+    const rows = box('tracks')
+    for (const t of p.tracks) {
+      const name = trackLabel(p, t, active)
+      const row = box(
+        'row',
+        small('#' + t.id),
+        tool(
+          'play',
+          'Запустить ' + name,
+          () => run('play', { track: t.id }),
+          'round mini',
         ),
+        text(name),
+        small(t.gainDb + ' дБ'),
+        tool('pen', 'Изменить ' + name, () => open(t)),
+      )
+      row.dataset.track = t.id
+      rows.append(row)
+    }
+    if (!p.tracks.length) rows.append(btn('Добавить записи', () => open()))
+    const list = el('details', 'playlist'),
+      summary = el('summary', 'line')
+    if (!msg) {
+      summary.append(small(''), text(''), glyph('down'), small(''))
+      list.append(summary, rows)
+    }
+    const details = el('details', 'extra')
+    details.append(
+      el('summary', '', 'Ещё'),
+      line(
+        btn('Случайно', () => run('reshuffle')),
+        btn('Настройки плеера', () => open()),
+        meter('p:' + p.id),
       ),
     )
+    if (msg) details.append(timeline)
+    const mute = tool(
+      'sound',
+      'Отключить звук',
+      () => run('mute', { value: !v()?.mute }),
+      'mute',
+    )
+    mute.dataset.mute = p.id
+    const volume = box(
+      'line volume',
+      mute,
+      level(v()?.gainDb ?? p.gainDb, (value) => run('gainDb', { value })),
+      details,
+    )
+    const a = card(
+      head,
+      msg
+        ? rows
+        : line(
+            list,
+            tool('pen', 'Изменить трек', () =>
+              open(p.tracks.find((t) => t.id === v()?.track) || p.tracks[0]),
+            ),
+          ),
+      !msg && timeline,
+      volume,
+    )
+    a.className = 'deck' + (msg ? ' speech' : '')
     a.dataset.voice = p.id
-    a.classList.toggle('speech', p.role === 'messages')
-    grid.append(a)
+    a.refresh = (s, set) => {
+      const on = s?.status === 'playing',
+        paused = s?.status === 'paused'
+      set(status, msg && s?.status === 'stopped' ? '' : statusName(s?.status))
+      set(pos, clock(s?.position))
+      set(dur, clock(s?.duration))
+      seek.disabled = !s?.track || !s.duration
+      swap(
+        primary,
+        on ? 'pause' : 'play',
+        (on ? 'Пауза' : paused ? 'Продолжить' : 'Пуск') + ' · ' + p.name,
+      )
+      swap(
+        mute,
+        s?.mute ? 'mute' : 'sound',
+        s?.mute ? 'Включить звук' : 'Отключить звук',
+      )
+      if (!msg) {
+        const current = p.tracks.find((t) => t.id === s?.track) || p.tracks[0]
+        set(summary.firstChild, current ? '#' + current.id : '')
+        set(
+          summary.children[1],
+          current ? trackLabel(p, current, active) : 'Нет записей',
+        )
+        set(summary.lastChild, current ? current.gainDb + ' дБ' : '')
+      }
+    }
+    ;(msg ? speech : music).append(a)
   }
-  if (!shown.length)
-    grid.append(
+  if (!ids.length)
+    music.append(
       card(
         title('Нет плееров в выборке'),
         btn('Настроить плееры', () => nav('Плееры')),
       ),
     )
-  body.append(
-    grid,
-    card(
-      line(
-        title('Выходы · дБFS'),
-        btn('Открыть пульт', () => nav('Аудио')),
-      ),
-      box(
-        'fields meterbank',
-        ...active.outputs.map((o, i) =>
-          stack(small(o.name), meter('post:' + i)),
-        ),
+  const outputs = card(
+    line(title('Выходы'), small('дБFS')),
+    box(
+      'banks',
+      ...active.outputs.map((o, i) =>
+        box('out', small(o.name), meter('post:' + i), small('')),
       ),
     ),
+    line(
+      el('small', 'grow duckInfo'),
+      btn('Матрица →', () => nav('Матрица')),
+      btn('Аудио →', () => nav('Аудио')),
+    ),
   )
+  music.append(outputs)
+  body.append(box('desk', music, speech))
 }
 function nameField(obj, key = 'name') {
   const n = input(obj[key], (v) => {
@@ -795,6 +1089,7 @@ function addFile(p, f, tid) {
 function filePicker(p) {
   if (p.role === 'messages') {
     assign = new Set([p.id])
+    target = p.id
     nav('Сообщения')
     return
   }
@@ -828,6 +1123,10 @@ function players() {
     ),
     scopeBar(doc),
   )
+  const tools = body.children[1]
+  heading().append(...Array.from(tools.children).slice(0, 2))
+  tools.classList.add('groups')
+  body.children[2].append(tools)
   const list = filtered(doc)
   if (!list.some((p) => p.id === pid)) pid = list[0]?.id
   const side = card(
@@ -846,6 +1145,25 @@ function players() {
       ),
     ),
   )
+  side.className = 'roster'
+  side.querySelectorAll('button').forEach((b, i) => {
+    const p = list[i],
+      status = small('')
+    status.dataset.playerStatus = p.id
+    b.replaceChildren(
+      glyph(p.role === 'music' ? 'note' : 'mic'),
+      stack(
+        el('strong', '', p.name + (p.protected ? ' · 🔒' : '')),
+        small(
+          'ID ' +
+            p.id +
+            ' · ' +
+            (p.mode === 'playlist' ? 'Плейлист' : 'По одному'),
+        ),
+      ),
+      status,
+    )
+  })
   const p = player(pid)
   if (!p) {
     body.append(side)
@@ -975,133 +1293,363 @@ function players() {
       ),
       flag('Потоковое чтение', t.stream, (v) => mutate(() => (t.stream = v))),
     )
-    tracks.append(
-      stack(
-        line(
-          badge('#' + t.id),
-          text(trackLabel(p, t, doc)),
-          btn('↑', () => move(-1)),
-          btn('↓', () => move(1)),
-          btn('×', () => edit(() => p.tracks.splice(i, 1)), 'remove'),
-        ),
-        level(t.gainDb, (v) => mutate(() => (t.gainDb = v))),
-        detail,
-        el('hr'),
+    const row = box(
+      'row',
+      badge('#' + t.id),
+      text(trackLabel(p, t, doc)),
+      small(t.gainDb + ' дБ'),
+    )
+    const toggle = tool('pen', 'Параметры трека ' + t.id, () => {
+      editor.hidden = !editor.hidden
+    })
+    toggle.dataset.editTrack = t.id
+    row.append(toggle)
+    const editor = stack(
+      level(t.gainDb, (v) => {
+        mutate(() => (t.gainDb = v))
+        row.querySelector('small').textContent = v + ' дБ'
+      }),
+      detail,
+      line(
+        btn('Выше', () => move(-1)),
+        btn('Ниже', () => move(1)),
+        btn('Убрать', () => edit(() => p.tracks.splice(i, 1)), 'remove'),
       ),
     )
+    editor.hidden = true
+    tracks.append(row, editor)
   })
+  const options = el('details', 'options')
+  const summary = el('summary', 'inline', 'Настройки плеера')
+  summary.prepend(glyph(8))
+  inspector.className = 'fields'
+  options.append(summary)
   const center = card(
+    line(title(p.name), small('ID ' + pid), options),
     line(
-      title(p.name),
-      btn('+ Треки', () => filePicker(p), 'primary'),
-    ),
-    level(p.gainDb, (v) => mutate(() => (p.gainDb = v))),
-    flag('Mute', p.mute, (v) => mutate(() => (p.mute = v))),
-    tracks,
-    line(
-      title('Маршрутизация'),
-      btn('Матрица', () => nav('Матрица')),
-    ),
-    line(
-      ...doc.outputs.map((o, i) =>
-        btn(
-          'CH' + (i + 1),
-          () => routeEditor(p, i + 1),
-          routeFor(p.id, i + 1) ? 'on' : '',
-        ),
+      small('Группы'),
+      ...members(pid).map((g) => badge(g.name)),
+      btn(
+        'Изменить',
+        () => {
+          options.open = true
+          inspector
+            .querySelector('.scroll')
+            ?.scrollIntoView({ block: 'nearest' })
+        },
+        'compact',
       ),
     ),
+    line(
+      text(
+        (p.mode === 'playlist' ? 'Плейлист' : 'Записи') +
+          ' · ' +
+          p.tracks.length,
+      ),
+      btn('+ Треки', () => filePicker(p)),
+    ),
+    tracks,
+    box(
+      'line volume',
+      flag('Mute', p.mute, (v) => mutate(() => (p.mute = v))),
+      level(p.gainDb, (v) => mutate(() => (p.gainDb = v))),
+    ),
   )
-  body.append(box('split3', side, center, inspector))
+  center.querySelector('.line').after(inspector)
+  inspector.hidden = true
+  options.ontoggle = () => (inspector.hidden = !options.open)
+  body.append(box('split editor', side, center))
+  matrix(true)
 }
 function messageName() {
   return doc.messages.find((m) => m.id === mid)
+}
+let assignmentFilter = ''
+// Decode only short previews on demand. Do not transfer media when browsing the library.
+let previewVolume = 0.3
+function audition(source, file, play, progress = el('progress')) {
+  progress.max = 1
+  source.volume = previewVolume
+  const wave = el('canvas', 'wave')
+  wave.width = 900
+  wave.height = 44
+  const time = small('0:00 / ' + clock((file?.analysis?.frames || 0) / 48000))
+  const volume = input(previewVolume, (v) => {}, 'range')
+  Object.assign(volume, {
+    min: 0,
+    max: 1,
+    step: 0.01,
+    value: previewVolume,
+    title: 'Громкость браузера',
+  })
+  volume.oninput = () => {
+    previewVolume = source.volume = +volume.value
+  }
+  paint(volume)
+  let samples,
+    requested = false
+  const redraw = () => {
+    const x = source.currentTime / (source.duration || 1)
+    progress.value = x
+    time.textContent =
+      clock(source.currentTime) + ' / ' + clock(source.duration)
+    if (!samples) return
+    const ctx = wave.getContext('2d')
+    ctx.clearRect(0, 0, 900, 44)
+    samples.forEach((v, i) => {
+      ctx.fillStyle = i / 180 < x ? '#96dcf2' : '#4b6f78'
+      ctx.fillRect(i * 5, 22 - v, 4, v * 2)
+    })
+  }
+  async function load() {
+    if (
+      requested ||
+      !file ||
+      file.size > 10 * 1024 * 1024 ||
+      !(source.duration > 0 && source.duration <= 240) ||
+      !window.OfflineAudioContext
+    )
+      return
+    requested = true
+    try {
+      const res = await fetch(mediaURL(file))
+      if (!res.ok || !wave.isConnected) return
+      const bytes = await res.arrayBuffer()
+      if (!wave.isConnected) return
+      const buffer = await new OfflineAudioContext(1, 1, 8000).decodeAudioData(
+        bytes,
+      )
+      if (!wave.isConnected) return
+      const data = buffer.getChannelData(0)
+      samples = Array.from({ length: 180 }, (_, i) => {
+        let peak = 0.025
+        for (
+          let j = Math.floor((i * data.length) / 180);
+          j < Math.floor(((i + 1) * data.length) / 180);
+          j++
+        )
+          peak = Math.max(peak, Math.abs(data[j]))
+        return 21 * peak
+      })
+      wave.hidden = false
+      progress.hidden = true
+      redraw()
+    } catch {
+      /* Native playback still works without decoded peaks. */
+    }
+  }
+  wave.hidden = true
+  source.ontimeupdate = redraw
+  source.onplaying = load
+  const timeline = box('waveArea', progress, wave)
+  timeline.onclick = (e) => {
+    if (source.duration)
+      source.currentTime =
+        source.duration *
+        Math.max(
+          0,
+          Math.min(
+            1,
+            (e.clientX - timeline.getBoundingClientRect().left) /
+              timeline.clientWidth,
+          ),
+        )
+  }
+  const start = tool(
+    'play',
+    'Прослушать в браузере',
+    () =>
+      source.paused && source.currentTime && !source.ended
+        ? source.play()
+        : play(),
+    'primary',
+  )
+  const controls = box(
+    'line audition',
+    start,
+    tool('pause', 'Пауза', () => source.pause()),
+    tool('stop', 'Остановить', () => {
+      source.pause()
+      source.currentTime = 0
+    }),
+    timeline,
+    time,
+    glyph('sound'),
+    volume,
+  )
+  return controls
 }
 function messages() {
   const pList = doc.players.filter((p) => p.role === 'messages')
   if (!pList.some((p) => p.id === target)) target = pList[0]?.id
   const cats = [...new Set(doc.messages.map((m) => m.category).filter(Boolean))]
-  const search = input(
-    filter,
-    (v) => {
-      filter = v
-      render()
-    },
-    'search',
-  )
-  search.placeholder = 'Название или ID'
-  const list = box('scroll stack')
+  const search = input(filter, () => {}, 'search')
+  search.placeholder = 'Название, ID или файл'
   const m = messageName()
-  const draw = () => {
-    const rows = doc.messages.filter(
-      (x) =>
-        (!favorite || x.favorite) &&
-        (!category || x.category === category) &&
-        (x.name + ' ' + x.id).toLowerCase().includes(filter.toLowerCase()),
-    )
-    list.replaceChildren(
-      ...rows.map((x) =>
-        btn(
-          '#' + x.id + '   ' + x.name + (x.favorite ? '   ★' : ''),
-          () => {
-            mid = x.id
-            audio.pause()
-            preview = 0
-            render()
-          },
-          mid === x.id ? 'on' : '',
-        ),
-      ),
-    )
-  }
-  search.oninput = () => {
-    filter = search.value
-    draw()
-  }
-  draw()
-  const left = card(
-    line(
-      title('Реестр'),
-      btn(
-        '+ Сообщение',
-        () => {
-          mid = idFor('messages')
-          doc.messages.push({
-            id: mid,
-            name: 'Сообщение ' + mid,
-            category: null,
-            favorite: false,
-          })
-          filter = category = ''
-          favorite = false
-          render()
-        },
-        'primary',
-      ),
-    ),
-    search,
-    select(
-      [['', 'Все категории'], ...cats.map((c) => [c, c])],
-      category,
-      (v) => {
-        category = v
-        draw()
-      },
-    ),
-    flag('Избранное', favorite, (v) => {
-      favorite = v
-      draw()
-    }),
-    list,
+  const create = btn(
+    '+ Сообщение',
+    () => {
+      mid = idFor('messages')
+      doc.messages.push({
+        id: mid,
+        name: 'Сообщение ' + mid,
+        category: null,
+        favorite: false,
+      })
+      filter = category = assignmentFilter = ''
+      favorite = false
+      render()
+      $('.messageName').closest('details').open = true
+      $('.messageName').select()
+    },
+    'primary',
   )
+  heading().append(create)
   if (!m) {
     if (doc.messages.length) {
       mid = doc.messages[0].id
       return render()
     }
-    body.append(left)
+    body.append(card(small('Реестр пуст. Добавьте сообщение.')))
     return
   }
+  const table = el('table', 'registry'),
+    head = el('tr')
+  head.append(el('th', '', 'ID · Название'))
+  const records = pList.map((p) => {
+    const th = el('th', '', label(p))
+    th.append(
+      el(
+        'small',
+        '',
+        doc.routes
+          .filter((r) => r.player === p.id && !r.mute)
+          .map((r) => 'CH' + r.output)
+          .join(' · ') || 'Нет выходов',
+      ),
+    )
+    head.append(th)
+    return new Map(p.tracks.map((t) => [t.id, t]))
+  })
+  const draw = () => {
+    table.replaceChildren(head)
+    for (const x of doc.messages) {
+      const ts = records.map((index) => index.get(x.id))
+      if ((favorite && !x.favorite) || (category && x.category !== category))
+        continue
+      if (assignmentFilter === 'empty' && ts.some(Boolean)) continue
+      if (assignmentFilter === 'lost' && !ts.some((t) => t && !fileOf(t)))
+        continue
+      if (
+        ![x.name, x.id, ...ts.map((t) => fileOf(t)?.name)]
+          .join(' ')
+          .toLowerCase()
+          .includes(filter.toLowerCase())
+      )
+        continue
+      const row = el('tr'),
+        th = el('th')
+      const choose = (p) => {
+        audio.pause()
+        preview = 0
+        perPlayer = false
+        mid = x.id
+        if (p) target = p.id
+        render()
+      }
+      const star = btn(
+        x.favorite ? '★' : '☆',
+        () => edit(() => (x.favorite = !x.favorite)),
+        'star',
+      )
+      star.title = x.favorite ? 'Убрать из избранного' : 'В избранное'
+      th.append(
+        line(
+          star,
+          btn(x.name, () => choose(), 'bare'),
+          small('#' + x.id + ' · ' + (x.category || 'Без категории')),
+        ),
+      )
+      row.append(th)
+      pList.forEach((p, i) => {
+        const t = ts[i],
+          f = fileOf(t)
+        const cell = el('td')
+        const b = btn(
+          t ? f?.name || 'Нет файла' : '+',
+          () => choose(p),
+          t ? (f ? 'routed' : 'duck') : '',
+        )
+        b.classList.toggle('chosen', p.id === target && x.id === mid)
+        b.ariaLabel = x.name + ' → ' + label(p)
+        if (t)
+          b.append(
+            el(
+              'small',
+              '',
+              (f?.analysis?.frames
+                ? clock(f.analysis.frames / 48000) + ' · '
+                : '') +
+                t.gainDb +
+                ' дБ',
+            ),
+          )
+        cell.append(b)
+        row.append(cell)
+      })
+      table.append(row)
+    }
+  }
+  const filters = box(
+    'line filters',
+    search,
+    ...[
+      ['', 'Все'],
+      ['fav', '☆ Избранные'],
+      ['empty', 'Без назначений'],
+      ['lost', 'Нет файла'],
+    ].map(([key, t]) =>
+      btn(
+        t,
+        () => {
+          assignmentFilter = key
+          favorite = key === 'fav'
+          render()
+        },
+        assignmentFilter === key ? 'on' : '',
+      ),
+    ),
+  )
+  const categories = box(
+    'line filters',
+    ...['', ...cats].map((c) =>
+      btn(
+        c || 'Все категории',
+        () => {
+          category = c
+          render()
+        },
+        category === c ? 'on' : '',
+      ),
+    ),
+  )
+  search.oninput = () => {
+    filter = search.value
+    draw()
+  }
+  draw()
+  const list = box('scroll', table)
+  const left = card(filters, categories, list)
+  requestAnimationFrame(() => {
+    if (!list.isConnected) return
+    const cell = list.querySelector('.chosen')
+    if (cell) {
+      const rect = cell.getBoundingClientRect(),
+        bounds = list.getBoundingClientRect()
+      list.scrollTop += Math.max(0, rect.bottom - bounds.bottom + 8)
+      list.scrollLeft += Math.max(0, rect.right - bounds.right + 6)
+    }
+  })
   const current = player(target),
     track = current?.tracks.find((t) => t.id === mid)
   const transport = line(
@@ -1133,6 +1681,11 @@ function messages() {
       },
     ),
   )
+  audio.pause()
+  audio.ontimeupdate = audio.onplaying = null
+  audio.removeAttribute('src')
+  audio.load()
+  preview = 0
   const bar = el('progress')
   bar.max = 1
   bar.id = 'transport'
@@ -1161,36 +1714,68 @@ function messages() {
       }),
     ),
     bar,
-    title('Назначения'),
-    box(
-      'scroll',
-      ...pList.map((p) => {
-        const t = p.tracks.find((x) => x.id === mid)
-        return stack(
-          box(
-            'row',
-            text(label(p)),
-            small(fileOf(t)?.name || (t ? 'Файл отсутствует' : 'Пусто')),
-            t &&
-              btn(
-                'Убрать',
-                () => edit(() => p.tracks.splice(p.tracks.indexOf(t), 1)),
-                'remove',
-              ),
-          ),
-          t && level(t.gainDb, (v) => mutate(() => (t.gainDb = v))),
-        )
-      }),
-    ),
   )
+  const assignment = select(
+    [
+      ['', 'Выберите файл'],
+      ...files.map((f, i) => [i, f.name + ' · ' + f.storage]),
+    ],
+    files.indexOf(fileOf(track)) < 0 ? '' : files.indexOf(fileOf(track)),
+    (v) => {
+      if (v === '' || !current) {
+        render()
+        return
+      }
+      const f = files[+v]
+      edit(() => {
+        if (track) Object.assign(track, { file: f.file, storage: f.storage })
+        else addFile(current, f, mid)
+      })
+    },
+  )
+  assignment.disabled = !current
+  const editor = box(
+    'fields',
+    field('Файл в плеере', assignment),
+    track &&
+      field(
+        'Уровень записи',
+        level(track.gainDb, (v) => {
+          mutate(() => (track.gainDb = v))
+          draw()
+        }),
+      ),
+    track &&
+      btn(
+        'Снять назначение',
+        () =>
+          edit(() => current.tracks.splice(current.tracks.indexOf(track), 1)),
+        'remove',
+      ),
+  )
+  center.className = 'messageEditor'
+  center.children[0].append(transport)
+  center.children[1].replaceWith(editor)
+  const controls = center.children[2]
+  controls.append(bar, small(perPlayer ? 'В эфире' : 'Только в браузере'))
+  for (const [i, b] of Array.from(
+    controls.querySelectorAll('button'),
+  ).entries())
+    b.title = ['Запустить', 'Пауза', 'Продолжить', 'Стоп'][i]
+  if (!perPlayer) {
+    controls.replaceWith(audition(audio, fileOf(track), play, bar))
+    center.append(
+      small('Прослушивание только в браузере · без передачи в AES67'),
+    )
+  }
   const name = nameField(m)
-  name.className = 'wide'
+  name.className = 'wide messageName'
   const categoryInput = input(m.category, (v) =>
     edit(() => (m.category = v.trim() || null)),
   )
   categoryInput.maxLength = 128
-  center.append(
-    title('Инспектор сообщения'),
+  const meta = box(
+    'fields',
     field('Название во всех шоу', name),
     field('Категория', categoryInput),
     flag('Избранное', m.favorite, (v) => edit(() => (m.favorite = v))),
@@ -1254,7 +1839,12 @@ function messages() {
     ),
     btn('Медиатека', () => nav('Файлы')),
   )
-  body.append(box('split3', left, center, right))
+  const more = el('details')
+  more.append(el('summary', '', 'Назначить нескольким'), right)
+  const editName = el('details')
+  editName.append(el('summary', '', 'Инспектор сообщения'), meta)
+  center.append(editName, more)
+  body.append(left, center)
 }
 function updateTransport() {
   const v = state.players?.[target],
@@ -1282,7 +1872,8 @@ function triggers(r) {
         : routeFor(p.id, r.output)),
   )
 }
-function routeEditor(p, n) {
+let selectedRoute
+function routeEditor(p, n, root) {
   const old = routeFor(p.id, n),
     r = structuredClone(
       old || {
@@ -1378,8 +1969,11 @@ function routeEditor(p, n) {
         )
       }
     }
-    modal(
-      label(p) + ' → CH' + n,
+    root.replaceChildren(
+      line(
+        title(label(p) + ' → CH' + n + ' · ' + doc.outputs[n - 1].name),
+        small('Редактирование маршрута · подтвердите кнопкой «Готово»'),
+      ),
       options,
       line(
         btn(
@@ -1387,17 +1981,21 @@ function routeEditor(p, n) {
           () => {
             if (old) Object.assign(old, r)
             else doc.routes.push(r)
-            dialog.close()
+            selectedRoute = undefined
             render()
           },
           'primary',
         ),
+        btn('Отмена', () => {
+          selectedRoute = undefined
+          render()
+        }),
         old &&
           btn(
             'Убрать маршрут',
             () => {
               doc.routes.splice(doc.routes.indexOf(old), 1)
-              dialog.close()
+              selectedRoute = undefined
               render()
             },
             'remove',
@@ -1407,28 +2005,94 @@ function routeEditor(p, n) {
   }
   draw()
 }
-function matrix() {
-  body.append(
-    scopeBar(doc),
-    small('Строки — плееры, столбцы — выходы. Нажмите ячейку для настройки.'),
+function quickRoute(p, n, root, expand) {
+  const r = routeFor(p.id, n)
+  if (!r) return
+  const gain = level(r.gainDb, (v) => edit(() => (r.gainDb = v)))
+  root.append(
+    box(
+      'line volume',
+      text(p.name + ' → CH' + n),
+      flag('Mute', r.mute, (v) => edit(() => (r.mute = v))),
+      gain,
+      btn('Настроить', expand),
+      btn(
+        'Отключить',
+        () => edit(() => doc.routes.splice(doc.routes.indexOf(r), 1)),
+        'remove',
+      ),
+    ),
   )
+  if (p.role === 'music' && page === 'Матрица') {
+    const effect = select(
+      [
+        ['OFF', 'Без приглушения'],
+        ['DUCK', 'Приглушить'],
+        ['MUTE', 'Отключить'],
+      ],
+      r.effect,
+      (v) => edit(() => (r.effect = v)),
+    )
+    root.append(
+      line(
+        small('При сообщениях'),
+        effect,
+        r.effect === 'DUCK' && small('Глубина'),
+        r.effect === 'DUCK' &&
+          level(r.depthDb, (v) => edit(() => (r.depthDb = v)), -80, 0),
+        btn('Источник и время', expand),
+      ),
+    )
+  }
+}
+function matrix(compact = false) {
+  if (!compact)
+    body.append(
+      scopeBar(doc),
+      small('Строки — плееры, столбцы — выходы. Нажмите ячейку для настройки.'),
+    )
   const table = el('table'),
     h = el('tr')
   h.append(el('th', '', 'Источник'))
   doc.outputs.forEach((o, i) =>
-    h.append(el('th', '', 'CH' + (i + 1) + ' · ' + o.name)),
+    h.append(
+      el(
+        'th',
+        '',
+        'CH' + (i + 1) + (o.name === 'CH' + (i + 1) ? '' : '\n' + o.name),
+      ),
+    ),
   )
   table.append(h)
-  const rules = box('grid')
-  for (const p of filtered(doc)) {
+  const rules = box('stack rules')
+  const inline = box('stack inlineRoute')
+  const voices = filtered(doc)
+  const currentRoute = doc.routes.find(
+    (r) =>
+      voices.some((p) => p.id === r.player) && (!compact || r.player === pid),
+  )
+  const selected = voices.some((p) => p.id === selectedRoute?.player)
+    ? selectedRoute
+    : currentRoute
+  function choose(p, n) {
+    selectedRoute = { player: p.id, output: n }
+    for (const b of table.querySelectorAll('[data-cell]'))
+      b.classList.toggle('chosen', b.dataset.cell === p.id + ':' + n)
+    routeEditor(p, n, inline)
+    inline.scrollIntoView({ block: 'nearest' })
+  }
+  for (const p of voices) {
     const row = el('tr')
-    row.append(el('th', '', label(p)))
+    const source = el('th', p.role === 'music' ? 'music' : 'speech', p.name)
+    source.prepend(glyph(p.role === 'music' ? 'note' : 'mic'))
+    source.title = label(p)
+    row.append(source)
     doc.outputs.forEach((o, i) => {
       const r = routeFor(p.id, i + 1),
         cell = el('td')
       const b = btn(
         !r ? '+' : r.mute ? 'Mute' : r.gainDb + ' дБ',
-        () => routeEditor(p, i + 1),
+        () => choose(p, i + 1),
         r ? 'routed' : '',
       )
       if (r && r.effect !== 'OFF') {
@@ -1446,7 +2110,7 @@ function matrix() {
         live.dataset.duck = p.id + ':' + (i + 1)
         b.append(live)
         rules.append(
-          card(
+          line(
             badge('CH' + (i + 1) + ' · ' + amount),
             text(
               (src.map(label).join(' + ') || 'Нет источников') +
@@ -1457,14 +2121,49 @@ function matrix() {
           ),
         )
       }
+      b.dataset.cell = p.id + ':' + (i + 1)
+      b.ariaLabel = label(p) + ' → ' + o.name + ' · ' + b.textContent
       cell.append(b)
       row.append(cell)
     })
     table.append(row)
   }
-  body.append(box('scroll', table), title('Кто кого приглушает'), rules)
+  if (!compact) {
+    const sources = doc.players.filter((p) => p.role === 'messages')
+    for (const source of sources) {
+      if (
+        !doc.routes.some(
+          (r) => r.effect !== 'OFF' && triggers(r).includes(source),
+        )
+      )
+        rules.append(
+          line(glyph('mic'), text(source.name), small('Нет приглушения')),
+        )
+    }
+    if (!rules.children.length) rules.append(small('Приглушение не настроено'))
+    body.children[1].before(card(title('Кто кого приглушает'), rules))
+  }
+  const tableCard = card(
+    line(
+      title('Маршрутизация'),
+      compact && btn('Матрица →', () => nav('Матрица')),
+    ),
+    box('scroll', table),
+  )
+  tableCard.className = 'routing' + (compact ? ' compactTable' : '')
+  tableCard.append(inline)
+  body.append(tableCard)
+  if (selected) {
+    const p = player(selected.player),
+      n = selected.output
+    table
+      .querySelector('[data-cell="' + p.id + ':' + n + '"]')
+      ?.classList.add('chosen')
+    quickRoute(p, n, inline, () => choose(p, n))
+  }
 }
-let liveOutput = false
+let liveOutput = false,
+  outputIndex = 0
 function syncGain(card, row) {
   if (!row || !Number.isFinite(row.gainDb)) return
   const range = card.querySelector('input[type=range]:not(.seek)')
@@ -1476,12 +2175,45 @@ function syncGain(card, row) {
     document.activeElement !== input
   ) {
     range.value = input.value = Number(row.gainDb).toFixed(1)
+    paint(range)
   }
   if (card.dataset.output !== undefined)
     card.querySelector('input[type=checkbox]').checked = !!row.mute
 }
 function outputs() {
   const strip = box('strips')
+  const inspector = card()
+  function focus(i) {
+    const o = doc.outputs[i]
+    outputIndex = i
+    for (const ch of strip.children)
+      ch.classList.toggle('chosen', +ch.dataset.output === i)
+    inspector.replaceChildren(
+      line(
+        title('CH' + (i + 1) + ' · ' + o.name + ' · Лимитер'),
+        btn('Тест выхода', () => testTone(i + 1)),
+      ),
+      box(
+        'fields',
+        field('Имя выхода', nameField(o)),
+        field(
+          'Потолок лимитера, дБFS',
+          level(o.ceiling, (v) => mutate(() => (o.ceiling = v)), -24, 0),
+        ),
+        ...['pre', 'post'].map((key, j) =>
+          field(j ? 'Выход' : 'До фейдера', meter(key + ':' + i)),
+        ),
+      ),
+    )
+    inspector
+      .querySelector('input[type=text]')
+      .addEventListener(
+        'input',
+        () =>
+          (strip.children[i].querySelector('.channelName').textContent =
+            o.name),
+      )
+  }
   doc.outputs.forEach((o, i) => {
     const [f, n] = level(
       liveOutput ? (state.outputs?.[i]?.gainDb ?? o.gainDb) : o.gainDb,
@@ -1494,9 +2226,9 @@ function outputs() {
       true,
     )
     const ch = card(
-      badge('CH' + (i + 1)),
-      nameField(o),
-      el('b', 'peak'),
+      btn('CH' + (i + 1), () => focus(i), 'channel'),
+      el('strong', 'channelName', o.name),
+      line(el('b', 'peak'), el('b', 'reduction')),
       box(
         'fader',
         meter('pre:' + i),
@@ -1515,15 +2247,12 @@ function outputs() {
           ? command(null, 'mute', { output: i + 1, value: v })
           : mutate(() => (o.mute = v)),
       ),
-      el('b', 'reduction'),
       flag('Лимитер', !o.bypass, (v) => mutate(() => (o.bypass = !v))),
-      field(
-        'Потолок, дБ',
-        num(o.ceiling, (v) => mutate(() => (o.ceiling = v)), -24, 0, 0.1),
-      ),
-      btn('Тест', () => testTone(i + 1)),
     )
     ch.dataset.output = i
+    ch.onclick = () => {
+      if (outputIndex !== i) focus(i)
+    }
     strip.append(ch)
   })
   body.append(
@@ -1552,7 +2281,9 @@ function outputs() {
       btn('Стоп тест', () => post('generator/stop'), 'remove'),
     ),
     strip,
+    inspector,
   )
+  focus(outputIndex)
 }
 function testTone(ch) {
   const hz = num(400, () => {}, 20, 20000),
@@ -1723,6 +2454,10 @@ async function refreshFiles() {
   files = await api('files')
   if (page === 'Файлы') render()
 }
+let fileStorage = '',
+  fileUse = '',
+  fileKey = '',
+  fileSort = 'name'
 function library() {
   const list = box('scroll'),
     search = input('', () => {}, 'search'),
@@ -1749,12 +2484,126 @@ function library() {
     note('Файлы загружены')
   }
   const monitor = el('audio')
-  monitor.controls = true
+  monitor.controls = false
+  monitor.preload = 'none'
+  const info = card()
+  const side = card(title('Медиатека'))
+  const summary = small('')
+  const uses = box('line filters')
+  const format = select(
+    [
+      ['', 'Все форматы'],
+      ...[
+        ...new Set(files.map((f) => f.name.split('.').pop().toLowerCase())),
+      ].map((k) => [k, k.toUpperCase()]),
+    ],
+    '',
+    () => draw(),
+  )
+  for (const [k, name] of [
+    ['', 'Все файлы'],
+    ['media', 'Внутренний диск'],
+    ['usb', 'USB'],
+    ['ram', 'RAM'],
+  ]) {
+    const b = btn(
+      name + ' · ' + files.filter((f) => !k || k === f.storage).length,
+      () => {
+        fileStorage = k
+        draw()
+      },
+      '',
+    )
+    b.dataset.storage = k
+    side.append(b)
+  }
+  for (const [k, t] of [
+    ['', 'Все'],
+    ['used', 'Используются'],
+    ['free', 'Без связей'],
+  ]) {
+    const b = btn(t, () => {
+      fileUse = k
+      draw()
+    })
+    b.dataset.use = k
+    uses.append(b)
+  }
+  side.append(field('Загрузить или копировать на', storage))
+  api('storage').then((items) => {
+    for (const v of items) {
+      const b = side.querySelector('[data-storage="' + v.storage + '"]')
+      if (b)
+        b.after(
+          small(
+            v.available
+              ? (v.free / 1073741824).toFixed(2) + ' ГиБ свободно'
+              : 'Недоступно',
+          ),
+        )
+    }
+  })
+  const sort = select(
+    [
+      ['name', 'По имени'],
+      ['size', 'По размеру'],
+      ['length', 'По времени'],
+    ],
+    fileSort,
+    (v) => {
+      fileSort = v
+      draw()
+    },
+  )
+  const activeFile = (f) => fileKey === f.storage + f.file
+
   function draw() {
-    list.replaceChildren()
-    for (const f of files.filter((x) =>
-      x.name.toLowerCase().includes(search.value.toLowerCase()),
-    )) {
+    for (const b of side.querySelectorAll('[data-storage]'))
+      b.classList.toggle('on', b.dataset.storage === fileStorage)
+    for (const b of uses.children)
+      b.classList.toggle('on', b.dataset.use === fileUse)
+    const filtered = files.filter(
+      (f) =>
+        (!fileStorage || fileStorage === f.storage) &&
+        (!fileUse || (fileUse === 'used') === !!f.used.length) &&
+        (!format.value || f.name.toLowerCase().endsWith('.' + format.value)) &&
+        [f.name, ...f.used]
+          .join(' ')
+          .toLowerCase()
+          .includes(search.value.toLowerCase()),
+    )
+    filtered.sort((a, b) =>
+      fileSort === 'name'
+        ? a.name.localeCompare(b.name, 'ru')
+        : fileSort === 'size'
+          ? b.size - a.size
+          : (b.analysis.frames || 0) - (a.analysis.frames || 0),
+    )
+    summary.textContent =
+      'Найдено ' +
+      filtered.length +
+      ' из ' +
+      files.length +
+      ' · Выбрано ' +
+      selected.size
+    if (!filtered.some(activeFile)) {
+      monitor.pause()
+      fileKey = filtered.length ? filtered[0].storage + filtered[0].file : ''
+    }
+    list.replaceChildren(
+      box(
+        'fileRow',
+        small(''),
+        small(''),
+        small('Файл'),
+        small('Время'),
+        small('LUFS'),
+        small('Размер'),
+        small('Плееры'),
+      ),
+    )
+    info.hidden = !filtered.length
+    for (const f of filtered) {
       const base = 'files/' + f.file + '/',
         key = '?storage=' + f.storage
       const action = (name, extra = '') => post(base + name + key + extra)
@@ -1763,29 +2612,50 @@ function library() {
           ? selected.add(f.storage + f.file)
           : selected.delete(f.storage + f.file),
       )
-      list.append(
-        box(
-          'row',
-          check,
-          stack(
-            text(f.name),
-            small(
-              f.storage +
-                ' · ' +
-                (f.size / 1048576).toFixed(2) +
-                ' МиБ · ' +
-                (f.analysis.frames
-                  ? clock(f.analysis.frames / 48000)
-                  : 'Анализ…'),
-            ),
-            small(f.used.join(' · ') || 'Без назначений'),
-          ),
-          btn('▶', () => {
+      const activate = () => {
+        if (activeFile(f)) return
+        monitor.pause()
+        fileKey = f.storage + f.file
+        draw()
+      }
+      const tick = check.firstChild
+      tick.ariaLabel = 'Выбрать ' + f.name
+      tick.addEventListener('change', () => {
+        summary.textContent =
+          'Найдено ' +
+          filtered.length +
+          ' из ' +
+          files.length +
+          ' · Выбрано ' +
+          selected.size
+      })
+      const size = (f.size / 1048576).toFixed(2) + ' МиБ'
+      const row = box(
+        'fileRow' + (activeFile(f) ? ' selected' : ''),
+        check,
+        tool(
+          'play',
+          'Прослушать ' + f.name,
+          () => {
+            activate()
             audio.pause()
-            monitor.src = mediaURL(f)
             return monitor.play()
-          }),
-          btn('✎', () => {
+          },
+          'mini round',
+        ),
+        btn(f.name, activate, 'bare'),
+        small(f.analysis.frames ? clock(f.analysis.frames / 48000) : 'Анализ…'),
+        small(f.analysis.lufs?.toFixed(1) ?? '—'),
+        small(size),
+        small(f.used.join(', ') || '—'),
+      )
+      list.append(row)
+      if (!activeFile(f)) continue
+      if (!monitor.src.endsWith(mediaURL(f))) monitor.src = mediaURL(f)
+      info.replaceChildren(
+        line(
+          title(f.name),
+          btn('Переименовать', () => {
             const n = input(f.name, () => {})
             modal(
               'Переименовать',
@@ -1801,7 +2671,7 @@ function library() {
               ),
             )
           }),
-          link('↓', mediaURL(f)),
+          link('Скачать', mediaURL(f)),
           btn('Копировать', async () => {
             if (f.storage === storage.value)
               return note('Выберите другой носитель')
@@ -1823,50 +2693,231 @@ function library() {
             'remove',
           ),
         ),
+        small([f.storage, size, ...f.used].join(' · ')),
+        monitor,
+        audition(monitor, f, () => monitor.play()),
+        small('Прослушивание в браузере · без передачи в AES67'),
       )
     }
   }
-  search.placeholder = 'Поиск файлов'
+  search.placeholder = 'Имя файла или плеера'
   search.oninput = draw
   draw()
+  heading().append(
+    choose,
+    btn('+ Загрузить', () => choose.click(), 'primary'),
+    btn('Назначить выбранные', () => {
+      const picked = files.filter((f) => selected.has(f.storage + f.file))
+      if (!picked.length) return note('Отметьте файлы')
+      const ids = new Set(),
+        ps = doc.players.filter((p) => p.role === 'music')
+      modal(
+        'Добавить в плейлисты',
+        small('Файлов · ' + picked.length),
+        checks(
+          ps.map((p) => [p.id, label(p)]),
+          [],
+          (i, v) => (v ? ids.add(i) : ids.delete(i)),
+        ),
+        btn(
+          'Добавить',
+          () => {
+            for (const id of ids) for (const f of picked) addFile(player(id), f)
+            selected.clear()
+            dialog.close()
+            nav('Плееры')
+          },
+          'primary',
+        ),
+      )
+    }),
+    btn('Назначить сообщения', () => nav('Сообщения')),
+  )
   body.append(
-    card(
-      line(
-        search,
-        storage,
-        choose,
-        btn('+ Загрузить', () => choose.click(), 'primary'),
-        btn('Назначить выбранные', () => {
-          const picked = files.filter((f) => selected.has(f.storage + f.file))
-          if (!picked.length) return note('Отметьте файлы')
-          const ids = new Set(),
-            ps = doc.players.filter((p) => p.role === 'music')
-          modal(
-            'Добавить в плейлисты',
-            small('Файлов · ' + picked.length),
-            checks(
-              ps.map((p) => [p.id, label(p)]),
-              [],
-              (i, v) => (v ? ids.add(i) : ids.delete(i)),
-            ),
-            btn(
-              'Добавить',
-              () => {
-                for (const id of ids)
-                  for (const f of picked) addFile(player(id), f)
-                selected.clear()
-                dialog.close()
-                nav('Плееры')
-              },
-              'primary',
-            ),
-          )
-        }),
-        btn('Назначить сообщения', () => nav('Сообщения')),
-      ),
-      monitor,
-      list,
+    box(
+      'split library',
+      side,
+      card(box('line filters', search, format, sort), uses, list, summary),
     ),
+    info,
+  )
+}
+function sectionTabs(items, initial = 0, vertical = false) {
+  const bar = box(vertical ? 'stack menu' : 'line tabs')
+  const select = (i) => {
+    items.forEach(([, parts], index) => {
+      for (const part of parts) part.hidden = i !== index
+      bar.children[index].classList.toggle('on', i === index)
+      bar.children[index].setAttribute('aria-pressed', i === index)
+    })
+  }
+  items.forEach(([name, , icon], i) => {
+    const b = btn(name, () => select(i))
+    if (icon !== undefined) b.prepend(glyph(icon))
+    bar.append(b)
+  })
+  select(initial)
+  return bar
+}
+function mqttPreview(list) {
+  const rows = box('stack')
+  const brokers = list.length
+    ? list
+    : [{ prefix: 'aes67', client: 'Без подключения' }]
+  const connection = select(
+    brokers.map((b, i) => [i, b.client]),
+    0,
+    draw,
+  )
+  const kind = select(
+    [
+      ['player', 'Плеер'],
+      ['group', 'Группа'],
+      ['output', 'Выход'],
+    ],
+    'player',
+    () => draw(true),
+  )
+  const address = el('select'),
+    action = el('select'),
+    extra = box('line')
+  const topic = el('code'),
+    payload = el('code'),
+    topics = box('stack')
+  const copy = (x) =>
+    btn(
+      'Копировать',
+      async () => {
+        await navigator.clipboard.writeText(x.textContent)
+        note('Скопировано')
+      },
+      'compact',
+    )
+  function draw(reset = false) {
+    const b = brokers[connection.value],
+      base = b.prefix + '/' + active.installationId + '/v2/'
+    const out = kind.value === 'output',
+      group = kind.value === 'group'
+    if (reset) {
+      const entries = out
+        ? active.outputs.map((o, i) => [i + 1, o.name])
+        : (group ? active.groups : active.players).map((p) => [p.id, p.name])
+      address.replaceChildren(
+        ...entries.map(([id, name]) => new Option(id + ' · ' + name, id)),
+      )
+      const ops = [
+        ['gainDb', 'Уровень'],
+        ['mute', 'Отключить звук'],
+      ]
+      if (!out)
+        ops.unshift(
+          ['play', 'Пуск'],
+          ['track', 'Запустить сообщение'],
+          ['pause', 'Пауза'],
+          ['resume', 'Продолжить'],
+          ['stop', 'Стоп'],
+        )
+      action.replaceChildren(...ops.map(([k, n]) => new Option(n, k)))
+    }
+    const id = Number(address.value),
+      op = action.value
+    const ps = out
+      ? []
+      : group
+        ? active.players.filter((p) =>
+            active.groups.find((g) => g.id === id)?.players.includes(p.id),
+          )
+        : active.players.filter((p) => p.id === id)
+    topic.textContent = id
+      ? base + kind.value + '/' + id + '/cmd/' + (op === 'track' ? 'play' : op)
+      : 'Нет адресатов'
+    const message = select(
+      active.messages.map((m) => [m.id, m.name]),
+      '',
+      update,
+    )
+    const gain = num(-12, update, -80, out ? 0 : 12, 0.1)
+    function update() {
+      const tid = Number(message.value)
+      payload.textContent =
+        op === 'gainDb'
+          ? gain.value
+          : op === 'track'
+            ? tid
+              ? JSON.stringify({ track: tid })
+              : 'Нет сообщений'
+            : '1'
+      rows.replaceChildren(title(group ? 'Состав группы' : 'Адресат'))
+      topics.replaceChildren(title('Ожидаемое состояние'))
+      for (const p of ps) {
+        const t = p.tracks.find((t) => t.id === tid)
+        const allowed = !b.players || b.players.includes(p.id)
+        const outputs = active.routes
+          .filter((r) => r.player === p.id && !r.mute)
+          .map((r) => 'CH' + r.output)
+        rows.append(
+          box(
+            'row',
+            text(label(p)),
+            text(
+              op === 'track'
+                ? fileOf(t)?.name || 'Нет назначения'
+                : p.tracks.length + ' записей',
+            ),
+            text(outputs.join(' · ') || 'Нет выхода'),
+            small(
+              !allowed
+                ? 'Нет доступа'
+                : !b.commands
+                  ? 'Команды отключены'
+                  : op === 'track' && !t
+                    ? 'Нет трека · команда отклоняется'
+                    : 'В составе',
+            ),
+          ),
+        )
+        topics.append(el('code', '', base + 'player/' + p.id + '/state/status'))
+      }
+      topics.hidden = !ps.length
+    }
+    extra.replaceChildren(
+      op === 'track'
+        ? message
+        : op === 'gainDb'
+          ? gain
+          : small('QoS 1 · Retain выкл.'),
+    )
+    update()
+  }
+  address.onchange = action.onchange = () => draw()
+  draw(true)
+  return stack(
+    line(
+      small('Подключение'),
+      connection,
+      small('Предпросмотр без отправки в MQTT'),
+    ),
+    card(
+      title('Проверка команды'),
+      box(
+        'fields',
+        field('Тип', kind),
+        field('Адресат', address),
+        field('Действие', action),
+        field('Параметры', extra),
+      ),
+      box(
+        'row',
+        small('Топик'),
+        topic,
+        copy(topic),
+        small('Payload'),
+        payload,
+        copy(payload),
+      ),
+    ),
+    card(rows),
+    topics,
   )
 }
 async function brokers() {
@@ -1879,6 +2930,25 @@ async function brokers() {
     grid,
   )
   const list = await api('mqtt')
+  if (!grid.isConnected) return
+  const preview = mqttPreview(list),
+    logs = card(title('Журнал MQTT')),
+    tools = grid.previousElementSibling
+  body.append(preview, logs)
+  heading().append(
+    sectionTabs([
+      ['Команды', [preview]],
+      ['Подключения', [tools, grid]],
+      ['Журнал', [logs]],
+    ]),
+  )
+  api('diagnostics').then((d) => {
+    const entries = d.events.filter(([, code]) => code.includes('MQTT'))
+    if (!entries.length)
+      logs.append(small('Нет зарегистрированных событий MQTT'))
+    for (const [ts, code, s] of entries.reverse())
+      logs.append(box('row', small(ts), text(code), small(s)))
+  })
   if (!list.length)
     grid.append(
       card(
@@ -1990,7 +3060,23 @@ async function diagnostics() {
   const issues = box('stack'),
     events = box('scroll'),
     result = box('grid')
-  const grid = box('grid')
+  const units = ['Аудиодвижок', 'AES67', 'PTP'].map((n) => card(title(n)))
+  const grid = box('grid units', ...units)
+  const banner = card(title('Ожидание данных'))
+  const canvas = el('canvas', 'cycle')
+  canvas.width = 1200
+  canvas.height = 180
+  const chart = card(
+    line(
+      title('Аудиоцикл · мкс'),
+      el('span', 'good', 'Рендер'),
+      el('span', 'ice', 'Пробуждение'),
+      small('Последняя минута'),
+    ),
+    canvas,
+  )
+  banner.className = 'banner'
+  body.append(banner)
   for (const [k, t] of [
     ['revision', 'Редакция'],
     ['frame', 'Кадр'],
@@ -2009,10 +3095,16 @@ async function diagnostics() {
   ]) {
     const val = title('—')
     val.dataset.metric = k
-    grid.append(card(small(t), val))
+    const idx = ['ptp', 'gmChanges', 'jitter'].includes(k)
+      ? 2
+      : ['rtp', 'packetRate', 'rtpGaps', 'rtpTimestamps'].includes(k)
+        ? 1
+        : 0
+    units[idx].append(box('row', text(t), val))
   }
   body.append(
     grid,
+    chart,
     line(
       btn(
         'Проверить готовность',
@@ -2046,6 +3138,14 @@ async function diagnostics() {
     result,
     card(title('Неисправности'), issues),
     card(title('Журнал'), events),
+  )
+  const actions = result.previousElementSibling
+  heading().append(
+    sectionTabs([
+      ['Монитор', [grid, chart, banner]],
+      ['Готовность', [actions, result]],
+      ['Журнал', [events.parentNode]],
+    ]),
   )
   const d = await api('diagnostics')
   if (!d.issues.length)
@@ -2150,6 +3250,57 @@ async function settings() {
       ),
     ),
   )
+  const group = body.lastChild
+  const [network, disks, admin, logins, keys, backup] = group.children
+  const system = card(
+    title('Устройство'),
+    line(small('Установка'), text(active.installationId)),
+    line(small('Рабочая редакция'), text(String(rev))),
+    line(small('Черновик'), text(String(version))),
+  )
+  const audioInfo = card(
+    title('AES67 и PTP'),
+    small('Текущее состояние передатчика'),
+    ...['ptp', 'rtp', 'packetRate', 'gmChanges'].map((k, i) => {
+      const v = small('—')
+      v.dataset.metric = k
+      return box(
+        'row',
+        text(
+          [
+            'Синхронизация',
+            'Передача RTP',
+            'Пакетов в секунду',
+            'Смены ведущих часов',
+          ][i],
+        ),
+        v,
+      )
+    }),
+    btn('Диагностика', () => nav('Диагностика')),
+  )
+  const service = card(
+    title('Обслуживание'),
+    btn('Открыть диагностику', () => nav('Диагностика')),
+    link('Экспорт ZIP', '/api/v2/diagnostics/export'),
+  )
+  group.className = 'stack'
+  group.append(system, audioInfo, service)
+  const menu = sectionTabs(
+    [
+      ['Устройство', [system], 0],
+      ['Сеть', [network], 6],
+      ['AES67 и PTP', [audioInfo], 4],
+      ['Хранение', [disks], 5],
+      ['Доступ и API', [admin, logins, keys], 1],
+      ['Копии и версии', [backup], 3],
+      ['Обслуживание', [service], 8],
+    ],
+    1,
+    true,
+  )
+  menu.setAttribute('aria-label', 'Параметры')
+  body.append(box('split preferences', menu, group))
   for (const v of await api('storage'))
     storage.append(
       line(
