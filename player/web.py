@@ -84,6 +84,8 @@ def create(v2=None):
         app.state.bridges = (
             [] if os.environ.get("PLAYER_DEMO") == "1" else load(service)
         )
+        if v2:
+            service.mqtt_bridges = app.state.bridges
         for b in app.state.bridges:
             b.start()
         watcher = threading.Thread(

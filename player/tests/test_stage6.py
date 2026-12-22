@@ -132,7 +132,7 @@ def test_reconnect():
     b.last = {old: "stopped"}
     b.connected(b.client, None, None, SimpleNamespace(is_failure=False), None)
     b.refresh()
-    b.client.publish.assert_any_call(old, b"", retain=True)
+    b.client.publish.assert_any_call(old, b"", qos=1, retain=True)
     assert b.last[b.node + "/health"] == "ok"
     b.error = "STATE"
     b.client.reset_mock()

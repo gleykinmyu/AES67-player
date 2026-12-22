@@ -1,6 +1,9 @@
 """MQTT v2 adapter. Brokers share neither command topics nor credentials."""
 
 import json
+import hashlib
+import os
+import tempfile
 import re
 import time
 from collections import deque, OrderedDict
@@ -32,6 +35,37 @@ class Bridge(Base):
         self.requests = OrderedDict()
         self.records = deque(maxlen=100)
         self.record_lock = Lock()
+        self.manifest = None
+        self.owned = set()
+        if hasattr(s, "home"):
+            identity = json.dumps(
+                [cfg.host, cfg.port, cfg.client, cfg.tls, cfg.username, cfg.bind]
+            )
+            name = hashlib.sha256(identity.encode()).hexdigest()[:32]
+            self.manifest = s.home / ("mqtt-retained-" + name + ".json")
+            if self.manifest.exists():
+                topics = json.loads(self.manifest.read_bytes())
+                if not isinstance(topics, list) or not all(
+                    isinstance(t, str)
+                    and t
+                    and not any(c in t for c in ("+", "#", "\0"))
+                    for t in topics
+                ):
+                    raise ValueError("MQTT_MANIFEST")
+                self.owned = set(topics)
+
+    def save_topics(self, topics):
+        if topics == self.owned:
+            return
+        if self.manifest is not None:
+            with tempfile.NamedTemporaryFile(
+                dir=self.s.home, mode="w", delete=False
+            ) as f:
+                json.dump(sorted(topics), f)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(f.name, self.manifest)
+        self.owned = topics
 
     def record(self, kind):
         with self.record_lock:
@@ -51,6 +85,7 @@ class Bridge(Base):
         keys = ("host", "port", "client", "tls", "username", "bind")
         if all(getattr(self.cfg, key) == getattr(old.cfg, key) for key in keys):
             self.last = old.last.copy()
+            self.owned = old.owned.copy()
 
     def addresses(self, s, cfg):
         base = f"{cfg.prefix}/{s.doc.installationId}/v2"
@@ -255,8 +290,27 @@ class Bridge(Base):
         self.since = status["seq"]
         self.instance = status["engine"]
         items = {k: stringify(v) for k, v in items.items()}
-        for path in self.last.keys() - items.keys():
-            self.client.publish(path, b"", retain=True)
+        retained = {p for p in items if not p.endswith("/position")}
+        obsolete = (
+            self.owned | {p for p in self.last if not p.endswith("/position")}
+        ) - retained
+        for peer in tuple(getattr(self.s, "mqtt_bridges", ())):
+            if peer is not self and all(
+                getattr(peer.cfg, k) == getattr(self.cfg, k)
+                for k in ("host", "port", "tls")
+            ):
+                obsolete.difference_update(peer.owned)
+        # Keep tombstones until delivery is acknowledged, including across restart.
+        self.save_topics(self.owned | obsolete | retained)
+        deletes = [
+            self.client.publish(path, b"", qos=1, retain=True) for path in obsolete
+        ]
+        deadline = time.monotonic() + 2
+        for info in deletes:
+            info.wait_for_publish(max(0.001, deadline - time.monotonic()))
+            if not info.is_published():
+                raise Error("MQTT_ACK")
+        self.save_topics(retained)
         for path, value in items.items():
             if (
                 resend

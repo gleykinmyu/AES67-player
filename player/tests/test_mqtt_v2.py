@@ -1,7 +1,6 @@
 """Loopback only. Run inside the isolated integration image."""
 
 import json
-import json
 import shutil
 import socket
 import subprocess
@@ -160,3 +159,56 @@ def test_multi(player, tmp_path):
             p.wait(timeout=5)
         service.db.close()
         service.monitor.db.close()
+
+
+def test_retained_after_control_restart(tmp_path):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from threading import RLock
+
+    cfg = Broker(
+        host="localhost",
+        port=1883,
+        client="test6",
+        username="local",
+        password="test",
+        tls=False,
+        commands=True,
+        wb=True,
+        ha=True,
+    )
+    doc = SimpleNamespace(
+        installationId="demo", players=[SimpleNamespace(id=1, name="Demo")]
+    )
+    state = dict(
+        ready=True,
+        engine="e",
+        events=[],
+        seq=0,
+        revision=1,
+        ptp="locked",
+        players={"1": {"status": "playing", "position": 1.2}},
+    )
+    service = SimpleNamespace(
+        lock=RLock(), home=tmp_path, node="test", doc=doc, state=lambda **kw: state
+    )
+    old = Bridge(service, cfg)
+    old.client = Mock()
+    old.refresh()
+    obsolete = {key for key in old.last if not key.endswith("/position")}
+    changed = cfg.model_copy(update={"prefix": "other", "players": set()})
+    peer = Bridge(service, cfg.model_copy(update={"client": "shared"}))
+    shared = next(t for t in obsolete if t.startswith("/devices/"))
+    peer.owned = {shared}
+    service.mqtt_bridges = [peer]
+    new = Bridge(service, changed)
+    new.client = Mock()
+    new.refresh()
+    removed = {c.args[0] for c in new.client.publish.call_args_list if c.args[1] == b""}
+    assert removed == obsolete - {shared}
+    assert any(t.startswith("/devices/") for t in removed)
+    assert any(t.startswith("homeassistant/") for t in removed)
+    other = Bridge(service, changed.model_copy(update={"port": 1884}))
+    other.client = Mock()
+    other.refresh()
+    assert not any(c.args[1] == b"" for c in other.client.publish.call_args_list)
