@@ -16,6 +16,10 @@ def sample():
         locked=s["ptp"] == "locked",
         rtp=m["rtp"] and 0 <= time.time() - m["timestamp"] < 4,
         engine=s["engine"],
+        observer=m.get("observer"),
+        sampleTime=time.monotonic(),
+        continuousErrors=m.get("continuousErrors"),
+        captureDrops=m.get("captureDrops"),
         frame=s["frame"],
         xruns=s["xruns"],
         drops=s["drops"],
@@ -31,6 +35,12 @@ def sample():
 def problems(prev, cur):
     errors = [key for key in ("ready", "locked", "rtp") if not cur[key]]
     if prev:
+        if cur.get("observer") != prev.get("observer"):
+            errors.append("observer")
+        if cur.get("wraps", 0) < prev.get("wraps", 0):
+            errors.append("wraps")
+        if "sampleTime" in prev and not 0 < cur["sampleTime"] - prev["sampleTime"] <= 15:
+            errors.append("interval")
         if cur["engine"] != prev["engine"]:
             errors.append("engine")
         for key in ("frame", "packets"):
@@ -45,6 +55,9 @@ def problems(prev, cur):
         "masterChanges",
     ):
         if cur[key] != (prev[key] if prev else 0):
+            errors.append(key)
+    for key in ("continuousErrors", "captureDrops"):
+        if cur.get(key) != (prev.get(key) if prev else 0) and (prev or cur.get(key)):
             errors.append(key)
     return errors
 
@@ -73,7 +86,8 @@ def run(log, seconds):
                 failedSamples=failures,
                 errors=errors,
                 complete=elapsed >= seconds,
-                **{k: v for k, v in cur.items() if k != "engine"},
+                passed=elapsed >= seconds and not failures,
+                **{k: v for k, v in cur.items() if k not in ("engine", "observer", "sampleTime")},
             )
             print(json.dumps(row), file=log, flush=True)
             due = elapsed + 60

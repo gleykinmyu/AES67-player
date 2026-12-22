@@ -1,5 +1,7 @@
 """Sender-side RAVENNA telemetry. Inspect only outgoing RTP headers on the configured NIC."""
 
+from collections import deque
+import uuid
 import ipaddress
 import json
 import os
@@ -13,6 +15,14 @@ import urllib.request
 
 class Counters:
     def __init__(self):
+        self.observer = uuid.uuid4().hex
+        self.before = deque(maxlen=32)
+        self.incident = []
+        self.remaining = 0
+        self.priority = False
+        self.duplicates = self.continuous = self.late = self.reordered = 0
+        self.seen = {}
+        self.missing = set()
         self.previous = None
         self.total = self.gaps = self.timestamps = self.restarts = 0
         self.first_us = self.latest_us = None
@@ -24,19 +34,58 @@ class Counters:
         if header[42] != 128 or header[43] & 127 != 98:
             return
         seq, ts, source = struct.unpack_from("!HII", header, 44)
+        point = (seq, ts, captured_us)
+        forward = True
+        anomaly = priority = False
         if self.previous:
             old, stamp, stream = self.previous
             if source != stream:
                 self.restarts += 1
+                self.seen.clear()
+                self.missing.clear()
+                anomaly = True
             else:
-                if seq != (old + 1) % 65536:
+                step = (seq - old) % 65536
+                forward = 0 < step < 32768
+                if not forward:
+                    if seq in self.missing:
+                        self.late += 1
+                        self.missing.remove(seq)
+                    elif seq in self.seen:
+                        self.duplicates += 1
+                    else:
+                        self.reordered += 1
+                elif step > 1:
+                    self.missing.update(
+                        (seq - n) % 65536 for n in range(1, min(step, 1025))
+                    )
+                if step != 1:
+                    anomaly = True
                     self.gaps += 1
                 if ts != (stamp + 48) % (1 << 32):
                     self.timestamps += 1
-                elif ts < stamp:
+                    if step == 1:
+                        priority = True
+                        self.continuous += 1
+                        anomaly = True
+                elif forward and ts < stamp:
                     self.wraps += 1
         self.total += 1
-        self.previous = seq, ts, source
+        if forward:
+            self.previous = seq, ts, source
+            if self.total % 512 == 0:
+                self.missing = {n for n in self.missing if (seq - n) % 65536 < 1024}
+        self.seen[seq] = None
+        if len(self.seen) > 1024:
+            del self.seen[next(iter(self.seen))]
+        if anomaly and (not self.remaining or (priority and not self.priority)):
+            self.priority = priority
+            self.incident = list(self.before)
+            self.remaining = 33
+        if self.remaining:
+            self.incident.append(point)
+            self.remaining -= 1
+        self.before.append(point)
         if self.first_us is None:
             self.first_us = captured_us
             self.window = self.total
@@ -141,6 +190,13 @@ def observe(nic, address, output):
                 rtp=delta > 0,
                 packetRate=counts.rate(),
                 packets=counts.total,
+                observer=counts.observer,
+                continuousErrors=counts.continuous,
+                duplicates=counts.duplicates,
+                late=counts.late,
+                reordered=counts.reordered,
+                captureDrops=None,
+                incident=counts.incident,
                 timestampWraps=counts.wraps,
                 rtpGaps=counts.gaps,
                 rtpTimestamps=counts.timestamps,
