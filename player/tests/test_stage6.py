@@ -259,3 +259,33 @@ def test_pending_recovery(player, tmp_path):
         assert not c.db.execute("SELECT * FROM v2_pending").fetchall()
     assert c.db.execute("SELECT count(*) FROM v2_history").fetchone()[0] == 10
     c.db.close()
+
+
+def test_drop_statistics():
+    from player.observe import CaptureStats
+
+    stats = CaptureStats()
+    assert stats.drops(0) is None
+    stats.feed(b"100 packets captured, 101 received, 2 packets dropped ", 1)
+    assert stats.drops(1) is None
+    stats.feed(b"by kernel\n", 2)
+    assert stats.drops(3) == 2
+    assert stats.drops(20) is None
+
+
+def test_reconfigure_retained():
+    from player.mqtt_v2 import Bridge, Broker
+    from types import SimpleNamespace
+
+    cfg = Broker(
+        host="localhost", client="test6", username="local", password="test", tls=False
+    )
+    s = SimpleNamespace(node="test", doc=SimpleNamespace(installationId="demo"))
+    old = Bridge(s, cfg)
+    old.last = {"own": "value"}
+    new = Bridge(s, cfg.model_copy(update={"prefix": "other"}))
+    new.inherit_topics(old)
+    assert new.last == old.last
+    unrelated = Bridge(s, cfg.model_copy(update={"port": 1234}))
+    unrelated.inherit_topics(old)
+    assert not unrelated.last

@@ -20,6 +20,7 @@ def sample():
         sampleTime=time.monotonic(),
         continuousErrors=m.get("continuousErrors"),
         captureDrops=m.get("captureDrops"),
+        timing=s.get("timing"),
         frame=s["frame"],
         xruns=s["xruns"],
         drops=s["drops"],
@@ -39,7 +40,10 @@ def problems(prev, cur):
             errors.append("observer")
         if cur.get("wraps", 0) < prev.get("wraps", 0):
             errors.append("wraps")
-        if "sampleTime" in prev and not 0 < cur["sampleTime"] - prev["sampleTime"] <= 15:
+        if (
+            "sampleTime" in prev
+            and not 0 < cur["sampleTime"] - prev["sampleTime"] <= 15
+        ):
             errors.append("interval")
         if cur["engine"] != prev["engine"]:
             errors.append("engine")
@@ -66,6 +70,7 @@ def run(log, seconds):
     start = time.monotonic()
     prev = None
     count = failures = 0
+    coverage = True
     due = 0
     while True:
         elapsed = int(time.monotonic() - start)
@@ -73,6 +78,7 @@ def run(log, seconds):
         try:
             cur = sample()
             errors = problems(prev, cur)
+            coverage &= cur["captureDrops"] is not None and cur["observer"] is not None
             prev = cur
         except (Error, KeyError, TypeError, OSError, ValueError):
             errors = ["unavailable"]
@@ -86,8 +92,16 @@ def run(log, seconds):
                 failedSamples=failures,
                 errors=errors,
                 complete=elapsed >= seconds,
-                passed=elapsed >= seconds and not failures,
-                **{k: v for k, v in cur.items() if k not in ("engine", "observer", "sampleTime")},
+                passed=(
+                    False
+                    if failures
+                    else True if elapsed >= seconds and coverage else None
+                ),
+                **{
+                    k: v
+                    for k, v in cur.items()
+                    if k not in ("engine", "observer", "sampleTime")
+                },
             )
             print(json.dumps(row), file=log, flush=True)
             due = elapsed + 60

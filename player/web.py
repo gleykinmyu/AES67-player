@@ -499,6 +499,8 @@ def create(v2=None):
             persist(service, [b.cfg for b in new])
             if old:
                 old.close()
+                if v2 and config:
+                    new[-1].inherit_topics(old)
             bridges[:] = new
             if config:
                 new[-1].start()

@@ -47,6 +47,11 @@ class Bridge(Base):
         super().disconnected(*args)
         self.record("disconnected")
 
+    def inherit_topics(self, old):
+        keys = ("host", "port", "client", "tls", "username", "bind")
+        if all(getattr(self.cfg, key) == getattr(old.cfg, key) for key in keys):
+            self.last = old.last.copy()
+
     def addresses(self, s, cfg):
         base = f"{cfg.prefix}/{s.doc.installationId}/v2"
         return base, base + "/node/" + s.node

@@ -2,6 +2,8 @@
 
 from collections import deque
 import uuid
+import signal
+import re
 import ipaddress
 import json
 import os
@@ -11,6 +13,26 @@ import struct
 import subprocess
 import time
 import urllib.request
+
+
+class CaptureStats:
+    def __init__(self):
+        self.tail = b""
+        self.updated = None
+        self.value = None
+
+    def feed(self, chunk, now):
+        lines = (self.tail + chunk).split(b"\n")
+        self.tail = lines.pop()[-512:]
+        for line in lines:
+            match = re.search(rb"(\d+) (?:packets? )?dropped by kernel", line)
+            if match:
+                self.updated = now
+                self.value = int(match[1])
+
+    def drops(self, now):
+        if self.updated is not None and 0 <= now - self.updated < 12:
+            return self.value
 
 
 class Counters:
@@ -141,7 +163,14 @@ def observe(nic, address, output):
         "-",
         "ip and udp and dst host " + address + " and udp[4:2]=1172 and udp[9]&127=98",
     ]
-    capture = subprocess.Popen(args, stdout=subprocess.PIPE, bufsize=0)
+    capture = subprocess.Popen(
+        args,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        env={**os.environ, "LC_ALL": "C"},
+        bufsize=0,
+    )
+    stats = CaptureStats()
     now = time.monotonic()
     start = now
     buf = bytearray()
@@ -150,9 +179,16 @@ def observe(nic, address, output):
     master = None
     order = None
     check = now + 15
+    query = now + 5
     try:
         while capture.poll() is None:
-            if select.select([capture.stdout], [], [], 0.25)[0]:
+            readable = select.select([capture.stdout, capture.stderr], [], [], 0.25)[0]
+            if capture.stderr in readable:
+                diagnostic = os.read(capture.stderr.fileno(), 4096)
+                if not diagnostic:
+                    break
+                stats.feed(diagnostic, time.monotonic())
+            if capture.stdout in readable:
                 chunk = os.read(capture.stdout.fileno(), 65536)
                 if not chunk:
                     break
@@ -175,6 +211,10 @@ def observe(nic, address, output):
             now = time.monotonic()
             if now - start < 1:
                 continue
+            if now >= query and counts.total:
+                # tcpdump on Linux reports counters without interrupting capture.
+                capture.send_signal(signal.SIGUSR1)
+                query = now + 5
             if now >= check:
                 if target() != address:
                     raise RuntimeError("SOURCE_CHANGED")
@@ -195,7 +235,7 @@ def observe(nic, address, output):
                 duplicates=counts.duplicates,
                 late=counts.late,
                 reordered=counts.reordered,
-                captureDrops=None,
+                captureDrops=stats.drops(now),
                 incident=counts.incident,
                 timestampWraps=counts.wraps,
                 rtpGaps=counts.gaps,
