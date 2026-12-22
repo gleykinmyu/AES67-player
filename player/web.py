@@ -26,6 +26,22 @@ from player.model_v2 import Installation, Showfile
 from player.ipc import Error, call
 
 
+class Snapshots:
+    """One in-flight read per application, for full cookie sessions only."""
+
+    def __init__(self, read):
+        self.read = read
+        self.task = None
+        self.until = 0
+
+    async def get(self):
+        now = time.monotonic()
+        if self.task is None or (self.task.done() and now >= self.until):
+            self.until = now + 0.05
+            self.task = asyncio.create_task(asyncio.to_thread(self.read))
+        return dict(await asyncio.shield(self.task))
+
+
 def create(v2=None):
     if v2 is None:
         v2 = os.getenv("PLAYER_V2") == "1"
@@ -63,6 +79,7 @@ def create(v2=None):
         title="Управление AES67", version="2.0" if v2 else "1.0", lifespan=lifespan
     )
     app.state.service = service
+    snapshots = Snapshots(service.state)
     app.state.auth = auth
     api = APIRouter(prefix="/api/v2" if v2 else "/api/v1")
 
@@ -395,7 +412,7 @@ def create(v2=None):
             last = None
             while auth.valid(sid):
                 try:
-                    data = await asyncio.to_thread(service.state)
+                    data = await snapshots.get()
                     if "jobs" in channels:
                         data["jobs"] = library.jobs.copy()
                 except Error as e:

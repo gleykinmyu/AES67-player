@@ -308,6 +308,7 @@
             "items": {
               "$ref": "#/components/schemas/Player"
             },
+            "maxItems": 64,
             "title": "Players",
             "type": "array"
           },
@@ -315,6 +316,7 @@
             "items": {
               "$ref": "#/components/schemas/Route"
             },
+            "maxItems": 256,
             "title": "Routes",
             "type": "array"
           },

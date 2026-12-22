@@ -32,7 +32,7 @@ class Bridge(Base):
         if reason.is_failure:
             self.error = "AUTH"
             return
-        self.last = {}
+        self.reconnect = getattr(self, "reconnect", 0) + 1
         self.since = None
         self.error = None
         if self.cfg.commands:
@@ -119,10 +119,13 @@ class Bridge(Base):
             self.event(self.base + "/event/error", getattr(exc, "code", "VALUE"))
 
     def refresh(self):
+        generation = getattr(self, "reconnect", 0)
+        resend = generation != getattr(self, "sent", None)
         with self.s.lock:
             status = self.s.state(since=self.since)
             doc = self.s.doc
-        items = {self.will: "online"}
+        health = self.node + "/health"
+        items = {self.will: "online", health: "ok" if status["ready"] else "critical"}
         if self.cfg.states:
             items[self.node + "/ptp"] = status["ptp"]
             items[self.base + "/revision"] = status["revision"]
@@ -200,9 +203,14 @@ class Bridge(Base):
         for path in self.last.keys() - items.keys():
             self.client.publish(path, b"", retain=True)
         for path, value in items.items():
-            if self.last.get(path) != value:
+            if (
+                resend
+                or self.last.get(path) != value
+                or (path == health and self.error)
+            ):
                 self.client.publish(path, value, retain=not path.endswith("/position"))
         self.last = items
+        self.sent = generation
 
 
 def persist(service, configs):

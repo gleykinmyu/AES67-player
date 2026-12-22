@@ -105,11 +105,11 @@ class Showfile(Record):
 class Installation(Record):
     schemaVersion: Literal[2]
     installationId: Key
-    players: list[Player]
+    players: list[Player] = Field(max_length=64)
     groups: list[Group]
     messages: list[Message]
     outputs: list[Channel] = Field(min_length=8, max_length=8)
-    routes: list[Route]
+    routes: list[Route] = Field(max_length=256)
 
     @model_validator(mode="after")
     def references(self):

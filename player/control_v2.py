@@ -262,7 +262,11 @@ class Control:
                 ensure(1 <= len(ids) <= 16, "BATCH", 422)
                 for p in self.doc.players:
                     if p.id in ids:
-                        ensure(p.tracks, "UNAVAILABLE", 422)
+                        ensure(
+                            p.tracks or action in ("stop", "pause", "resume"),
+                            "UNAVAILABLE",
+                            422,
+                        )
                         if order.track is not None:
                             ensure(
                                 any(t.id == order.track for t in p.tracks), "TRACK", 422
@@ -275,23 +279,33 @@ class Control:
     def preflight(self):
         with self.lock:
             s = self.state()
+            outputs = s.get("outputs") or [o.model_dump() for o in self.doc.outputs]
+            audible = {i for i, o in enumerate(outputs, 1) if not o.get("mute")}
+            populated = [p for p in self.doc.players if p.tracks]
             checks = dict(
                 engine=s["ready"],
                 revision=self.rev == s["revision"],
                 ptp=s["ptp"] == "locked",
                 media=not s["degraded"],
-                routes=bool(self.doc.players)
+                routes=bool(populated)
                 and all(
-                    p.tracks
-                    and any(r.player == p.id and not r.mute for r in self.doc.routes)
-                    for p in self.doc.players
+                    not s.get("players", {}).get(str(p.id), {}).get("mute", p.mute)
+                    and any(
+                        r.player == p.id and not r.mute and r.output in audible
+                        for r in self.doc.routes
+                    )
+                    for p in populated
                 ),
                 rtp=s.get("rtp"),
                 receiver=None,
             )
+            local = all(checks[k] for k in ("engine", "revision", "media", "routes"))
+            tx = checks["rtp"]
             return dict(
                 checks=checks,
-                local=all(checks[k] for k in ("engine", "revision", "media", "routes")),
+                local=local,
+                transmission="UNKNOWN" if tx is None else "PASS" if tx else "FAIL",
+                ready=local and checks["ptp"] and tx is True,
                 verified=False,
             )
 

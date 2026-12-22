@@ -46,3 +46,95 @@ def test_reset():
     assert set(
         problems(s, dict(s, frame=2, packets=2, wraps=0, observer="b", sampleTime=25))
     ) == {"observer", "wraps", "interval"}
+
+
+def test_preflight(tmp_path):
+    from player.tests.test_runtime_v2 import installation
+    from player.control_v2 import Control
+    from types import SimpleNamespace
+    from threading import RLock
+
+    (tmp_path / "media").mkdir()
+    doc = installation(tmp_path)
+    s = dict(ready=True, revision=1, ptp="locked", degraded=False, rtp=False)
+    c = SimpleNamespace(doc=doc, state=lambda: s, rev=1, lock=RLock())
+    report = Control.preflight(c)
+    assert report["local"] and not report["ready"] and report["transmission"] == "FAIL"
+    del s["rtp"]
+    assert Control.preflight(c)["transmission"] == "UNKNOWN"
+    s["rtp"] = True
+    doc.players[-1].tracks.clear()
+    assert Control.preflight(c)["ready"]
+    doc.players[0].mute = True
+    assert not Control.preflight(c)["ready"]
+
+
+def test_capacity(tmp_path):
+    from player.tests.test_runtime_v2 import installation
+    from player.model_v2 import Installation
+    import pytest
+
+    (tmp_path / "media").mkdir()
+    doc = installation(tmp_path).model_dump()
+    doc["players"] += [
+        dict(doc["players"][0], id=i, tracks=[]) for i in range(300, 361)
+    ]
+    with pytest.raises(ValueError, match="64"):
+        Installation.model_validate(doc)
+
+
+def test_shared():
+    import asyncio
+    from player.web import Snapshots
+    from unittest.mock import Mock
+
+    async def run():
+        read = Mock(return_value={"seq": 1})
+        snapshots = Snapshots(read)
+        rows = await asyncio.gather(*(snapshots.get() for _ in range(20)))
+        assert read.call_count == 1
+        rows[0]["jobs"] = {}
+        assert "jobs" not in rows[1]
+        await asyncio.sleep(0.06)
+        await snapshots.get()
+        assert read.call_count == 2
+
+    asyncio.run(run())
+
+
+def test_reconnect():
+    from player.mqtt_v2 import Bridge, Broker
+    from types import SimpleNamespace
+    from threading import RLock
+    from unittest.mock import Mock
+
+    cfg = Broker(
+        host="localhost",
+        port=1883,
+        client="test6",
+        username="local",
+        password="test",
+        tls=False,
+        commands=False,
+    )
+    doc = SimpleNamespace(installationId="demo", players=[])
+    s = SimpleNamespace(
+        lock=RLock(),
+        node="test",
+        doc=doc,
+        state=lambda **kw: dict(
+            ready=True, events=[], engine="e", seq=1, revision=1, ptp="locked"
+        ),
+    )
+    b = Bridge(s, cfg)
+    b.client = Mock()
+    old = b.base + "/player/12/state/status"
+    b.last = {old: "stopped"}
+    b.connected(b.client, None, None, SimpleNamespace(is_failure=False), None)
+    b.refresh()
+    b.client.publish.assert_any_call(old, b"", retain=True)
+    assert b.last[b.node + "/health"] == "ok"
+    b.error = "STATE"
+    b.client.reset_mock()
+    b.refresh()
+    b.client.publish.assert_any_call(b.node + "/health", "ok", retain=True)
