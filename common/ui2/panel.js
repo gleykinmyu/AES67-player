@@ -87,9 +87,6 @@ let page = pages[0],
   next,
   files = [],
   state = {},
-  ws,
-  retry,
-  expiry,
   toastTimer,
   pending = false
 let pid = 0,
@@ -106,6 +103,7 @@ const audio = new Audio()
 let preview = 0,
   target = 0
 const errors = {
+  REVISION_CONFLICT: 'Редакция изменилась. Локальные правки сохранены в этой вкладке.',
   CONFLICT: 'Редакция изменилась. Загрузите данные заново.',
   STALE: 'Состояние изменилось. Повторите просмотр.',
   PROTECTED: 'Плеер защищён',
@@ -259,6 +257,8 @@ function notifyChange() {
     (dirty() ? 'Не сохранено' : changed() ? 'Ожидает применения' : 'Применён') +
     (state.revision > rev ? '   ·   Есть новая редакция' : '')
   $('#changes').hidden = !dirty() && !changed() && !(state.revision > rev)
+  const refresh = body.querySelector('.refresh')
+  if (refresh) refresh.disabled = pending
   $('#apply').disabled = pending || !changed()
   $('#save').disabled = pending || !dirty()
   $('#discard').disabled = pending || !dirty()
@@ -285,40 +285,41 @@ window.onunhandledrejection = (e) => {
   e.preventDefault()
   note(e.reason?.message || 'Ошибка операции')
 }
-async function api(path, method = 'GET', data, key) {
-  const headers = { 'X-CSRF': csrf || '' }
-  if (key) headers['Idempotency-Key'] = key
-  if (data && !(data instanceof FormData)) {
-    headers['Content-Type'] = 'application/json'
-    data = JSON.stringify(data)
+const { api, post, command } = createApi()
+function createApi() {
+  async function api(path, method = 'GET', data, key) {
+    const headers = { 'X-CSRF': csrf || '' }
+    if (key) headers['Idempotency-Key'] = key
+    if (data && !(data instanceof FormData)) {
+      headers['Content-Type'] = 'application/json'
+      data = JSON.stringify(data)
+    }
+    const response = await fetch('/api/v2/' + path, {
+      method,
+      headers,
+      body: data,
+      cache: 'no-store',
+    })
+    const value = await response.json()
+    if (!response.ok) {
+      if (response.status === 401) logout()
+      throw Error(errors[value.code] || value.detail || 'Ошибка запроса')
+    }
+    return value
   }
-  const response = await fetch('/api/v2/' + path, {
-    method,
-    headers,
-    body: data,
-    cache: 'no-store',
-  })
-  const value = await response.json()
-  if (!response.ok) {
-    if (response.status === 401) logout()
-    throw Error(errors[value.code] || value.detail || 'Ошибка запроса')
+  const post = (path, data) => api(path, 'POST', data)
+  async function command(ids, action, extra = {}) {
+    const payload = { revision: rev, action, ...extra }
+    if (ids) payload.players = Array.isArray(ids) ? ids : [ids]
+    return api('command', 'POST', payload, crypto.randomUUID())
   }
-  return value
-}
-const post = (path, data) => api(path, 'POST', data)
-async function command(ids, action, extra = {}) {
-  const payload = { revision: rev, action, ...extra }
-  if (ids) payload.players = Array.isArray(ids) ? ids : [ids]
-  return api('command', 'POST', payload, crypto.randomUUID())
+  return { api, post, command }
 }
 function logout() {
   liveOutput = perPlayer = false
-  waveCache.clear()
+  clearPreview()
   csrf = null
-  clearTimeout(retry)
-  clearTimeout(expiry)
-  ws?.close()
-  ws = null
+  disconnect()
   audio.pause()
   dialog.close()
   $('main').hidden = true
@@ -341,33 +342,44 @@ $('#panic').onclick = async () => {
   await post('stopAll')
   note('Команда остановки отправлена всем плеерам')
 }
-function listen() {
-  const socket = (ws = new WebSocket('wss://' + location.host + '/ws/v2'))
-  socket.onopen = () =>
-    socket.send(
-      JSON.stringify({
-        action: 'subscribe',
-        channels: ['meters', 'health', 'player'],
-      }),
-    )
-  socket.onmessage = (e) => {
-    if (ws !== socket) return
-    state = JSON.parse(e.data)
+const { listen, disconnect } = createConnection()
+function createConnection() {
+  let ws, retry, expiry
+  function disconnect() {
+    clearTimeout(retry)
     clearTimeout(expiry)
-    expiry = setTimeout(() => {
-      state = { error: 'STALE' }
+    ws?.close()
+    ws = null
+  }
+  function listen() {
+    const socket = (ws = new WebSocket('wss://' + location.host + '/ws/v2'))
+    socket.onopen = () =>
+      socket.send(
+        JSON.stringify({
+          action: 'subscribe',
+          channels: ['meters', 'health', 'player'],
+        }),
+      )
+    socket.onmessage = (e) => {
+      if (ws !== socket) return
+      state = JSON.parse(e.data)
+      clearTimeout(expiry)
+      expiry = setTimeout(() => {
+        state = { error: 'STALE' }
+        meters()
+      }, 3000)
       meters()
-    }, 3000)
-    meters()
+    }
+    socket.onclose = (e) => {
+      if (ws !== socket) return
+      clearTimeout(expiry)
+      state = { error: 'WSS' }
+      meters()
+      if (e.code === 4401 || e.code === 4403) return logout()
+      retry = setTimeout(listen, 1500)
+    }
   }
-  socket.onclose = (e) => {
-    if (ws !== socket) return
-    clearTimeout(expiry)
-    state = { error: 'WSS' }
-    meters()
-    if (e.code === 4401 || e.code === 4403) return logout()
-    retry = setTimeout(listen, 1500)
-  }
+  return { listen, disconnect }
 }
 const statusName = (s) =>
   ({
@@ -567,78 +579,82 @@ function meters() {
       'Доступна редакция № ' + s.revision + ' · обновите данные',
     )
 }
-function adopt(d) {
-  saved = structuredClone(d.document)
-  doc = d.document
-  version = d.version
-  rev = d.activeRevision
-  next = d.nextId
-  nextSaved = structuredClone(next)
-}
-async function reload() {
-  const [d, a, f] = await Promise.all([
-    api('draft'),
-    api('installation'),
-    api('files'),
-  ])
-  adopt(d)
-  active = a
-  files = f
-  scope = scope.filter((i) => a.groups.some((g) => g.id === i))
-  $('#identity').textContent = a.installationId
-  render()
-}
-async function persist(apply) {
-  if (pending) return
-  pending = true
-  notifyChange()
-  const submitted = JSON.stringify(doc)
-  function acknowledge(response) {
-    const later = JSON.stringify(doc) !== submitted
-    const local = doc
-    const ids = next
-    adopt(response)
-    if (later) {
-      doc = local
-      next = ids
-    }
+const { adopt, reload, edit, mutate, idFor } = createDraftEditor()
+function createDraftEditor() {
+  function adopt(d) {
+    saved = structuredClone(d.document)
+    doc = d.document
+    version = d.version
+    rev = d.activeRevision
+    next = d.nextId
+    nextSaved = structuredClone(next)
   }
-  try {
-    if (dirty())
-      acknowledge(
-        await api('draft?revision=' + rev + '&version=' + version, 'PUT', doc),
-      )
-    if (apply) {
-      acknowledge(await post('apply?revision=' + rev + '&version=' + version))
-      active = structuredClone(saved)
-    }
-    note(apply ? 'Редакция применена' : 'Черновик сохранён')
-  } finally {
-    pending = false
+  async function reload() {
+    const [d, a, f] = await Promise.all([
+      api('draft'),
+      api('installation'),
+      api('files'),
+    ])
+    adopt(d)
+    active = a
+    files = f
+    scope = scope.filter((i) => a.groups.some((g) => g.id === i))
+    $('#identity').textContent = a.installationId
     render()
   }
-}
-$('#save').onclick = () => persist(false)
-$('#apply').onclick = () => persist(true)
-$('#discard').onclick = () => {
-  doc = structuredClone(saved)
-  next = structuredClone(nextSaved)
-  render()
-}
-let nextSaved
-function edit(fn) {
-  fn()
-  render()
-}
-function mutate(fn) {
-  fn()
-  notifyChange()
-}
-function idFor(kind) {
-  const id = next[kind]
-  if (!id) throw Error('Свободные номера закончились')
-  next[kind] = id < 65535 ? id + 1 : null
-  return id
+  async function persist(apply) {
+    if (pending) return
+    pending = true
+    notifyChange()
+    const submitted = JSON.stringify(doc)
+    function acknowledge(response) {
+      const later = JSON.stringify(doc) !== submitted
+      const local = doc
+      const ids = next
+      adopt(response)
+      if (later) {
+        doc = local
+        next = ids
+      }
+    }
+    try {
+      if (dirty())
+        acknowledge(
+          await api('draft?revision=' + rev + '&version=' + version, 'PUT', doc),
+        )
+      if (apply) {
+        acknowledge(await post('apply?revision=' + rev + '&version=' + version))
+        active = structuredClone(saved)
+      }
+      note(apply ? 'Редакция применена' : 'Черновик сохранён')
+    } finally {
+      pending = false
+      render()
+    }
+  }
+  $('#save').onclick = () => persist(false)
+  $('#apply').onclick = () => persist(true)
+  $('#discard').onclick = () => {
+    doc = structuredClone(saved)
+    next = structuredClone(nextSaved)
+    render()
+  }
+  let nextSaved
+  function edit(fn) {
+    fn()
+    render()
+  }
+  function mutate(fn) {
+    fn()
+    notifyChange()
+  }
+  function idFor(kind) {
+    const id = next[kind]
+    if (!id) throw Error('Свободные номера закончились')
+    next[kind] = id < 65535 ? id + 1 : null
+    return id
+  }
+  return { adopt, reload, edit, mutate, idFor }
 }
 function nav(name) {
   body.querySelectorAll('audio').forEach((a) => a.pause())
@@ -647,7 +663,7 @@ function nav(name) {
     audio.pause()
     perPlayer = false
   }
-  selectedRoute = undefined
+  resetRoute()
   page = name
   render()
   window.scrollTo(0, 0)
@@ -685,17 +701,7 @@ function render() {
   refresh.className = 'refresh'
   refresh.textContent = '↻'
   notifyChange()
-  ;[
-    overview,
-    players,
-    messages,
-    matrix,
-    outputs,
-    library,
-    brokers,
-    diagnostics,
-    settings,
-  ][pages.indexOf(page)]()
+  pageViews[pages.indexOf(page)]()
   meters()
 }
 function checks(list, selected, change) {
@@ -1396,137 +1402,141 @@ function messageName() {
 }
 let assignmentFilter = ''
 // Decode only short previews on demand. Do not transfer media when browsing the library.
-let previewVolume = 0.3
-const waveCache = new Map()
-function audition(source, file, play, progress = el('progress')) {
-  progress.max = 1
-  source.volume = previewVolume
-  const wave = el('canvas', 'wave')
-  wave.width = 900
-  wave.height = 44
-  const time = small('0:00 / ' + clock((file?.analysis?.frames || 0) / 48000))
-  const volume = input(previewVolume, (v) => {}, 'range')
-  Object.assign(volume, {
-    min: 0,
-    max: 1,
-    step: 0.01,
-    value: previewVolume,
-    title: 'Громкость браузера',
-  })
-  volume.oninput = () => {
-    previewVolume = source.volume = +volume.value
-  }
-  paint(volume)
-  let samples,
-    requested = false
-  const redraw = () => {
-    const x = source.currentTime / (source.duration || 1)
-    progress.value = x
-    time.textContent =
-      clock(source.currentTime) + ' / ' + clock(source.duration)
-    if (!samples) return
-    const ctx = wave.getContext('2d')
-    ctx.clearRect(0, 0, 900, 44)
-    samples.forEach((v, i) => {
-      ctx.fillStyle = i / 180 < x ? '#96dcf2' : '#4b6f78'
-      ctx.fillRect(i * 5, 22 - v, 4, v * 2)
+const { audition, clearPreview } = createAudition()
+function createAudition() {
+  let previewVolume = 0.3
+  const waveCache = new Map()
+  function audition(source, file, play, progress = el('progress')) {
+    progress.max = 1
+    source.volume = previewVolume
+    const wave = el('canvas', 'wave')
+    wave.width = 900
+    wave.height = 44
+    const time = small('0:00 / ' + clock((file?.analysis?.frames || 0) / 48000))
+    const volume = input(previewVolume, (v) => {}, 'range')
+    Object.assign(volume, {
+      min: 0,
+      max: 1,
+      step: 0.01,
+      value: previewVolume,
+      title: 'Громкость браузера',
     })
-  }
-  async function load() {
-    if (
-      requested ||
-      !file ||
-      !wave.isConnected ||
-      file.size > 10 * 1024 * 1024 ||
-      !(source.duration > 0 && source.duration <= 240) ||
-      !window.OfflineAudioContext
-    )
-      return
-    requested = true
-    try {
-      const cached = waveCache.get(file.file)
-      if (cached) {
-        samples = cached
+    volume.oninput = () => {
+      previewVolume = source.volume = +volume.value
+    }
+    paint(volume)
+    let samples,
+      requested = false
+    const redraw = () => {
+      const x = source.currentTime / (source.duration || 1)
+      progress.value = x
+      time.textContent =
+        clock(source.currentTime) + ' / ' + clock(source.duration)
+      if (!samples) return
+      const ctx = wave.getContext('2d')
+      ctx.clearRect(0, 0, 900, 44)
+      samples.forEach((v, i) => {
+        ctx.fillStyle = i / 180 < x ? '#96dcf2' : '#4b6f78'
+        ctx.fillRect(i * 5, 22 - v, 4, v * 2)
+      })
+    }
+    async function load() {
+      if (
+        requested ||
+        !file ||
+        !wave.isConnected ||
+        file.size > 10 * 1024 * 1024 ||
+        !(source.duration > 0 && source.duration <= 240) ||
+        !window.OfflineAudioContext
+      )
+        return
+      requested = true
+      try {
+        const cached = waveCache.get(file.file)
+        if (cached) {
+          samples = cached
+          wave.hidden = false
+          progress.hidden = true
+          redraw()
+          return
+        }
+        const res = await fetch(mediaURL(file))
+        if (!res.ok || !wave.isConnected) return
+        const bytes = await res.arrayBuffer()
+        if (!wave.isConnected) return
+        const buffer = await new OfflineAudioContext(1, 1, 8000).decodeAudioData(
+          bytes,
+        )
+        if (!wave.isConnected) return
+        const data = buffer.getChannelData(0)
+        samples = Array.from({ length: 180 }, (_, i) => {
+          let peak = 0.025
+          for (
+            let j = Math.floor((i * data.length) / 180);
+            j < Math.floor(((i + 1) * data.length) / 180);
+            j++
+          )
+            peak = Math.max(peak, Math.abs(data[j]))
+          return 21 * peak
+        })
+        if (waveCache.size >= 16) waveCache.delete(waveCache.keys().next().value)
+        waveCache.set(file.file, samples)
         wave.hidden = false
         progress.hidden = true
         redraw()
-        return
+      } catch {
+        /* Native playback still works without decoded peaks. */
       }
-      const res = await fetch(mediaURL(file))
-      if (!res.ok || !wave.isConnected) return
-      const bytes = await res.arrayBuffer()
-      if (!wave.isConnected) return
-      const buffer = await new OfflineAudioContext(1, 1, 8000).decodeAudioData(
-        bytes,
-      )
-      if (!wave.isConnected) return
-      const data = buffer.getChannelData(0)
-      samples = Array.from({ length: 180 }, (_, i) => {
-        let peak = 0.025
-        for (
-          let j = Math.floor((i * data.length) / 180);
-          j < Math.floor(((i + 1) * data.length) / 180);
-          j++
-        )
-          peak = Math.max(peak, Math.abs(data[j]))
-        return 21 * peak
-      })
-      if (waveCache.size >= 16) waveCache.delete(waveCache.keys().next().value)
-      waveCache.set(file.file, samples)
-      wave.hidden = false
-      progress.hidden = true
-      redraw()
-    } catch {
-      /* Native playback still works without decoded peaks. */
     }
+    wave.hidden = true
+    source.ontimeupdate = redraw
+    source.onplaying = load
+    source.onloadedmetadata = load
+    if (file && file.size <= 10 * 1024 * 1024) {
+      source.preload = 'metadata'
+      if (source.getAttribute('src') !== mediaURL(file))
+        source.src = mediaURL(file)
+      requestAnimationFrame(load)
+    }
+    const timeline = box('waveArea', progress, wave)
+    timeline.onclick = (e) => {
+      if (source.duration)
+        source.currentTime =
+          source.duration *
+          Math.max(
+            0,
+            Math.min(
+              1,
+              (e.clientX - timeline.getBoundingClientRect().left) /
+                timeline.clientWidth,
+            ),
+          )
+    }
+    const start = tool(
+      'play',
+      'Прослушать в браузере',
+      () =>
+        source.paused && source.currentTime && !source.ended
+          ? source.play()
+          : play(),
+      'primary',
+    )
+    const controls = box(
+      'line audition',
+      start,
+      tool('pause', 'Пауза', () => source.pause()),
+      tool('stop', 'Остановить', () => {
+        source.pause()
+        source.currentTime = 0
+      }),
+      timeline,
+      time,
+      glyph('sound'),
+      volume,
+    )
+    return controls
   }
-  wave.hidden = true
-  source.ontimeupdate = redraw
-  source.onplaying = load
-  source.onloadedmetadata = load
-  if (file && file.size <= 10 * 1024 * 1024) {
-    source.preload = 'metadata'
-    if (source.getAttribute('src') !== mediaURL(file))
-      source.src = mediaURL(file)
-    requestAnimationFrame(load)
-  }
-  const timeline = box('waveArea', progress, wave)
-  timeline.onclick = (e) => {
-    if (source.duration)
-      source.currentTime =
-        source.duration *
-        Math.max(
-          0,
-          Math.min(
-            1,
-            (e.clientX - timeline.getBoundingClientRect().left) /
-              timeline.clientWidth,
-          ),
-        )
-  }
-  const start = tool(
-    'play',
-    'Прослушать в браузере',
-    () =>
-      source.paused && source.currentTime && !source.ended
-        ? source.play()
-        : play(),
-    'primary',
-  )
-  const controls = box(
-    'line audition',
-    start,
-    tool('pause', 'Пауза', () => source.pause()),
-    tool('stop', 'Остановить', () => {
-      source.pause()
-      source.currentTime = 0
-    }),
-    timeline,
-    time,
-    glyph('sound'),
-    volume,
-  )
-  return controls
+  return { audition, clearPreview: () => waveCache.clear() }
 }
 function messages() {
   const pList = doc.players.filter((p) => p.role === 'messages')
@@ -1922,367 +1932,371 @@ function updateTransport() {
           : 0) || 0
 }
 audio.ontimeupdate = updateTransport
-function routeFor(id, n) {
-  return doc.routes.find((r) => r.player === id && r.output === n)
-}
-function triggers(r) {
-  return doc.players.filter(
-    (p) =>
-      p.role === 'messages' &&
-      (r.trigger === 'MANUAL'
-        ? r.sources.includes(p.id)
-        : routeFor(p.id, r.output)),
-  )
-}
-let selectedRoute
-function routeEditor(p, n, root) {
-  const old = routeFor(p.id, n),
-    r = structuredClone(
-      old || {
-        player: p.id,
-        output: n,
-        gainDb: 0,
-        mute: false,
-        effect: 'OFF',
-        trigger: 'AUTO',
-        depthDb: -20,
-        attackMs: 200,
-        holdMs: 300,
-        releaseMs: 1500,
-        before: true,
-        sources: [],
-      },
+const { matrix, resetRoute } = createRouting()
+function createRouting() {
+  function routeFor(id, n) {
+    return doc.routes.find((r) => r.player === id && r.output === n)
+  }
+  function triggers(r) {
+    return doc.players.filter(
+      (p) =>
+        p.role === 'messages' &&
+        (r.trigger === 'MANUAL'
+          ? r.sources.includes(p.id)
+          : routeFor(p.id, r.output)),
     )
-  function draw() {
-    const options = box(
-      'fields',
-      field(
-        'Маршрут, дБ',
-        level(r.gainDb, (v) => (r.gainDb = v)),
-      ),
-      flag('Mute', r.mute, (v) => (r.mute = v)),
-    )
-    if (p.role === 'music') {
-      options.append(
-        field(
-          'При сообщениях',
-          select(
-            [
-              ['OFF', 'Без приглушения'],
-              ['DUCK', 'Приглушить'],
-              ['MUTE', 'Отключить'],
-            ],
-            r.effect,
-            (v) => {
-              r.effect = v
-              draw()
-            },
-          ),
-        ),
+  }
+  let selectedRoute
+  function routeEditor(p, n, root) {
+    const old = routeFor(p.id, n),
+      r = structuredClone(
+        old || {
+          player: p.id,
+          output: n,
+          gainDb: 0,
+          mute: false,
+          effect: 'OFF',
+          trigger: 'AUTO',
+          depthDb: -20,
+          attackMs: 200,
+          holdMs: 300,
+          releaseMs: 1500,
+          before: true,
+          sources: [],
+        },
       )
-      if (r.effect !== 'OFF') {
+    function draw() {
+      const options = box(
+        'fields',
+        field(
+          'Маршрут, дБ',
+          level(r.gainDb, (v) => (r.gainDb = v)),
+        ),
+        flag('Mute', r.mute, (v) => (r.mute = v)),
+      )
+      if (p.role === 'music') {
         options.append(
           field(
-            'Источник',
+            'При сообщениях',
             select(
               [
-                ['AUTO', 'На том же выходе'],
-                ['MANUAL', 'Выбрать вручную'],
+                ['OFF', 'Без приглушения'],
+                ['DUCK', 'Приглушить'],
+                ['MUTE', 'Отключить'],
               ],
-              r.trigger,
+              r.effect,
               (v) => {
-                r.trigger = v
-                if (v === 'AUTO') r.sources = []
+                r.effect = v
                 draw()
               },
             ),
           ),
         )
-        if (r.trigger === 'MANUAL')
-          options.append(
-            checks(
-              doc.players
-                .filter((x) => x.role === 'messages')
-                .map((x) => [x.id, label(x)]),
-              r.sources,
-              (i, v) => (r.sources = toggle(r.sources, i, v)),
-            ),
-          )
-        if (r.effect === 'DUCK')
+        if (r.effect !== 'OFF') {
           options.append(
             field(
-              'Глубина',
-              level(r.depthDb, (v) => (r.depthDb = v), -80, 0),
-            ),
-          )
-        for (const [key, name] of [
-          ['attackMs', 'Атака'],
-          ['holdMs', 'Удержание'],
-          ['releaseMs', 'Возврат'],
-        ])
-          options.append(
-            field(
-              name + ', мс',
-              num(r[key], (v) => (r[key] = v)),
-            ),
-          )
-        options.append(
-          flag('Приглушить до запуска', r.before, (v) => (r.before = v)),
-        )
-      }
-    }
-    root.replaceChildren(
-      line(
-        title(label(p) + ' → CH' + n + ' · ' + doc.outputs[n - 1].name),
-        small('Редактирование маршрута · подтвердите кнопкой «Готово»'),
-      ),
-      options,
-      line(
-        btn(
-          'Готово',
-          () => {
-            if (old) Object.assign(old, r)
-            else doc.routes.push(r)
-            selectedRoute = undefined
-            render()
-          },
-          'primary',
-        ),
-        btn('Отмена', () => {
-          selectedRoute = undefined
-          render()
-        }),
-        old &&
-          btn(
-            'Убрать маршрут',
-            () => {
-              doc.routes.splice(doc.routes.indexOf(old), 1)
-              selectedRoute = undefined
-              render()
-            },
-            'remove',
-          ),
-      ),
-    )
-  }
-  draw()
-}
-function quickRoute(p, n, root, expand) {
-  const r = routeFor(p.id, n)
-  if (!r) return
-  const gain = level(r.gainDb, (v) => edit(() => (r.gainDb = v)))
-  root.append(
-    box(
-      'line volume',
-      text(p.name + ' → CH' + n),
-      flag('Mute', r.mute, (v) => edit(() => (r.mute = v))),
-      gain,
-      btn('Настроить', expand),
-      btn(
-        'Отключить',
-        () => edit(() => doc.routes.splice(doc.routes.indexOf(r), 1)),
-        'remove',
-      ),
-    ),
-  )
-  if (p.role === 'music' && page === 'Матрица') {
-    const effect = select(
-      [
-        ['OFF', 'Без приглушения'],
-        ['DUCK', 'Приглушить'],
-        ['MUTE', 'Отключить'],
-      ],
-      r.effect,
-      (v) => edit(() => (r.effect = v)),
-    )
-    root.append(
-      line(
-        small('При сообщениях'),
-        effect,
-        r.effect === 'DUCK' && small('Глубина'),
-        r.effect === 'DUCK' &&
-          level(r.depthDb, (v) => edit(() => (r.depthDb = v)), -80, 0),
-        r.effect !== 'OFF' && btn('Источники и время', expand),
-      ),
-      r.effect !== 'OFF'
-        ? line(
-            small(
-              r.trigger === 'AUTO'
-                ? 'Авто · на этом выходе'
-                : 'Выбрано вручную',
-            ),
-            text(
-              triggers(r)
-                .map((x) => x.name)
-                .join(' · ') || 'Нет источников',
-            ),
-            small(
-              'Атака ' +
-                r.attackMs +
-                ' мс · удержание ' +
-                r.holdMs +
-                ' мс · возврат ' +
-                r.releaseMs +
-                ' мс',
-            ),
-          )
-        : '',
-    )
-  }
-}
-function matrix(compact = false) {
-  if (!compact) {
-    heading().insertBefore(
-      small(
-        'Плееры · ' + doc.players.length + '   Выходы · ' + doc.outputs.length,
-      ),
-      heading().lastChild,
-    )
-    body.append(scopeBar(doc))
-  }
-  const table = el('table'),
-    h = el('tr')
-  h.append(el('th', '', 'Источник'))
-  doc.outputs.forEach((o, i) =>
-    h.append(
-      el(
-        'th',
-        '',
-        'CH' + (i + 1) + (o.name === 'CH' + (i + 1) ? '' : '\n' + o.name),
-      ),
-    ),
-  )
-  table.append(h)
-  const rules = box('stack rules')
-  const affected = new Set()
-  const inline = box('stack inlineRoute')
-  const voices = filtered(doc)
-  const currentRoute = doc.routes.find(
-    (r) =>
-      voices.some((p) => p.id === r.player) && (!compact || r.player === pid),
-  )
-  const selected = voices.some((p) => p.id === selectedRoute?.player)
-    ? selectedRoute
-    : currentRoute
-  function choose(p, n) {
-    selectedRoute = { player: p.id, output: n }
-    for (const b of table.querySelectorAll('[data-cell]'))
-      b.classList.toggle('chosen', b.dataset.cell === p.id + ':' + n)
-    routeEditor(p, n, inline)
-    inline.scrollIntoView({ block: 'nearest' })
-  }
-  for (const p of voices) {
-    const row = el('tr')
-    const source = el('th', p.role === 'music' ? 'music' : 'speech', p.name)
-    source.prepend(glyph(p.role === 'music' ? 'note' : 'mic'))
-    source.title = label(p)
-    row.append(source)
-    doc.outputs.forEach((o, i) => {
-      const r = routeFor(p.id, i + 1),
-        cell = el('td')
-      const b = btn(
-        !r ? '+' : r.mute ? 'Mute' : r.gainDb + ' дБ',
-        () => choose(p, i + 1),
-        r ? 'routed' : '',
-      )
-      if (r && r.effect !== 'OFF') {
-        b.className = 'duck'
-        const amount = r.effect === 'DUCK' ? r.depthDb + ' дБ' : 'Mute',
-          src = triggers(r)
-        b.append(el('div', '', '↓ ' + amount))
-        const live = el('strong', 'warn')
-        live.dataset.duck = p.id + ':' + (i + 1)
-        b.append(live)
-        if (!compact) {
-          for (const x of src) affected.add(x.id)
-          const port = btn(
-            'CH' + (i + 1) + ' · ' + amount,
-            () => choose(p, i + 1),
-            'depth',
-          )
-          port.title =
-            'Настроить ' +
-            p.name +
-            ' → ' +
-            o.name +
-            ' · ' +
-            r.attackMs +
-            ' / ' +
-            r.holdMs +
-            ' / ' +
-            r.releaseMs +
-            ' мс'
-          rules.append(
-            box(
-              'rule',
-              line(
-                glyph('mic'),
-                text(src.map((x) => x.name).join(' + ') || 'Нет источников'),
+              'Источник',
+              select(
+                [
+                  ['AUTO', 'На том же выходе'],
+                  ['MANUAL', 'Выбрать вручную'],
+                ],
+                r.trigger,
+                (v) => {
+                  r.trigger = v
+                  if (v === 'AUTO') r.sources = []
+                  draw()
+                },
               ),
-              small('→'),
-              el('strong', 'good', p.name),
-              line(port),
             ),
+          )
+          if (r.trigger === 'MANUAL')
+            options.append(
+              checks(
+                doc.players
+                  .filter((x) => x.role === 'messages')
+                  .map((x) => [x.id, label(x)]),
+                r.sources,
+                (i, v) => (r.sources = toggle(r.sources, i, v)),
+              ),
+            )
+          if (r.effect === 'DUCK')
+            options.append(
+              field(
+                'Глубина',
+                level(r.depthDb, (v) => (r.depthDb = v), -80, 0),
+              ),
+            )
+          for (const [key, name] of [
+            ['attackMs', 'Атака'],
+            ['holdMs', 'Удержание'],
+            ['releaseMs', 'Возврат'],
+          ])
+            options.append(
+              field(
+                name + ', мс',
+                num(r[key], (v) => (r[key] = v)),
+              ),
+            )
+          options.append(
+            flag('Приглушить до запуска', r.before, (v) => (r.before = v)),
           )
         }
       }
-      b.dataset.cell = p.id + ':' + (i + 1)
-      b.ariaLabel = label(p) + ' → ' + o.name + ' · ' + b.textContent
-      cell.append(b)
-      row.append(cell)
-    })
-    table.append(row)
-  }
-  if (!compact) {
-    for (const p of voices) {
-      if (p.role === 'messages' && !affected.has(p.id))
-        rules.append(
-          box(
-            'rule',
-            line(glyph('mic'), text(p.name)),
-            small('—'),
-            small('Нет приглушения'),
+      root.replaceChildren(
+        line(
+          title(label(p) + ' → CH' + n + ' · ' + doc.outputs[n - 1].name),
+          small('Редактирование маршрута · подтвердите кнопкой «Готово»'),
+        ),
+        options,
+        line(
+          btn(
+            'Готово',
+            () => {
+              if (old) Object.assign(old, r)
+              else doc.routes.push(r)
+              selectedRoute = undefined
+              render()
+            },
+            'primary',
           ),
-        )
-    }
-    if (!rules.children.length) rules.append(small('Приглушение не настроено'))
-    else
-      rules.prepend(
-        box(
-          'rule columns',
-          small('Источник · сообщения'),
-          small(''),
-          small('Приглушает'),
-          small('Выход и глубина'),
+          btn('Отмена', () => {
+            selectedRoute = undefined
+            render()
+          }),
+          old &&
+            btn(
+              'Убрать маршрут',
+              () => {
+                doc.routes.splice(doc.routes.indexOf(old), 1)
+                selectedRoute = undefined
+                render()
+              },
+              'remove',
+            ),
         ),
       )
-    body.children[1].before(card(title('Кто кого приглушает'), rules))
+    }
+    draw()
   }
-  const tableCard = card(
-    compact &&
-      line(
-        title('Маршрутизация'),
-        btn('Матрица →', () => nav('Матрица')),
+  function quickRoute(p, n, root, expand) {
+    const r = routeFor(p.id, n)
+    if (!r) return
+    const gain = level(r.gainDb, (v) => edit(() => (r.gainDb = v)))
+    root.append(
+      box(
+        'line volume',
+        text(p.name + ' → CH' + n),
+        flag('Mute', r.mute, (v) => edit(() => (r.mute = v))),
+        gain,
+        btn('Настроить', expand),
+        btn(
+          'Отключить',
+          () => edit(() => doc.routes.splice(doc.routes.indexOf(r), 1)),
+          'remove',
+        ),
       ),
-    box('scroll', table),
-    !compact &&
-      line(
-        small('дБ — уровень маршрута'),
-        el('small', 'warn', '↓ — глубина приглушения'),
-        small('+ — добавить маршрут'),
-      ),
-  )
-  tableCard.className = 'routing' + (compact ? ' compactTable' : '')
-  tableCard.append(inline)
-  body.append(tableCard)
-  if (selected) {
-    const p = player(selected.player),
-      n = selected.output
-    table
-      .querySelector('[data-cell="' + p.id + ':' + n + '"]')
-      ?.classList.add('chosen')
-    quickRoute(p, n, inline, () => choose(p, n))
+    )
+    if (p.role === 'music' && page === 'Матрица') {
+      const effect = select(
+        [
+          ['OFF', 'Без приглушения'],
+          ['DUCK', 'Приглушить'],
+          ['MUTE', 'Отключить'],
+        ],
+        r.effect,
+        (v) => edit(() => (r.effect = v)),
+      )
+      root.append(
+        line(
+          small('При сообщениях'),
+          effect,
+          r.effect === 'DUCK' && small('Глубина'),
+          r.effect === 'DUCK' &&
+            level(r.depthDb, (v) => edit(() => (r.depthDb = v)), -80, 0),
+          r.effect !== 'OFF' && btn('Источники и время', expand),
+        ),
+        r.effect !== 'OFF'
+          ? line(
+              small(
+                r.trigger === 'AUTO'
+                  ? 'Авто · на этом выходе'
+                  : 'Выбрано вручную',
+              ),
+              text(
+                triggers(r)
+                  .map((x) => x.name)
+                  .join(' · ') || 'Нет источников',
+              ),
+              small(
+                'Атака ' +
+                  r.attackMs +
+                  ' мс · удержание ' +
+                  r.holdMs +
+                  ' мс · возврат ' +
+                  r.releaseMs +
+                  ' мс',
+              ),
+            )
+          : '',
+      )
+    }
   }
+  function matrix(compact = false) {
+    if (!compact) {
+      heading().insertBefore(
+        small(
+          'Плееры · ' + doc.players.length + '   Выходы · ' + doc.outputs.length,
+        ),
+        heading().lastChild,
+      )
+      body.append(scopeBar(doc))
+    }
+    const table = el('table'),
+      h = el('tr')
+    h.append(el('th', '', 'Источник'))
+    doc.outputs.forEach((o, i) =>
+      h.append(
+        el(
+          'th',
+          '',
+          'CH' + (i + 1) + (o.name === 'CH' + (i + 1) ? '' : '\n' + o.name),
+        ),
+      ),
+    )
+    table.append(h)
+    const rules = box('stack rules')
+    const affected = new Set()
+    const inline = box('stack inlineRoute')
+    const voices = filtered(doc)
+    const currentRoute = doc.routes.find(
+      (r) =>
+        voices.some((p) => p.id === r.player) && (!compact || r.player === pid),
+    )
+    const selected = voices.some((p) => p.id === selectedRoute?.player)
+      ? selectedRoute
+      : currentRoute
+    function choose(p, n) {
+      selectedRoute = { player: p.id, output: n }
+      for (const b of table.querySelectorAll('[data-cell]'))
+        b.classList.toggle('chosen', b.dataset.cell === p.id + ':' + n)
+      routeEditor(p, n, inline)
+      inline.scrollIntoView({ block: 'nearest' })
+    }
+    for (const p of voices) {
+      const row = el('tr')
+      const source = el('th', p.role === 'music' ? 'music' : 'speech', p.name)
+      source.prepend(glyph(p.role === 'music' ? 'note' : 'mic'))
+      source.title = label(p)
+      row.append(source)
+      doc.outputs.forEach((o, i) => {
+        const r = routeFor(p.id, i + 1),
+          cell = el('td')
+        const b = btn(
+          !r ? '+' : r.mute ? 'Mute' : r.gainDb + ' дБ',
+          () => choose(p, i + 1),
+          r ? 'routed' : '',
+        )
+        if (r && r.effect !== 'OFF') {
+          b.className = 'duck'
+          const amount = r.effect === 'DUCK' ? r.depthDb + ' дБ' : 'Mute',
+            src = triggers(r)
+          b.append(el('div', '', '↓ ' + amount))
+          const live = el('strong', 'warn')
+          live.dataset.duck = p.id + ':' + (i + 1)
+          b.append(live)
+          if (!compact) {
+            for (const x of src) affected.add(x.id)
+            const port = btn(
+              'CH' + (i + 1) + ' · ' + amount,
+              () => choose(p, i + 1),
+              'depth',
+            )
+            port.title =
+              'Настроить ' +
+              p.name +
+              ' → ' +
+              o.name +
+              ' · ' +
+              r.attackMs +
+              ' / ' +
+              r.holdMs +
+              ' / ' +
+              r.releaseMs +
+              ' мс'
+            rules.append(
+              box(
+                'rule',
+                line(
+                  glyph('mic'),
+                  text(src.map((x) => x.name).join(' + ') || 'Нет источников'),
+                ),
+                small('→'),
+                el('strong', 'good', p.name),
+                line(port),
+              ),
+            )
+          }
+        }
+        b.dataset.cell = p.id + ':' + (i + 1)
+        b.ariaLabel = label(p) + ' → ' + o.name + ' · ' + b.textContent
+        cell.append(b)
+        row.append(cell)
+      })
+      table.append(row)
+    }
+    if (!compact) {
+      for (const p of voices) {
+        if (p.role === 'messages' && !affected.has(p.id))
+          rules.append(
+            box(
+              'rule',
+              line(glyph('mic'), text(p.name)),
+              small('—'),
+              small('Нет приглушения'),
+            ),
+          )
+      }
+      if (!rules.children.length) rules.append(small('Приглушение не настроено'))
+      else
+        rules.prepend(
+          box(
+            'rule columns',
+            small('Источник · сообщения'),
+            small(''),
+            small('Приглушает'),
+            small('Выход и глубина'),
+          ),
+        )
+      body.children[1].before(card(title('Кто кого приглушает'), rules))
+    }
+    const tableCard = card(
+      compact &&
+        line(
+          title('Маршрутизация'),
+          btn('Матрица →', () => nav('Матрица')),
+        ),
+      box('scroll', table),
+      !compact &&
+        line(
+          small('дБ — уровень маршрута'),
+          el('small', 'warn', '↓ — глубина приглушения'),
+          small('+ — добавить маршрут'),
+        ),
+    )
+    tableCard.className = 'routing' + (compact ? ' compactTable' : '')
+    tableCard.append(inline)
+    body.append(tableCard)
+    if (selected) {
+      const p = player(selected.player),
+        n = selected.output
+      table
+        .querySelector('[data-cell="' + p.id + ':' + n + '"]')
+        ?.classList.add('chosen')
+      quickRoute(p, n, inline, () => choose(p, n))
+    }
+  }
+  return { matrix, resetRoute: () => { selectedRoute = undefined } }
 }
 let liveOutput = false,
   outputIndex = 0
@@ -3592,6 +3606,7 @@ async function settings() {
     device.append(small('Host Agent недоступен. Управление сетью отключено.'))
   }
 }
+const pageViews = [overview, players, messages, matrix, outputs, library, brokers, diagnostics, settings]
 async function enter(session) {
   csrf = session.csrf
   await reload()

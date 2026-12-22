@@ -82,9 +82,9 @@ def run_ui(tmp_path, monkeypatch, player, v2=False, exercise=None):
             browser = pw.chromium.launch(
                 channel=os.getenv("BROWSER", "chrome"), headless=True
             )
-            page = browser.new_page(
+            page = browser.new_context(
                 ignore_https_errors=True, viewport={"width": 1440, "height": 900}
-            )
+            ).new_page()
             page.set_default_timeout(6000)
             errors = []
             page.on("pageerror", lambda e: errors.append(str(e)))
@@ -812,6 +812,41 @@ def exercise_console(page, click, expect, artifacts, errors):
     pending[0].fulfill(response=pending[0].fetch())
     expect(page.locator("#toast")).to_contain_text("Черновик сохранён")
     expect(ch.locator(".gain button")).to_have_text(expected)
+    expect(page.locator("#save")).to_be_enabled()
+    page.unroute("**/api/v2/draft?*")
+    second = page.context.new_page()
+    second.set_default_timeout(6000)
+    second.goto(page.url)
+    second.get_by_role("button", name="Аудио", exact=True).first.click()
+    other = second.locator("#aes67-outputs .strip").nth(1)
+    other.locator(".fader").press("ArrowUp")
+    local = other.locator(".gain button").inner_text()
+    held = []
+    page.route("**/api/v2/apply?*", lambda route: held.append(route))
+    with page.expect_request("**/api/v2/apply?*"):
+        page.evaluate("document.querySelector('#apply').click(); document.querySelector('#apply').click()")
+    expect(page.locator("#discard")).to_be_disabled()
+    expect(page.locator("#panic")).to_be_enabled()
+    expect(page.locator(".heading .refresh")).to_be_disabled()
+    assert len(held) == 1
+    held.pop().abort()
+    expect(page.locator("#apply")).to_be_enabled()
+    expect(page.locator("#save")).to_be_disabled()
+    expect(ch.locator(".gain button")).to_have_text(expected)
+    second.locator("#save").click()
+    expect(second.locator("#toast")).to_contain_text("Редакция изменилась")
+    expect(other.locator(".gain button")).to_have_text(local)
+    second.locator("#discard").click()
+    expect(second.locator("#save")).to_be_disabled()
+    second.close()
+    fader.press("ArrowDown")
+    with page.expect_request("**/api/v2/apply?*"):
+        page.locator("#apply").click()
+    fader.press("ArrowDown")
+    later = ch.locator(".gain button").inner_text()
+    held.pop().continue_()
+    expect(page.locator("#toast")).to_contain_text("Редакция применена")
+    expect(ch.locator(".gain button")).to_have_text(later)
     expect(page.locator("#save")).to_be_enabled()
     assert not errors, errors
     click("Сообщения")
