@@ -89,6 +89,7 @@ struct Event {
   int slot, track;
   EventType type;
   uint64_t seq;
+  bool missed = false;
 };
 struct Voice {
   bool playing = false, paused = false;
@@ -204,12 +205,14 @@ struct Runtime {
       }
     }
     state.frame += skipped;
+    if (skipped) resumeFrame = state.frame;
   }
   Program *program = nullptr;
   Snapshot state{};
   std::array<int, 256> hold{};
   std::array<Task, 1024> pending{};
   size_t used = 0;
+  uint64_t resumeFrame = 0;
   void emit(EventType type, uint64_t id, int slot = -1, int track = -1) {
     events.push({state.frame, id, slot, track, type, ++state.seq});
   }
@@ -547,7 +550,9 @@ struct Runtime {
         auto &t = pending[--used];
         auto batch = std::get_if<Batch>(&t.payload);
         ops += batch ? batch->count : 1;
-        if (ops > 32)
+        if (t.frame && t.frame < resumeFrame)
+          events.push({state.frame, t.id, -1, -1, Cancelled, ++state.seq, true});
+        else if (ops > 32)
           emit(Rejected, t.id);
         else
           apply(t);

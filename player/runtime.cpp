@@ -346,6 +346,7 @@ struct Controller {
                           {"slot", e.slot},
                           {"track", e.track},
                           {"type", types[e.type]}});
+        if (e.missed) events.back()["reason"] = "MISSED_FRAME";
         if (!active->installation.empty() && e.slot >= 0 &&
             e.slot < active->blocks.size()) {
           auto &b = active->blocks[e.slot];

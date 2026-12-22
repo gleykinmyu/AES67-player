@@ -27,6 +27,16 @@ int main() {
     assert(r.commands.push({r.state.frame + delay, 8, uint64_t(++id), cmd}));
     r.render(n);
   };
+  run({1, Play}, 10, 24000);
+  run({1, Play}, 10, 97000);
+  r.discontinuity(96000);
+  r.render(10);
+  assert(!r.state.voices[1].playing && r.used == 1);
+  Event cancelled{};
+  assert(r.events.pop(cancelled) && cancelled.type == Cancelled && cancelled.id == 1);
+  r.render(240);
+  r.emergency = true;
+  r.render(10);
   run({0, Play}, 10, 4);
   assert(r.state.voices[0].pos == 6);
   run({1, Play}, 20);
