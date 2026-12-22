@@ -289,3 +289,21 @@ def test_reconfigure_retained():
     unrelated = Bridge(s, cfg.model_copy(update={"port": 1234}))
     unrelated.inherit_topics(old)
     assert not unrelated.last
+
+
+def test_panel_manifest():
+    from pathlib import Path
+    from hashlib import sha256
+
+    root = Path(__file__).resolve().parents[2]
+    entries = (root / "player/ui2.sha256").read_text().splitlines()
+    files = {name: digest for digest, name in (line.split() for line in entries)}
+    assert set(files) == {
+        "common/ui2/" + name
+        for name in ("index.html", "mixer.css", "mixer.js", "panel.css", "panel.js")
+    }
+    for name, digest in files.items():
+        assert sha256((root / name).read_bytes()).hexdigest() == digest
+    control = (root / "player/Dockerfile").read_text().split(" AS control")[-1]
+    assert "COPY player player" not in control
+    assert "sha256sum -c player/ui2.sha256" in control

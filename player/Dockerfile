@@ -16,7 +16,10 @@ WORKDIR /app
 COPY player/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY --from=build /build/out/analyse /usr/local/bin/analyse
-COPY common common
-COPY player player
+COPY common/*.py common/
+COPY common/ui common/ui
+COPY common/ui2 common/ui2
+COPY player/*.py player/ui2.sha256 player/
+RUN sha256sum -c player/ui2.sha256
 ENV ANALYSE=/usr/local/bin/analyse PLAYER_HOME=/data PYTHONDONTWRITEBYTECODE=1
 ENTRYPOINT ["python","-m","uvicorn","player.web:create","--factory","--host","0.0.0.0","--port","8443","--ssl-keyfile","/cert/server.key","--ssl-certfile","/cert/server.crt","--no-access-log","--no-proxy-headers"]

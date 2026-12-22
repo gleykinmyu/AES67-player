@@ -6,3 +6,5 @@
 /tests/panel-rollback.sh text eol=lf
 /player/host-health-v1.conf text eol=lf
 /player/**/Dockerfile text eol=lf
+/common/ui2/* text eol=lf
+/player/ui2.sha256 text eol=lf
