@@ -182,8 +182,8 @@ class Installation(Record):
             selected.update(combine(*(by_id[i] for i in targets)))
         return sorted(selected)
 
-    def showfile(self, players=(), groups=()):
-        ids = set(self.select(players, groups))
+    def showfile(self, players=(), groups=(), *, intersection=False):
+        ids = set(self.select(players, groups, intersection=intersection))
         return Showfile(
             schemaVersion=2,
             installationId=self.installationId,

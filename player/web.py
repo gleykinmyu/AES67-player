@@ -355,7 +355,9 @@ def create(v2=None):
         @private.post("/shows/export")
         def show(selection: Selection):
             try:
-                return service.doc.showfile(selection.players, selection.groups)
+                return service.doc.showfile(
+                    selection.players, selection.groups, intersection=selection.intersection
+                )
             except ValueError:
                 raise Error("TARGET")
 

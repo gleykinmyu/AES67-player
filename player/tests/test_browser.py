@@ -510,4 +510,21 @@ def exercise_v2(page, click, expect, artifacts, errors):
     )
     expect(page.locator("dialog")).to_contain_text("Без изменений")
     page.locator("#close").click()
+    click("Настройки")
+    with page.expect_download() as snapshot:
+        page.get_by_text("Скачать JSON", exact=True).click()
+    raw = snapshot.value.path().read_bytes()
+    config = json.loads(raw)
+    assert config["schemaVersion"] == 2 and "groups" in config
+    click("Редактор JSON")
+    page.locator("dialog textarea").fill("")
+    page.locator("dialog input[type=file]").set_input_files(
+        {"name": "installation.json", "mimeType": "application/json", "buffer": raw}
+    )
+    page.wait_for_function("document.querySelector('dialog textarea').value.length > 0")
+    assert json.loads(page.locator("dialog textarea").input_value()) == config
+    page.once("dialog", lambda d: d.accept())
+    click("Проверить и сохранить черновик")
+    expect(page.locator("dialog")).not_to_be_visible()
+    expect(page.locator("#revision")).to_contain_text("№ 3")
     assert not errors, errors

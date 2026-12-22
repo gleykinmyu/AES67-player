@@ -98,6 +98,8 @@ def test_control(player, tmp_path, monkeypatch):
         assert post("apply?revision=1&version=1").is_success
         assert post("command", order).status_code == 409
         assert post("apply?revision=1&version=1").status_code == 409
+        shared = post("shows/export", dict(groups=[1, 2], intersection=True)).json()
+        assert [p["id"] for p in shared["players"]] == [1]
         show = post("shows/export", dict(groups=[1, 2])).json()
         for slot in show["players"]:
             assert "protected" not in slot

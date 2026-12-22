@@ -2100,12 +2100,41 @@ async function settings() {
         link('Скачать JSON', '/api/v2/backup'),
         btn('Редактор JSON', () => {
           const area = el('textarea')
+          const backup = el('input')
+          backup.type = 'file'
+          backup.accept = '.json,application/json'
+          backup.onchange = async () => {
+            const file = backup.files[0]
+            if (!file) return
+            if (file.size > 8 * 1024 * 1024) return note('Слишком большой файл')
+            try {
+              const restored = JSON.parse(await file.text())
+              if (
+                restored.schemaVersion !== 2 ||
+                restored.installationId !== doc.installationId ||
+                !Array.isArray(restored.groups) ||
+                !Array.isArray(restored.outputs)
+              )
+                return note('Нужна копия конфигурации этой установки')
+              area.value = JSON.stringify(restored, null, 2)
+            } catch {
+              note('Проверьте формат JSON')
+            }
+          }
           area.rows = 16
           area.value = JSON.stringify(doc, null, 2)
           modal(
             'Документ установки',
+            field('Открыть резервную копию', backup),
+            small(
+              'Проверьте данные перед заменой черновика. Звук изменится только после применения.',
+            ),
             area,
             btn('Проверить и сохранить черновик', async () => {
+              if (
+                !confirm('Заменить текущий черновик документом из редактора?')
+              )
+                return
               adopt(
                 await api(
                   'draft?revision=' + rev + '&version=' + version,
