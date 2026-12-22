@@ -406,3 +406,26 @@ def test_missing_seek_keeps_program(player, tmp_path):
         e["type"] == "failed" and e["commandId"] == reply["commandId"]
         for e in state["events"]
     )
+    assert tone(tmp_path, 8, -2048)["file"] == target["file"]
+    command(11, "seek", track=8, position=72000)
+    time.sleep(0.5)
+    recovered = call("status")["players"]["11"]
+    assert recovered["track"] == 8 and recovered["position"] > 1.5
+
+
+def test_failed_checkpoint(player, tmp_path):
+    apply(installation(tmp_path))
+    command(11)
+    wait_for(lambda ps: ps["11"]["position"] > 1.2)
+    (tmp_path / "playback.tmp").mkdir()
+    command(41, relative=24000)
+    start = time.monotonic()
+    stop = call("stopAll")
+    ms = (time.monotonic() - start) * 1000
+    assert stop["status"] == "accepted" and ms <= 100 and not stop["checkpointed"]
+    time.sleep(0.7)
+    status = call("status", since=0)
+    assert status["checkpointError"]
+    assert status["stopEpoch"] == stop["stopEpoch"]
+    assert all(p["status"] == "stopped" for p in status["players"].values())
+    print("ack under failed write", round(ms, 1))

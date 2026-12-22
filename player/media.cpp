@@ -454,8 +454,11 @@ int PlaylistStream::prime(uint64_t i) {
     lane.select(index, i);
   ++lane.demand;
   auto &w = *lane.stream.w;
-  if (lane.badEpoch == w.epoch.load())
+  if (lane.badEpoch == w.epoch.load()) {
+    // A later command may retry the same position after media returns.
+    lane.start = UINT64_MAX;
     return -1;
+  }
   float value;
   return lane.stream.read(i, value) ? 1 : 0;
 }
