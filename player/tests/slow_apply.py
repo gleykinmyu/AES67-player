@@ -26,7 +26,7 @@ def test_stop_during_prepare(player, tmp_path):
     raw = path.read_bytes()
     assert len(raw) > (frame + 48000 * 4) * 24
     # Use channel 5, which carries the constant music marker alone.
-    assert all(any(raw[i*24+12:i*24+15]) for i in range(frame-480, frame))
+    assert all(any(raw[i * 24 + 12 : i * 24 + 15]) for i in range(frame - 480, frame))
     end = max(
         i
         for i in range(frame - 480, len(raw) // 24)
@@ -40,3 +40,39 @@ def test_stop_during_prepare(player, tmp_path):
     )
     assert end - frame + 1 <= 4800
     assert call("status")["players"]["11"]["status"] == "stopped"
+
+
+def test_stalled_output(player, tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from player.ipc import Error
+    import pytest
+
+    doc = installation(tmp_path)
+    apply(doc)
+    command(11)
+    wait_for(lambda ps: ps["11"]["position"] > 0.1)
+    command(41, relative=24000)
+    flag = tmp_path / "stall-output"
+    flag.touch()
+    for _ in range(100):
+        if (tmp_path / "output-blocked").exists():
+            break
+        time.sleep(0.01)
+    assert (tmp_path / "output-blocked").exists()
+    with ThreadPoolExecutor(1) as pool:
+        pending = pool.submit(apply, doc, 2)
+        time.sleep(0.1)
+        try:
+            start = time.monotonic()
+            receipt = call("stopAll")
+            assert time.monotonic() - start <= 0.1
+            assert not receipt["checkpointed"]
+            with pytest.raises(Error, match="OUTPUT_STALLED"):
+                pending.result(timeout=2)
+        finally:
+            flag.unlink()
+    time.sleep(0.65)
+    state = call("status", since=0)
+    assert state["revision"] == 1 and state["stopEpoch"] == receipt["stopEpoch"]
+    assert all(p["status"] == "stopped" for p in state["players"].values())
+    apply(doc, 2)

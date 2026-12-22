@@ -62,7 +62,7 @@ def call(op, **params):
             data["error"],
             (
                 503
-                if data["error"] == "TRANSPORT"
+                if data["error"] in ("TRANSPORT", "OUTPUT_STALLED")
                 else 409 if data["error"] in ("CONFLICT", "STALE") else 422
             ),
         )

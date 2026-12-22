@@ -561,13 +561,21 @@ struct Runtime {
       duck[j][f] = a.duck.next();
     }
   }
-  Program *transition = nullptr;
+  std::atomic<Program *> transition = nullptr;
   void render(int n) {
     // A committed graph must survive command saturation and emergency stops.
-    if (transition) {
-      configure(transition);
-      transition = nullptr;
+    if (auto *p = transition.exchange(nullptr)) {
+      if (p != program)
+        configure(p);
+      else {
+        // Control withdrew a graph while the sink held the fade-out block.
+        for (size_t j = 0; j < program->links.size(); ++j) {
+          const auto &r = program->links[j];
+          engine.routes[j].gain.set(r.mute ? 0 : r.gain, n);
+        }
+      }
     } else if (auto *p = nextProgram.exchange(nullptr)) {
+      bool fade = false;
       for (auto &route : engine.routes) {
         bool keep = false;
         for (const auto &r : p->links)
@@ -577,10 +585,12 @@ struct Runtime {
           }
         if (!keep) {
           route.gain.set(0, n);
-          transition = p;
+          fade = true;
         }
       }
-      if (!transition)
+      if (fade)
+        transition.store(p);
+      else
         configure(p);
     }
     Task task;

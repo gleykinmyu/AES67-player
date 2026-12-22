@@ -72,7 +72,7 @@ struct Controller {
     while (rt.images.pop(current)) {
     }
   }
-  void swap(Program *p) {
+  void swap(Program *p, bool rollback = false) {
     auto previous = rt.program;
     p->mapping.fill(-1);
     for (int i = 0; i < p->blocks.size(); ++i) {
@@ -100,6 +100,7 @@ struct Controller {
         break;
       }
     }
+    const auto deadline = Clock::now() + 1s;
     rt.nextProgram.store(p);
     for (;;) {
       drain();
@@ -121,6 +122,16 @@ struct Controller {
         }
         pins = std::move(next);
         return;
+      }
+      if (!rollback && Clock::now() >= deadline) {
+        // Never reclaim a graph already consumed by configure(). Only the
+        // owner of the mailbox can withdraw the candidate or its fade.
+        Program *expected = p;
+        if (rt.nextProgram.compare_exchange_strong(expected, nullptr))
+          throw std::runtime_error("OUTPUT_STALLED");
+        expected = p;
+        if (rt.transition.compare_exchange_strong(expected, previous))
+          throw std::runtime_error("OUTPUT_STALLED");
       }
       std::this_thread::sleep_for(1ms);
     }
@@ -479,7 +490,7 @@ struct Controller {
       auto candidate = j.at("config");
       require(candidate.at("revision") > active->revision, "STALE");
 #ifdef TEST_SLOW_PREPARE
-      if (active->revision)
+      if (active->revision && !fs::exists("stall-output"))
         std::this_thread::sleep_for(5s);
 #endif
       auto p = prepare(candidate, active.get());
@@ -495,7 +506,7 @@ struct Controller {
         else
           commit(!fallback);
       } catch (...) {
-        swap(active.get());
+        swap(active.get(), true);
         throw;
       }
       if (source == "usb") {
@@ -668,6 +679,14 @@ int main(int argc, char **argv) {
         auto io = Clock::now();
         auto before = sink.xruns;
         bool ok = sink.send(c->rt.engine.pcm.data()) && sink.xruns == before;
+#ifdef TEST_SLOW_PREPARE
+        if (fs::exists("stall-output")) {
+          std::ofstream("output-blocked").put('1');
+          while (fs::exists("stall-output"))
+            std::this_thread::sleep_for(5ms);
+          tick = Clock::now();
+        }
+#endif
         auto done = Clock::now();
         auto micros = [](auto duration) -> uint64_t {
           return std::abs(std::chrono::duration_cast<std::chrono::microseconds>(duration).count());
