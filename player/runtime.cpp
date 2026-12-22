@@ -448,14 +448,22 @@ struct Controller {
     }
     return result;
   }
-  J handle(J j, bool boot = false) {
+  std::atomic<int64_t> stoppedAt = 0;
+  static int64_t nanos(Clock::time_point t) {
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(t.time_since_epoch()).count();
+  }
+  uint64_t stopAll() {
+    stoppedAt = nanos(Clock::now());
+    return ++rt.stopEpoch;
+  }
+  J handle(J j, bool boot = false, Clock::time_point accepted = Clock::now()) {
     auto epoch = boot ? uint64_t(0) : rt.stopEpoch.load();
     drain();
     auto op = j.at("op").get<std::string>();
     if (op == "status")
       return status(j.value("since", current.seq));
     if (op == "stopAll") {
-      rt.emergency = true;
+      stopAll();
       bootPending = false;
       if (!active->installation.empty()) {
         // Publish the stop first; checkpoint I/O belongs to the control thread.
@@ -469,6 +477,12 @@ struct Controller {
       return {{"status", "accepted"}};
     }
     require(!diagnostic, "DIAGNOSTIC");
+    if (!boot && (op == "command" || op == "generator")) {
+      // Same-host IPC uses CLOCK_MONOTONIC (Linux) or QPC (Windows).
+      const auto issued = j.value("issuedNs", nanos(accepted));
+      j.erase("issuedNs");
+      require(std::min(issued, nanos(accepted)) > stoppedAt.load(), "STALE");
+    }
     if (op == "generator") {
       Generator g;
       if (!j.value("stop", false)) {
@@ -713,9 +727,9 @@ int main(int argc, char **argv) {
       }
     });
     std::thread priority([&]() {
-      stop.serve([&](J j) {
+      stop.serve([&](J j, auto) {
         require(j.at("op") == "stopAll", "PROTOCOL");
-        auto epoch = ++c->rt.stopEpoch;
+        auto epoch = c->stopAll();
         auto deadline = Clock::now() + 60ms;
         while (c->checkpointEpoch.load() < epoch && Clock::now() < deadline)
           std::this_thread::sleep_for(1ms);
@@ -723,7 +737,7 @@ int main(int argc, char **argv) {
                  {"checkpointed", c->checkpointEpoch.load() >= epoch}};
       }, [] {});
     });
-    server.serve([&](J j) { return c->handle(j); }, [&] { c->tick(); });
+    server.serve([&](J j, auto accepted) { return c->handle(j, false, accepted); }, [&] { c->tick(); });
   } catch (...) {
     std::cerr << "Ошибка запуска Runtime\n";
     return 1;

@@ -336,13 +336,30 @@ def test_stop_busy_ipc(player, tmp_path):
         busy = socket.socket(socket.AF_UNIX)
         busy.connect(str(tmp_path / "runtime.sock"))
     with busy:
+        from concurrent.futures import ThreadPoolExecutor
+
+        pool = ThreadPoolExecutor(1)
         busy.sendall(b"{")
+        queued = pool.submit(command, 11)
         time.sleep(0.05)
         start = time.monotonic()
         reply = call("stopAll")
         elapsed = time.monotonic() - start
         assert elapsed <= 0.1
         assert reply["status"] == "accepted"
+        late = dict(
+            version=1,
+            op="command",
+            revision=1,
+            player=11,
+            action="play",
+            key=os.getenv("PLAYER_KEY", ""),
+        )
+        busy.sendall(json.dumps(late)[1:].encode() + b"\n")
+        partial = json.loads(busy.makefile("rb").readline())
+        with pool, pytest.raises(Error, match="STALE"):
+            queued.result(timeout=3)
+        assert partial.get("error") == "STALE"
     wait_for(lambda ps: ps["11"]["status"] == "stopped")
 
 

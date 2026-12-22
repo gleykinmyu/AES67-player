@@ -1,4 +1,4 @@
-import os, socket, json
+import os, socket, json, time
 from pathlib import Path
 
 
@@ -22,6 +22,8 @@ def encode(msg):
 
 
 def call(op, **params):
+    if op in ("generator", "command"):
+        params.setdefault("issuedNs", time.perf_counter_ns())
     msg = dict(op=op, version=1, **params)
     try:
         if os.name == "nt":

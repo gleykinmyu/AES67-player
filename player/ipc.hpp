@@ -67,6 +67,7 @@ struct Server {
                  &interval) <= 0)
         continue;
       auto peer = accept(fd, nullptr, nullptr);
+      const auto accepted = std::chrono::steady_clock::now();
       if (peer == Socket(-1))
         continue;
 #ifdef _WIN32
@@ -90,7 +91,7 @@ struct Server {
         require(input.size() <= 2 * 1024 * 1024, "SIZE");
         auto j = J::parse(input);
         require(j.at("version") == 1 && j.value("key", "") == key, "PROTOCOL");
-        result = fn(j);
+        result = fn(j, accepted);
         result["version"] = 1;
       } catch (const J::exception &) {
         result = {{"error", "SCHEMA"}};

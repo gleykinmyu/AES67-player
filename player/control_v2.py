@@ -212,6 +212,7 @@ class Control:
         return self.draft()
 
     def command(self, order, allowed=None, key=""):
+        issued = time.perf_counter_ns()
         with self.lock:
             ensure(order.revision == self.rev, "STALE")
             action = order.action
@@ -237,7 +238,7 @@ class Control:
             if order.track is not None:
                 ensure(action in ("play", "restart", "seek"), "TRACK", 422)
                 params["track"] = order.track
-            args = dict(revision=self.rev, requestId=key)
+            args = dict(revision=self.rev, requestId=key, issuedNs=issued)
             if order.relative is not None:
                 args["relative"] = order.relative
             ids = []
