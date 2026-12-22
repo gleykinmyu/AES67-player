@@ -331,6 +331,8 @@ struct Controller {
                 {"post", meter(current.post[i])},
                 {"guard", current.guards[i]},
                 {"reduction", current.reduction[i]}});
+      if (!active->installation.empty())
+        j["preLimiterPeak"] = current.preLimiterPeak[i];
       outputs.push_back(j);
     }
     const char *types[] = {"applied",     "rejected", "ignored",

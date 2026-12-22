@@ -153,7 +153,19 @@ def create(v2=None):
     def revoke_token(key: str):
         auth.revoke(key)
 
-    @api.get("/state")
+    @api.get(
+        "/state",
+        description=(
+            "В полном состоянии outputs содержит измерения выходов. "
+            "pre.peak — пик до фейдера, preLimiterPeak — после фейдера и Mute "
+            "(отсутствует у ранних Runtime), post.peak — после лимитера и защиты. "
+            "Пики линейные, единица соответствует 0 дБFS. "
+            "reduction — максимальная доля ослабления за блок. "
+            "В режиме Bypass не интерпретировать её как работу лимитера."
+            if v2
+            else None
+        ),
+    )
     def state(req: Request):
         return service.state(auth.permission(req))
 

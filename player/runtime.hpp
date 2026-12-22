@@ -111,7 +111,7 @@ struct Snapshot {
   std::array<Level, 72> levels;
   std::array<audio::Meter, 64> buses;
   std::array<audio::Meter, 8> pre, post;
-  std::array<float, 8> reduction;
+  std::array<float, 8> reduction, preLimiterPeak{};
   std::array<float, 256> routeLevel{};
   std::array<uint64_t, 8> guards;
 };
@@ -577,6 +577,7 @@ struct Runtime {
       state.post[j] = o.post;
       state.guards[j] = o.guard;
       state.reduction[j] = o.reduction;
+      state.preLimiterPeak[j] = o.preLimiterPeak;
     }
     for (int j = 0; j < 64; j++)
       state.buses[j] = engine.buses[j].meter;

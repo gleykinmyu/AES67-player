@@ -3,6 +3,7 @@
 import hashlib
 import io
 import json
+import math
 import struct
 import time
 import wave
@@ -204,7 +205,10 @@ def test_output_limiter_and_bypass(player, tmp_path):
     limited, bypass = [active["outputs"][i] for i in (1, 3)]
     assert limited["pre"]["peak"] == pytest.approx(0.125)
     assert limited["post"]["peak"] <= 10 ** (-24 / 20) + 1e-6
-    assert limited["reduction"] > 0.45 and bypass["reduction"] == 0
+    assert limited["preLimiterPeak"] == pytest.approx(0.125)
+    attenuation = -20 * math.log10(1 - limited["reduction"])
+    assert attenuation == pytest.approx(24 + 20 * math.log10(0.125), abs=0.15)
+    assert bypass["reduction"] == 0
     call("command", revision=1, action="gainDb", output=4, value=-6)
     time.sleep(0.12)
     reduced = call("status")
@@ -223,6 +227,7 @@ def test_output_limiter_and_bypass(player, tmp_path):
         (muted, 0),
         (restored, 0.125 * 10**-0.3),
     ]:
+        assert s["outputs"][3]["preLimiterPeak"] == pytest.approx(expected, abs=1e-6)
         for frame in range(s["frame"] - 960, s["frame"] - 480):
             offset = frame * 24
             chunk = raw[offset : offset + 24]

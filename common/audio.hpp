@@ -51,7 +51,7 @@ struct Output {
   Ramp gain;
   Meter pre, post;
   bool bypass = false;
-  float ceiling = .89125094f, reduction = 0;
+  float ceiling = .89125094f, reduction = 0, preLimiterPeak = 0;
   uint64_t guard = 0;
   Output();
   void finish(int n, const float *curve = nullptr);

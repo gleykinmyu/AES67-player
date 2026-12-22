@@ -26,8 +26,11 @@ Output::Output() {
 }
 void Output::finish(int n, const float *curve) {
   pre.update(sum.data(), n);
-  for (int i = 0; i < n; i++)
+  preLimiterPeak = 0;
+  for (int i = 0; i < n; i++) {
     sum[i] = clean(sum[i] * (curve ? curve[i] : gain.next()));
+    preLimiterPeak = std::max(preLimiterPeak, std::abs(sum[i]));
+  }
   float *in = sum.data(), *out = wet.data();
   limiter.outputLimit = ceiling;
   limiter.process(&in, &out, n);
