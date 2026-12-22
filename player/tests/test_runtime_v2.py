@@ -111,7 +111,7 @@ def test_four_voices(player, tmp_path):
     frames = {e["player"]: e["frame"] for e in starts}
     assert frames[11] == frames[200] == frames[41] - 240 == frames[42] - 240
     both = status["frame"] - 2400
-    assert status["routes"][0]["attenuationDb"] == pytest.approx(-20, abs=.01)
+    assert status["routes"][0]["attenuationDb"] == pytest.approx(-20, abs=0.01)
     command(41, "stop")
     time.sleep(0.08)
     status = wait_for(
@@ -124,7 +124,7 @@ def test_four_voices(player, tmp_path):
         lambda ps: ps["42"]["status"] == "stopped" and ps["11"]["position"] > 0.25
     )
     music = status["frame"] - 2400
-    assert status["routes"][0]["attenuationDb"] == pytest.approx(0, abs=.01)
+    assert status["routes"][0]["attenuationDb"] == pytest.approx(0, abs=0.01)
     assert status["drops"] == status["xruns"] == 0
     command(42, relative=4800)
     call("stopAll")
@@ -191,6 +191,48 @@ def test_modes_and_order(player, tmp_path):
     wait_for(lambda ps: ps["11"]["position"] >= 1)
     command(11, "restart", revision=2, track=31)
     wait_for(lambda ps: ps["11"]["position"] < 0.5)
+
+
+def test_output_limiter_and_bypass(player, tmp_path):
+    process, _, _ = player
+    doc = installation(tmp_path)
+    doc.outputs[1].ceiling = doc.outputs[3].ceiling = -24
+    doc.outputs[3].bypass = True
+    apply(doc)
+    command(200, track=31)
+    active = wait_for(lambda ps: ps["200"]["position"] > 0.18)
+    limited, bypass = [active["outputs"][i] for i in (1, 3)]
+    assert limited["pre"]["peak"] == pytest.approx(0.125)
+    assert limited["post"]["peak"] <= 10 ** (-24 / 20) + 1e-6
+    assert limited["reduction"] > 0.45 and bypass["reduction"] == 0
+    call("command", revision=1, action="gainDb", output=4, value=-6)
+    time.sleep(0.12)
+    reduced = call("status")
+    call("command", revision=1, action="mute", output=4, value=True)
+    time.sleep(0.12)
+    muted = call("status")
+    call("command", revision=1, action="mute", output=4, value=False)
+    time.sleep(0.12)
+    restored = call("status")
+    process.terminate()
+    process.wait(timeout=5)
+    raw = (tmp_path / "test.raw").read_bytes()
+    for s, expected in [
+        (active, 0.125),
+        (reduced, 0.125 * 10**-0.3),
+        (muted, 0),
+        (restored, 0.125 * 10**-0.3),
+    ]:
+        for frame in range(s["frame"] - 960, s["frame"] - 480):
+            offset = frame * 24
+            chunk = raw[offset : offset + 24]
+            assert len(chunk) == 24
+            ch2, ch4 = (
+                int.from_bytes(chunk[i : i + 3], "little", signed=True) / 8388608
+                for i in (3, 9)
+            )
+            assert 0.05 < ch2 <= 10 ** (-24 / 20) + 1e-6
+            assert ch4 == pytest.approx(expected, abs=1e-6)
 
 
 def test_reject_invalid(player, tmp_path):
