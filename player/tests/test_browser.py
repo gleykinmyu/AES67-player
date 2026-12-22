@@ -469,7 +469,7 @@ def exercise_v2(page, click, expect, artifacts, errors):
     expect(page.locator("#engine")).to_have_class("good")
     tabs = page.locator("nav button")
     assert tabs.count() == 9
-    for width in (1440, 768, 390, 320):
+    for width in (1440, 1366, 768, 390, 320):
         page.set_viewport_size({"width": width, "height": 900})
         for index in range(9):
             tabs.nth(index).click()
@@ -797,4 +797,20 @@ def exercise_console(page, click, expect, artifacts, errors):
     click("Аудио")
     expect(page.locator(".heading .on")).to_have_text("Настройки")
     expect(page.locator("#changes")).to_be_hidden()
+    # Hold the actual PUT response while a second edit is made.
+    page.set_viewport_size({"width": 1366, "height": 900})
+    pending = []
+    page.route("**/api/v2/draft?*", lambda route: pending.append(route))
+    fader = ch.locator(".fader")
+    fader.press("ArrowDown")
+    with page.expect_request("**/api/v2/draft?*"):
+        page.locator("#save").click()
+    page.wait_for_timeout(50)
+    assert len(pending) == 1
+    fader.press("ArrowDown")
+    expected = ch.locator(".gain button").inner_text()
+    pending[0].fulfill(response=pending[0].fetch())
+    expect(page.locator("#toast")).to_contain_text("Черновик сохранён")
+    expect(ch.locator(".gain button")).to_have_text(expected)
+    expect(page.locator("#save")).to_be_enabled()
     assert not errors, errors

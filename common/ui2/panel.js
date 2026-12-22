@@ -261,7 +261,7 @@ function notifyChange() {
   $('#changes').hidden = !dirty() && !changed() && !(state.revision > rev)
   $('#apply').disabled = pending || !changed()
   $('#save').disabled = pending || !dirty()
-  $('#discard').disabled = !dirty()
+  $('#discard').disabled = pending || !dirty()
 }
 function note(t) {
   const a = $('#toast')
@@ -592,14 +592,25 @@ async function persist(apply) {
   if (pending) return
   pending = true
   notifyChange()
+  const submitted = JSON.stringify(doc)
+  function acknowledge(response) {
+    const later = JSON.stringify(doc) !== submitted
+    const local = doc
+    const ids = next
+    adopt(response)
+    if (later) {
+      doc = local
+      next = ids
+    }
+  }
   try {
     if (dirty())
-      adopt(
+      acknowledge(
         await api('draft?revision=' + rev + '&version=' + version, 'PUT', doc),
       )
     if (apply) {
-      adopt(await post('apply?revision=' + rev + '&version=' + version))
-      active = structuredClone(doc)
+      acknowledge(await post('apply?revision=' + rev + '&version=' + version))
+      active = structuredClone(saved)
     }
     note(apply ? 'Редакция применена' : 'Черновик сохранён')
   } finally {
