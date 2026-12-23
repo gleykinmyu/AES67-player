@@ -17,13 +17,13 @@ os.environ.update(
     PLAYER_PASSWORD=secrets.token_hex(20),
     PLAYER_HOME="/tmp",
 )
-agent = sp.Popen(["python3.11", "/host_agent.py"])
+agent = sp.Popen(["python3", "-IB", "-m", "player_host.host_agent"])
 
 
 def start():
     p = sp.Popen(
         [
-            "python3.11",
+            "python3",
             "-m",
             "uvicorn",
             "player.web:create",
@@ -49,7 +49,7 @@ headers = {"Origin": "https://localhost:8443", "Content-Type": "application/json
 def call(path, body=None):
     with u.urlopen(
         u.Request(
-            "http://127.0.0.1:8000/api/v1/" + path,
+            "http://127.0.0.1:8000/api/v2/" + path,
             data=json.dumps(body).encode() if body else None,
             headers=headers,
         ),
@@ -69,22 +69,19 @@ def login():
 
 p = start()
 login()
-print(
-    call(
-        "network/stage",
-        dict(
-            profile=dict(parent="lab0", vid=30, address="192.0.2.4/24"),
-            credentials=cred,
-        ),
+assert call(
+    "network/stage",
+    dict(
+        profile=dict(parent="lab0", vid=30, address="192.0.2.4/24"),
+        credentials=cred,
     ),
-    flush=True,
-)
+)["pending"]
 assert socket.if_nametoindex("lab0.30")
 p.kill()
 p.wait()
 p = start()
 login()
-print("RESTART", call("device"), flush=True)
+assert call("device")["pending"]
 for _ in range(75):
     if not call("device")["pending"]:
         break
