@@ -111,26 +111,84 @@ def write(path, obj):
 
 def receiver_result(path, start, end):
     """Read only the independent host's cumulative report, never infer it from TX."""
+    return _receiver_report(path, start, end, live=False)
+
+
+def _receiver_report(path, start, end, *, live):
     try:
         row = json.loads(path.read_bytes())
         a, b = row["start"], row["end"]
         errors = row["errors"]
-        if (not isinstance(errors, list) or len(errors) != 8
-                or not isinstance(row["observer"], str) or not row["observer"]
-                or any(type(n) is not int or n < 0 for n in (*errors, row["gaps"], row["blocks"]))
-                or not (0 < a <= start <= end <= b <= time.time() + .25)
-                or abs(row["blocks"] - (b-a)) > 1 + .001 * (b-a)):
+        now = time.time()
+        delivery = row.get("deliveryErrors", None if live else 0)
+        if (
+            not isinstance(errors, list) or len(errors) != 8
+            or not isinstance(row["observer"], str) or not row["observer"].strip()
+            or any(
+                type(n) is not int or n < 0
+                for n in (*errors, row["gaps"], row["blocks"], delivery)
+            )
+            or row["blocks"] == 0
+            or type(a) not in (int, float) or type(b) not in (int, float)
+            or not (0 < a < b <= now + .25 and a <= start)
+            or (end is not None and not start <= end <= b)
+            or abs(row["blocks"] - (b - a)) > 1 + .001 * (b - a)
+        ):
             return {"result": "UNKNOWN"}
-        return dict(result="FAIL" if any(errors) or row["gaps"] else "PASS",
-                    **{k: row[k] for k in ("observer", "start", "end", "errors", "gaps", "blocks")})
+        result = dict(
+            result="FAIL" if any(errors) or row["gaps"] or delivery else "PASS",
+            **{k: row[k] for k in ("observer", "start", "end", "errors", "gaps", "blocks")},
+        )
+        if live:
+            result["deliveryErrors"] = delivery
+            # One second of PCM per block plus strictly less than one second in transit.
+            if now - b >= 2 and result["result"] == "PASS":
+                return {"result": "UNKNOWN"}
+        return result
     except (KeyError, TypeError, ValueError, OSError, OverflowError):
         return {"result": "UNKNOWN"}
 
 
+class ReceiverGuard:
+    """One cumulative observer across both windows, including their boundary."""
+
+    def __init__(self, path, begin):
+        self.path, self.begin = path, begin
+        self.last = None
+
+    def read(self, end=None):
+        prev = self.last
+        if prev and prev["result"] != "PASS":
+            return prev
+        row = _receiver_report(self.path, self.begin, end, live=True)
+        if prev and row["result"] == "PASS":
+            dt = row["end"] - prev["end"]
+            count = row["blocks"] - prev["blocks"]
+            if (
+                row["observer"] != prev["observer"] or row["start"] != prev["start"]
+                or dt < 0 or count < 0 or (dt == 0) != (count == 0)
+                # Compare two whole-block boundaries, not a partial start block.
+                or abs(count - dt) >= 1
+            ):
+                row = {"result": "UNKNOWN"}
+        self.last = row
+        return row
+
+
 def qualify(folder, guard, player, outputs, receiver=None):
     receiver = receiver or folder / "receiver.json"
+    coverage = ReceiverGuard(receiver, time.time())
+
+    def combined(sample):
+        errors = guard(sample)
+        row = coverage.read()
+        sample["receiver"] = {k: v for k, v in row.items() if k != "observer"}
+        if row["result"] != "PASS":
+            # Stop the incomplete TX interval without attributing RX loss to the sender.
+            errors.extend(("coverageGap", "receiver" + row["result"]))
+        return errors
+
     for hours in (24, 72):
-        begin = time.time()
         log = folder / f"{hours}h.jsonl"
         write(
             folder / "status.json",
@@ -138,7 +196,7 @@ def qualify(folder, guard, player, outputs, receiver=None):
         )
         with log.open("x", encoding="utf-8") as out:
             rc = soak.run(
-                out, hours * 3600, player=player, outputs=outputs, guard=guard
+                out, hours * 3600, player=player, outputs=outputs, guard=combined
             )
             os.fsync(out.fileno())
         with log.open(encoding="utf-8") as source:
@@ -155,11 +213,16 @@ def qualify(folder, guard, player, outputs, receiver=None):
             verdict = "UNKNOWN"
         sender = verdict
         rx = {"result": "UNKNOWN"}
-        if sender == "PASS":
+        if coverage.last and coverage.last["result"] != "PASS":
+            rx = coverage.last
+            verdict = rx["result"]
+        elif sender == "PASS" and coverage.last:
             # Wait for the first full receiver block covering the final sender sample.
             time.sleep(3)
-            rx = receiver_result(receiver, begin, now)
+            rx = coverage.read(now)
             verdict = rx["result"]
+        elif sender == "PASS":
+            verdict = "UNKNOWN"
         summary = dict(sender=sender, receiver=rx,
             hours=hours, result=verdict, monitor=rc, check=report, fresh=fresh
         )

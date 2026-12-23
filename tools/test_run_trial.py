@@ -5,6 +5,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from tools import run_trial as trial
@@ -67,25 +68,133 @@ class Qualification(unittest.TestCase):
             ctx.start()
             self.addCleanup(ctx.stop)
 
-    def run_fake(self, reader):
+    def report(self):
+        return dict(observer="rx", start=99990, end=self.clock.time() - .5,
+                    blocks=int(10 + self.clock.now), errors=[0] * 8, gaps=0,
+                    deliveryErrors=0)
+
+    def run_fake(self, reader, report=None):
+        source = SimpleNamespace(read_bytes=lambda: json.dumps((report or self.report)()).encode())
         with patch.object(trial.soak, "sample", reader), patch.object(
             trial, "inspect", return_value=(self.folder, self.base)
         ):
-            return trial.qualify(self.folder, self.guard, 11, [1])
+            return trial.qualify(self.folder, self.guard, 11, [1], source)
 
     def test_both_intervals(self):
-        with patch.object(trial, "receiver_result", return_value={"result":"PASS"}):
-            self.assertEqual(self.run_fake(self.clock.sample), 0)
+        self.assertEqual(self.run_fake(self.clock.sample), 0)
         self.assertEqual(self.clock.now, (24 + 72) * 3600 + 6)
         for hours in (24, 72):
             report = json.loads((self.folder / f"{hours}h.json").read_bytes())
             self.assertEqual(report["result"], "PASS")
+            self.assertEqual(report["receiver"]["deliveryErrors"], 0)
             self.assertEqual(report["check"]["elapsed"], hours * 3600)
             self.assertEqual(report["check"]["packetsDelta"], hours * 3600000)
 
     def test_missing_receiver_blocks_transition(self):
-        self.assertEqual(self.run_fake(self.clock.sample), 2)
+        def absent():
+            raise FileNotFoundError
+
+        self.assertEqual(self.run_fake(self.clock.sample, absent), 2)
         self.assertFalse((self.folder / "72h.jsonl").exists())
+
+    def test_receiver_cannot_recover_after_a_missing_delivery(self):
+        def report():
+            row = self.report()
+            if self.clock.now == 20:
+                row["deliveryErrors"] = 1
+            return row
+
+        self.assertEqual(self.run_fake(self.clock.sample, report), 1)
+        self.assertEqual(self.clock.now, 20)
+        status = json.loads((self.folder / "status.json").read_bytes())
+        self.assertEqual(status["sender"], "UNKNOWN")
+        self.assertEqual(status["receiver"]["result"], "FAIL")
+        self.assertFalse((self.folder / "72h.jsonl").exists())
+
+    def test_receiver_stale_report_blocks_transition(self):
+        def report():
+            row = self.report()
+            if self.clock.now == 10:
+                row.update(end=self.clock.time() - 2, blocks=row["blocks"] - 2)
+            return row
+
+        self.assertEqual(self.run_fake(self.clock.sample, report), 2)
+        self.assertEqual(self.clock.now, 10)
+        self.assertFalse((self.folder / "72h.jsonl").exists())
+
+    def test_receiver_skipped_block_blocks_transition(self):
+        def report():
+            row = self.report()
+            if self.clock.now:
+                row["blocks"] -= 1
+            return row
+
+        self.assertEqual(self.run_fake(self.clock.sample, report), 2)
+        self.assertEqual(self.clock.now, 10)
+        self.assertFalse((self.folder / "72h.jsonl").exists())
+
+    def test_receiver_freshness_edges(self):
+        for age, verdict in ((-.251, "UNKNOWN"), (-.25, "PASS"),
+                             (1.999, "PASS"), (2, "UNKNOWN")):
+            with self.subTest(age=age):
+                row = self.report()
+                row.update(end=self.clock.time() - age, blocks=round(10 - age))
+                path = SimpleNamespace(read_bytes=lambda: json.dumps(row).encode())
+                monitor = trial.ReceiverGuard(path, self.clock.time())
+                self.assertEqual(monitor.read()["result"], verdict)
+
+    def test_receiver_guard_validates_continuity(self):
+        row = self.report()
+        source = SimpleNamespace(read_bytes=lambda: json.dumps(row).encode())
+        for change, verdict in (
+            (dict(observer="replacement"), "UNKNOWN"),
+            (dict(start=row["start"] - .1), "UNKNOWN"),
+            (dict(blocks=row["blocks"] - 1), "UNKNOWN"),
+            (dict(end=row["end"] - .1), "UNKNOWN"),
+            (dict(end=row["end"] + .1), "UNKNOWN"),
+            (dict(end=self.clock.time() + .26), "UNKNOWN"),
+            (dict(errors=[0] * 7), "UNKNOWN"),
+            (dict(errors=[0] * 7 + [1]), "FAIL"),
+            (dict(gaps=1), "FAIL"),
+            (dict(deliveryErrors=True), "UNKNOWN"),
+            (dict(deliveryErrors=-1), "UNKNOWN"),
+            (dict(deliveryErrors=1), "FAIL"),
+            ({}, "UNKNOWN"),
+        ):
+            with self.subTest(change=change):
+                row = self.report()
+                monitor = trial.ReceiverGuard(source, self.clock.time())
+                self.assertEqual(monitor.read()["result"], "PASS")
+                if change:
+                    row.update(change)
+                else:
+                    del row["deliveryErrors"]
+                    self.assertEqual(trial.receiver_result(source, row["start"], row["end"])["result"], "PASS")
+                self.assertEqual(monitor.read()["result"], verdict)
+                row = self.report()
+                self.assertEqual(monitor.read()["result"], verdict)
+
+    def test_receiver_identity_cannot_change_at_transition(self):
+        def report():
+            row = self.report()
+            if self.clock.now > 24 * 3600:
+                row["observer"] = "replacement"
+            return row
+
+        self.assertEqual(self.run_fake(self.clock.sample, report), 2)
+        self.assertFalse((self.folder / "72h.jsonl").exists())
+
+    def test_receiver_identity_cannot_change_between_intervals(self):
+        def report():
+            row = self.report()
+            if (self.folder / "72h.jsonl").exists():
+                row["observer"] = "replacement"
+            return row
+
+        self.assertEqual(self.run_fake(self.clock.sample, report), 2)
+        self.assertEqual(self.clock.now, 24 * 3600 + 3)
+        status = json.loads((self.folder / "status.json").read_bytes())
+        self.assertEqual((status["hours"], status["result"]), (72, "UNKNOWN"))
 
     def test_loss_between_samples(self):
         def sample(*args):
