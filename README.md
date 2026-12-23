@@ -1,48 +1,43 @@
-# AES67-плеер для Raspberry Pi 5
+# AES67 Player v2.0 для Raspberry Pi 5
 
-**[Завершение пилота v2](PILOT.md)** · Рабочая ветка `refactor/player-v2-stabilization`. Сначала сверить установку и журналы. Не возобновлять рефакторинг и не пересоздавать службы.
+Одиночный плеер для музыки и сообщений. Один источник можно включить в несколько групп. Матрица направляет источники на восемь выходов. Внешний профиль AES67 передаёт L24 при 48 кГц, по 48 отсчётов на канал за 1 мс.
 
-[Поставка и испытания v2](docs/PLAYER_V2_REPORT.md) · [Макет панели](docs/prototype/player-panel.html) · [Модель v2](docs/PANEL_V2.md) · [Пошаговый план](docs/PANEL_ROADMAP.md). На Pi действует контракт v2. Автономный макет открывается локально и служит примером интерфейса.
+Ветка `release/player-v2.0` в разработке. **Приёмка открыта.** [Состояние, версии и результаты](PROJECT_STATE.md) · [Передача проекта](HANDOFF.md) · [Карта решений](docs/INDEX.md).
 
-[Задание Codex на этап 5](CODEX-STAGE5.md) · [Требования](docs/INDEX.md) · [Архитектура движка](docs/ENGINE.md). [Реализация этапа 5](docs/implementation-status.md) · [Запуск](docs/runtime-v1.md) · [Проверки и откат](docs/stage5-results.md).
+## Начало работы
 
-[Продолжить работу с другого компьютера](PROJECT_STATE.md) · [Инструкции для Codex](AGENTS.md) · [Холодный старт](docs/cold-start.md)
+На отдельной чистой Raspberry Pi OS Lite ARM64 на базе Debian 13 проверьте [условия установки](docs/install-v2.md). Из корня клона выполните
 
-Плеер передаёт один поток **L24, 48 кГц, 8 каналов, 1 мс на пакет**. В одном кабеле идут аудио (VLAN 10) и управление (VLAN 20). Поддерживается резервное управление по Wi-Fi. На стенде Symetrix Radius после штатной перезагрузки автоматически восстановились все восемь подписок. [Протокол испытаний](docs/reboot-test.md)
-
-| Компонент | Задача |
-|---|---|
-| audio | Python сводит восемь монофонических выходов. ALSA mmap передаёт S24_3LE в Merging RAVENNA. Демон управляет источником и публикует SDP по SAP |
-| control | Nginx отдаёт страницу, Python обрабатывает команды по WebSocket, загрузки по HTTP и обращения к плееру через Unix-сокет |
-| Хост | NetworkManager, драйвер, systemd-сокеты панели и отдельная проверка PTP, ALSA, HTTP и API |
-
-По умолчанию музыка играет на CH1, звонки назначены на CH2–4. Любой звонок можно направить на один из восьми выходов. Для восьми независимых музыкальных плейлистов интерфейс не предусмотрен. [Работа с файлами](docs/panel.md)
-
-## Установка на чистую Pi
-
-Нужны Debian 13 arm64, Docker с Compose v2, Git, build-essential, заголовки запущенного ядра, alsa-utils, tcpdump, ethtool, Python 3, curl, sudo, systemd и NetworkManager. Контейнер управления рассчитан на пользователя с UID и GID 1000. Для импорта нужен FFmpeg. Все адреса и имена в репозитории приведены для примера. Рабочие ключи, настройки площадки, аудиозаписи и образы в Git не входят.
-
-1. Настройте [сеть и резервный доступ](docs/host.md). Проверьте отсутствие конфликта multicast. Для восьми каналов адрес и имя находятся в [status8.json](experiments/eight/config/status8.json). В примере группа 239.69.42.18, порт 5004, PT 98, домен PTPv2 0. Для работы требуется источник часов в аудиосети.
-2. Выполните в корне проекта. Укажите собственную папку с 1zvonok.mp3, 2zvonok.mp3 и 3zvonok.mp3.
-
-```bash
-cp -n .env.example .env
-# Проверьте AUDIO_IF и PANEL_IP в .env
-scripts/panel-key.sh
-scripts/import-bells.sh /path/to/bells
-scripts/install.sh
-scripts/test-panel.sh
-scripts/start.sh
-scripts/status.sh
+```sh
+sudo ./install.sh
 ```
 
-3. Проверьте [подписки в Dante Controller](docs/dante-controller.md). Для теста с тишиной используйте `scripts/test.sh silence` только на свободном стенде. Сценарий выключает тестовые тоны. Не включайте тоны при подключённой озвучке без согласования.
-4. После проверки карты RAVENNA настройте [автозагрузку и монитор](docs/host.md). Без установки хостовых служб доступ к панели ограничен адресом 127.0.0.1:18070 на Pi. Для SSH-туннеля выполните на клиенте `ssh -N -L 8067:127.0.0.1:18070 user@pi-host` и откройте http://127.0.0.1:8067/. Ключ находится на Pi в state/panel.key.
+Первый запуск создаёт пустую конфигурацию, локальную панель HTTPS на порту 8443 и выход Null без передачи в сеть. Сохраните показанный один раз пароль. Сверьте отпечаток сертификата. Вход по умолчанию доступен с устройства или через доверенный туннель. Для включения ALSA и AES67 нужен отдельный подготовленный стенд. Не запускайте чистую установку поверх пилота.
 
-## Профили и испытания
+- [Host Agent, USB и сеть](docs/host.md)
+- [Миграция, проба на копии и восстановление](docs/SQLITE_V2.md)
+- [Подписанное обновление и откат](docs/update-v2.md)
+- [Проверки передатчика и автономные прогоны](docs/qualification.md)
 
-Compose автоматически читает compose.override.yaml. В нём включены восемь каналов, подключены файлы из experiments/eight и отключены периодические Docker healthcheck. При явном указании -f перечисляйте оба файла. Базовый профиль содержит старый четырёхканальный движок. [Тесты и возврат к четырём каналам](experiments/eight/README.md)
+## Устройство проекта
 
-Для обновления одной панели выполните `docker compose up -d --no-deps --build control`. Изменение аудиопрофиля прерывает поток. Перед переносом старой установки сохраните .env, state, локальные изменения, профили сети и подписки DSP. Не применяйте настройки новой сети через единственный удалённый канал.
+Runtime на C++20 владеет звуком и текущими уровнями. Control на FastAPI управляет редакциями SQLite и передаёт команды в Runtime через IPC. HTTP и MQTT обращаются к одному прикладному API. События и снимки передаются через WebSocket. Отдельная служба systemd обслуживает операции хоста. В контейнер Control не передаётся сокет Docker.
 
-[Лаборатория VLAN и RTP](lab/README.md) содержит отдельный четырёхканальный стенд, ВМ, инструменты анализа и [аудит драйвера](lab/docs/driver-audit.md). Запускайте лабораторные эксперименты отдельно от рабочей Pi. [Ранние результаты для четырёх каналов](docs/test-report.md)
+[Модель и пульт](docs/PANEL_V2.md) · [OpenAPI v2](docs/openapi-v2.json) · [MQTT](docs/MQTT_API.md) · [Критерии приёмки](docs/ACCEPTANCE.md)
+
+## Проверка без аудиосети
+
+Нужны CMake, компилятор C++20, зависимости из [Dockerfile](player/Dockerfile), Node.js 24 с npm, Python 3.12 с пакетами из [requirements.txt](player/requirements.txt), pytest, httpx, Playwright и Chrome, FFmpeg, Mosquitto и OpenSSL. Выполняйте из корня чистого клона. Для Windows укажите полный путь к runtime.exe в переменной RUNTIME. Для тестов нужны доступ к loopback и свободные локальные порты.
+
+```sh
+npm --prefix common/ui-vue ci
+npm --prefix common/ui-vue run build -- --check
+cmake -S . -B state/build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build state/build --target all slow_runtime
+ctest --test-dir state/build --output-on-failure
+python -m player.openapi
+git diff --exit-code -- docs/openapi-v2.json docs/openapi-v1.json
+python -m pytest -q player/tests tests/browser tools/test_check_trial.py tools/test_run_trial.py
+```
+
+Исходники панели находятся в `common/ui-vue`, локальная статика в `common/ui2`. Сборка сверяет хеши с `player/ui2.sha256`. Исторические материалы доступны в [README предыдущей версии](https://github.com/gleykinmyu/AES67-player/blob/9d291f6/README.md) и [отчёте этапа 6](docs/stabilization-v2.md).
