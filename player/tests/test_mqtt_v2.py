@@ -130,7 +130,38 @@ def test_multi(player, tmp_path):
             )
         )
         assert not any(n == 1 and "event/accepted" in path for n, path, _ in events)
+        brokers[2].wait(timeout=5)
+        brokers[2] = subprocess.Popen(["mosquitto", "-c", "2.conf"], cwd=tmp_path)
+        until(lambda: bridges[2].online)
+        until(
+            lambda: any(
+                n == 2
+                and path.endswith("/player/1/state/status")
+                and value == b"playing"
+                for n, path, value in events
+            )
+        )
+        assert not any(n == 2 and "/event/started" in path for n, path, _ in events)
         bridge = bridges[0]
+
+        def latest(suffix):
+            path = bridge.node + "/" + suffix
+            return next(
+                (p for n, t, p in reversed(events) if n == 0 and t == path), None
+            )
+
+        service.monitor.flag("TEST", True)
+        until(
+            lambda: latest("hasProblems") == b"1"
+            and latest("hasUnacknowledged") == b"1"
+        )
+        service.monitor.ack("TEST")
+        until(lambda: latest("hasUnacknowledged") == b"0")
+        assert latest("hasProblems") == b"1" and latest("hasErrors") == b"1"
+        service.monitor.flag("TEST", False)
+        until(lambda: latest("hasProblems") == b"0")
+        assert any(n == 0 and "/output/1/state/" in path for n, path, _ in events)
+        assert not any(n == 1 and "/output/" in path for n, path, _ in events)
         health = bridge.node + "/health"
         original = bridge.refresh
 
@@ -244,6 +275,18 @@ def test_retained_after_control_restart(tmp_path):
     service.mqtt_bridges = [peer]
     new = Bridge(service, changed)
     new.client = Mock()
+
+    def negative_ack(timeout):
+        new.published(None, None, 7, SimpleNamespace(is_failure=True), None)
+
+    new.client.publish.return_value.wait_for_publish.side_effect = negative_ack
+    from player.ipc import Error
+
+    with pytest.raises(Error, match="MQTT_ACK"):
+        new.refresh()
+    assert obsolete <= new.owned
+    new.client.reset_mock()
+    new.client.publish.return_value.wait_for_publish.side_effect = None
     new.refresh()
     removed = {c.args[0] for c in new.client.publish.call_args_list if c.args[1] == b""}
     assert removed == obsolete - {shared}

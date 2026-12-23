@@ -288,6 +288,17 @@ class Control(Catalog):
                 ensure(1 <= len(ids) <= 16, "BATCH", 422)
                 for p in self.doc.players:
                     if p.id in ids:
+                        if p.role == "messages" and order.track is not None:
+                            ensure(
+                                any(m.id == order.track for m in self.doc.messages),
+                                "MESSAGE_NOT_FOUND",
+                                422,
+                            )
+                            ensure(
+                                any(t.id == order.track for t in p.tracks),
+                                "MESSAGE_NOT_ASSIGNED",
+                                422,
+                            )
                         ensure(
                             p.tracks or action in ("stop", "pause", "resume"),
                             "UNAVAILABLE",

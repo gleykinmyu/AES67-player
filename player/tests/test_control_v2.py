@@ -92,10 +92,14 @@ def test_control(player, tmp_path, monkeypatch):
         assert post("stopAll").is_success
         time.sleep(0.1)
         doc = get("draft")["document"]
+        doc["messages"].append(dict(id=2, name="Резерв"))
         doc["players"][0]["protected"] = True
         doc["groups"].append(dict(id=3, name="Общие", players=[1, 2]))
         assert c.put("/api/v2/draft?revision=1&version=0", json=doc).is_success
         assert post("apply?revision=1&version=1").is_success
+        for track, code in [(2, "MESSAGE_NOT_ASSIGNED"), (3, "MESSAGE_NOT_FOUND")]:
+            r = post("command", dict(action="play", players=[2], track=track, revision=2))
+            assert r.status_code == 422 and r.json()["code"] == code
         assert post("command", order).status_code == 409
         assert post("apply?revision=1&version=1").status_code == 409
         shared = post("shows/export", dict(groups=[1, 2], intersection=True)).json()

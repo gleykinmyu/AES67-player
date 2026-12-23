@@ -1,5 +1,16 @@
 # MQTT API · 9–14, 18, 23
 
+## Рабочий контракт v2
+
+Базовый путь B образуют префикс, installationId и суффикс v2. Например, `aes67/example/v2`. Для конкретного узла N добавляется `/node/<nodeId>`. Имена меняются независимо от ID. Старые команды scene не принимаются.
+
+- Команды `B/player/2/cmd/play`, `B/group/1/cmd/stop` принимают 1 или JSON, например `{"track":4,"revision":12,"requestId":"cue-42"}` для play. Для отсутствующего ID сообщения возвращается MESSAGE_NOT_FOUND, для известного без файла в данном плеере MESSAGE_NOT_ASSIGNED. Повтор requestId ограничен кэшем Runtime. Команды с retain отбрасываются.
+- Плеер и группа поддерживают play, pause, resume, stop, restart, random, reshuffle, seek, gainDb и mute. Группа раскрывается по текущей редакции и проверяется целиком. Для seek укажите position в кадрах. Уровни и Mute выхода доступны без ограничения по плеерам через `B/output/1/cmd/gainDb` и `B/output/1/cmd/mute`.
+- Наблюдайте `B/player/2/state/status`, track, gainDb, mute, position и duration. Состояния выходов доступны через `B/output/1/state/gainDb` и mute. События `B/event/accepted`, rejected, error и `B/player/2/event/started` без retain. После переподключения актуален снимок, пропущенные события не воспроизводятся.
+- Доступность `N/availability` со значениями online/offline и `N/health` дополняют `N/hasProblems`, hasUnacknowledged, hasWarnings, hasErrors, hasCritical, warningCount, errorCount и criticalCount. Признаки 0/1 сохраняются брокером. Квитирование не гасит активную неисправность. Снятая без квитирования ошибка остаётся непросмотренной. По MQTT нельзя активировать шоу или квитировать аварию.
+
+## Исторический контракт v1
+
 Приняты простые значения, управление через сцены и подтверждение по состоянию. Ниже предложена единая схема v1 для разработки и контрактных тестов. Имена, единицы позиции и проценты уточнить на стенде до фиксации совместимости. Не вводить одновременно альтернативные написания ранних эскизов.
 
 ## Подключения

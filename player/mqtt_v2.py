@@ -32,6 +32,8 @@ class Broker(Connection):
 class Bridge(Base):
     def __init__(self, s, cfg):
         super().__init__(s, cfg)
+        self.denied = 0
+        self.client.on_publish = self.published
         self.requests = OrderedDict()
         self.records = deque(maxlen=100)
         self.record_lock = Lock()
@@ -53,6 +55,12 @@ class Bridge(Base):
                 ):
                     raise ValueError("MQTT_MANIFEST")
                 self.owned = set(topics)
+
+    def published(self, client, userdata, mid, reason, properties):
+        # Paho marks a QoS 1 message as published even after a negative PUBACK.
+        if reason.is_failure:
+            self.denied += 1
+            self.record("publishDenied")
 
     def save_topics(self, topics):
         if topics == self.owned:
@@ -213,6 +221,28 @@ class Bridge(Base):
         if self.cfg.states:
             items[self.node + "/ptp"] = status["ptp"]
             items[self.base + "/revision"] = status["revision"]
+            monitor = getattr(self.s, "monitor", None)
+            if monitor is not None:
+                summary = monitor.summary()
+                active = [row["severity"] for row in summary["issues"] if row["active"]]
+                items[self.node + "/hasUnacknowledged"] = summary["hasUnacknowledged"]
+                items[self.node + "/hasProblems"] = bool(active) or not status["ready"]
+                for severity, suffix in (
+                    ("warning", "Warnings"),
+                    ("error", "Errors"),
+                    ("critical", "Critical"),
+                ):
+                    items[self.node + "/has" + suffix] = severity in active
+                    items[self.node + "/" + severity + "Count"] = active.count(severity)
+                if status["ready"] and active:
+                    items[health] = summary["health"]
+            if self.cfg.players is None:
+                for number, output in enumerate(status.get("outputs", []), 1):
+                    for field in ("gainDb", "mute"):
+                        if field in output:
+                            items[f"{self.base}/output/{number}/state/{field}"] = (
+                                output[field]
+                            )
         permitted = self.cfg.players
         for p in doc.players:
             if permitted is not None and p.id not in permitted:
@@ -272,7 +302,7 @@ class Bridge(Base):
                                 payload_press="1",
                                 availability_topic=self.will,
                             )
-        if self.instance == status["engine"] and self.since is not None:
+        if not resend and self.instance == status["engine"] and self.since is not None:
             for event in status["events"]:
                 key = requests.get(event.get("commandId"))
                 if key:
@@ -302,13 +332,14 @@ class Bridge(Base):
                 obsolete.difference_update(peer.owned)
         # Keep tombstones until delivery is acknowledged, including across restart.
         self.save_topics(self.owned | obsolete | retained)
+        denied = self.denied
         deletes = [
             self.client.publish(path, b"", qos=1, retain=True) for path in obsolete
         ]
         deadline = time.monotonic() + 2
         for info in deletes:
             info.wait_for_publish(max(0.001, deadline - time.monotonic()))
-            if not info.is_published():
+            if not info.is_published() or self.denied != denied:
                 raise Error("MQTT_ACK")
         self.save_topics(retained)
         for path, value in items.items():
@@ -317,7 +348,11 @@ class Bridge(Base):
                 or self.last.get(path) != value
                 or (path == health and self.error)
             ):
-                self.client.publish(path, value, retain=not path.endswith("/position"))
+                receipt = self.client.publish(
+                    path, value, retain=not path.endswith("/position")
+                )
+                if isinstance(receipt.rc, int) and receipt.rc != mqtt.MQTT_ERR_SUCCESS:
+                    raise Error("MQTT_PUBLISH")
         self.last = items
         self.sent = generation
 
