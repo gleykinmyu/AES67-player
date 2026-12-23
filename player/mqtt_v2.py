@@ -366,17 +366,28 @@ class Bridge(Base):
             for k in ("host", "port", "tls")
         )
 
-    def delete_topics(self, paths, peers):
+    def delete_topics(self, paths, peers, *, retiring=False):
         obsolete = set(paths)
         for peer in tuple(peers):
-            if peer is not self and self.same_broker(peer):
+            if (retiring or peer is not self) and self.same_broker(peer):
+                # Discovery URLs can differ even if the retained path is shared.
+                # Reassert the surviving bridge's last snapshot before retiring.
+                shared = obsolete & peer.owned
+                if shared and peer.online:
+                    peer.confirm_topics(
+                        {p: peer.last[p] for p in shared if p in peer.last}
+                    )
                 obsolete.difference_update(peer.owned)
+        self.confirm_topics(dict.fromkeys(obsolete, b""))
+
+    def confirm_topics(self, values):
         denied = self.denied
-        deletes = [
-            self.client.publish(path, b"", qos=1, retain=True) for path in obsolete
+        receipts = [
+            self.client.publish(path, value, qos=1, retain=True)
+            for path, value in values.items()
         ]
         deadline = time.monotonic() + 2
-        for info in deletes:
+        for info in receipts:
             info.wait_for_publish(max(0.001, deadline - time.monotonic()))
             if not info.is_published() or self.denied != denied:
                 raise Error("MQTT_ACK")
@@ -436,8 +447,7 @@ class Retirements:
         with self.s.mqtt_owners:
             if not sender.online:
                 raise Error("MQTT_OFFLINE")
-            obsolete = old.owned if sender is old else old.owned - sender.owned
-            sender.delete_topics(obsolete, peers)
+            sender.delete_topics(old.owned, peers, retiring=True)
             old.save_topics(set())
         self.pending.pop(old.manifest, None)
         self.save()
