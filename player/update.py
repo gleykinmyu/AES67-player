@@ -188,7 +188,7 @@ def start(version, ids, live, manifest):
 
 def installed_profile(recovery=False):
     live = bool(output("docker", "ps", "-q", "--filter", "name=^/aes67-v1-aes67-1$"))
-    require(not live or Path("state/live.env").is_file(), "LIVE_PROFILE")
+    require(live == Path("state/live.env").is_file(), "LIVE_PROFILE")
     require(not os.environ.get("PLAYER_USB_ROOT"), "EXTERNAL_CONFIGURATION")
     for service in SERVICES:
         name = "aes67-v1-" + service + "-1"
@@ -364,6 +364,7 @@ def main():
     os.umask(0o077)
     import fcntl
 
+    Path("state").mkdir(exist_ok=True,mode=0o700)
     with open("state/update.lock", "a") as lock, tempfile.TemporaryDirectory(
         dir="state"
     ) as tmp:
