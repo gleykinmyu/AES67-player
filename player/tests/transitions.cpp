@@ -46,6 +46,44 @@ struct Fixture {
 
 int main() {
   {
+    // Scheduled speech that comes due without PTP cannot start after relock.
+    Fixture f;
+    f.run(Play, 0, 120);
+    assert(f.rt->commands.push({240, 1, 2, Command{0, Restart, 1}}));
+    f.rt->synchronized = false;
+    f.rt->render(240);
+    assert(f.event(Rejected, 2, 22));
+    f.rt->synchronized = true;
+    f.rt->render(48);
+    assert(f.rt->state.voices[0].id == 1 && f.rt->state.voices[0].pos == 312);
+  }
+  {
+    Fixture f;
+    f.run(Play, 0, 32);
+    f.rt->synchronized = false;
+    f.rt->render(64);
+    f.rt->synchronized = true;
+    f.rt->render(240);
+    assert(f.event(Cancelled, 1, 11));
+    assert(!f.rt->state.voices[0].playing && !f.rt->engine.outputs[0].pre.peak);
+  }
+  {
+    // Reject a mixed batch atomically while still allowing an individual stop.
+    Fixture f;
+    f.graph.blocks.push_back(f.graph.blocks[0]);
+    f.run(Play, 0, 120);
+    Batch batch;
+    batch.count = 2;
+    batch.commands[0] = {0, Stop};
+    batch.commands[1] = {1, Play};
+    assert(f.rt->commands.push({0, 1, 20, batch}));
+    f.rt->synchronized = false;
+    f.rt->render(100);
+    assert(f.rt->state.voices[0].playing && !f.rt->state.voices[1].playing);
+    f.run(Stop, 0, 64);
+    assert(!f.rt->state.voices[0].playing);
+  }
+  {
     // Replacing speech during the duck attack must not skip the remaining wait.
     Fixture f;
     f.run(Play, 0, 32);

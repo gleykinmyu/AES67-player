@@ -2,6 +2,7 @@
 #include "sink.hpp"
 #include <deque>
 #include <iostream>
+#include <mutex>
 #include <random>
 using namespace player;
 using namespace audio;
@@ -48,14 +49,17 @@ struct Controller {
   bool live = false, fallback = false;
   std::string source = "internal", uuid;
   bool diagnostic = false, readOnly = false;
+  std::mutex lockReader;
   bool locked() {
     if (!live)
       return true;
+    // Serialize the monitor and synchronous admission checks, never render.
+    std::lock_guard guard(lockReader);
     std::ifstream f("transport/ptp.lock");
     long long stamp = 0;
     f >> stamp;
     auto age = std::time(nullptr) - stamp;
-    return stamp > 0 && age >= 0 && age < 4;
+    return rt.synchronized = stamp > 0 && age >= 0 && age < 4;
   }
   void drain() {
     Timing sample;
@@ -409,6 +413,7 @@ struct Controller {
         entry["role"] = b.speech ? "messages" : "music";
         entry["mode"] = b.single ? "single" : "playlist";
       }
+    const bool ptp = locked();
     J result = {{"engine", std::to_string(instance)},
                 {"revision", current.revision},
                 {"frame", current.frame},
@@ -418,10 +423,10 @@ struct Controller {
                 {"outputs", outputs},
                 {"seq", current.seq},
                 {"events", events},
-                {"ready", !diagnostic && locked() && healthy},
+                {"ready", !diagnostic && ptp && healthy},
                 {"configSource", source},
                 {"configReadOnly", readOnly},
-                {"ptp", live ? (locked() ? "locked" : "unknown") : "disabled"},
+                {"ptp", live ? (ptp ? "locked" : "unknown") : "disabled"},
                 {"generator",
                  current.generator.frames ? current.generator.channel + 1 : 0},
                 {"degraded", active->degraded},
@@ -557,7 +562,7 @@ struct Controller {
           {"reshuffle", Shuffle}, {"seek", Seek},     {"gainDb", Gain},
           {"mute", Mute}};
       auto action = actions.at(j.at("action").get<std::string>());
-      if (action != Stop && action != Pause && action != Gain && action != Mute)
+      if (Runtime::needsTransport(action))
         require(locked() && healthy, "TRANSPORT");
       Command cmd{0, action};
       bool v2 = !active->installation.empty();
@@ -675,11 +680,22 @@ int main(int argc, char **argv) {
     Sink sink(argc > 1 ? argv[1] : "null", 240);
     c->live = sink.live;
     c->restore();
+    std::thread monitor;
+    if (sink.live) {
+      c->locked();
+      monitor = std::thread([&] {
+        for (;;) {
+          std::this_thread::sleep_for(50ms);
+          c->locked();
+        }
+      });
+    }
     std::thread render([&]() {
       auto tick = Clock::now();
       auto previous = tick - 5ms;
       for (;;) {
         auto start = Clock::now();
+        c->rt.outputReady = c->healthy.load();
         c->rt.render(240);
         c->processing = std::chrono::duration_cast<std::chrono::microseconds>(
                             Clock::now() - start)

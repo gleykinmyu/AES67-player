@@ -161,6 +161,10 @@ template <int Channels> struct RuntimeFor {
   audio::Queue<Snapshot> images{16};
   std::atomic<uint64_t> stopEpoch = 0;
   std::atomic<bool> emergency = false;
+  // Producer updates PTP independently of IPC. Render snapshots it once so
+  // the members of a batch always see the same transport state.
+  std::atomic<bool> synchronized = true;
+  bool outputReady = true, allowStarts = true;
   std::atomic<Program *> nextProgram = nullptr;
   void discontinuity(uint64_t skipped) {
     state.generator = {};
@@ -356,6 +360,9 @@ template <int Channels> struct RuntimeFor {
     v.fade.set(0, 0);
     v.fade.set(1, b.in);
   }
+  static bool needsTransport(Action op) {
+    return op != Stop && op != Pause && op != Gain && op != Mute;
+  }
   bool validBatch(const Batch &batch) const {
     if (!program || batch.count < 1 || batch.count > 16)
       return false;
@@ -369,6 +376,8 @@ template <int Channels> struct RuntimeFor {
       }
     for (int i = 0; i < batch.count; ++i) {
       auto &cmd = batch.commands[i];
+      if (!allowStarts && needsTransport(cmd.op))
+        return false;
       if (cmd.slot < 0 || cmd.slot >= program->blocks.size() || cmd.track < 0)
         return false;
       auto mask = uint64_t(1) << cmd.slot;
@@ -376,7 +385,7 @@ template <int Channels> struct RuntimeFor {
         return false;
       slots |= mask;
       auto &b = program->blocks[cmd.slot];
-      if (cmd.op != Stop && cmd.op != Pause && cmd.op != Resume &&
+      if (needsTransport(cmd.op) && cmd.op != Resume &&
           (cmd.track >= b.tracks.size() || cmd.position >= b.tracks[cmd.track].length))
         return false;
       if (!state.voices[cmd.slot].playing &&
@@ -400,6 +409,10 @@ template <int Channels> struct RuntimeFor {
       return;
     }
     if (auto g = std::get_if<Generator>(&t.payload)) {
+      if (g->frames && (!allowStarts || t.revision != state.revision)) {
+        emit(Rejected, t.id);
+        return;
+      }
       state.generator = *g;
       ma_waveform_set_frequency(&wave, g->hz);
       emit(Applied, t.id);
@@ -425,6 +438,10 @@ template <int Channels> struct RuntimeFor {
     }
     if (i >= 64) {
       emit(Rejected, t.id);
+      return;
+    }
+    if (!allowStarts && needsTransport(cmd.op)) {
+      emit(Rejected, t.id, i, cmd.track);
       return;
     }
     auto &v = state.voices[i];
@@ -594,6 +611,23 @@ template <int Channels> struct RuntimeFor {
     }
   }
   std::atomic<Program *> transition = nullptr;
+  void cancelStarts() {
+    for (int i = 0; program && i < program->blocks.size(); ++i) {
+      auto &v = state.voices[i];
+      if (!v.playing || v.paused)
+        continue;
+      if (v.changing && needsTransport(v.next.op)) {
+        emit(Cancelled, v.nextId, i, v.next.track);
+        v.changing = false;
+        v.preparing = 0;
+        v.fade.set(1, program->blocks[i].in);
+      }
+      if (!v.started && program->blocks[i].speech) {
+        emit(Cancelled, v.id, i, v.track);
+        v = {};
+      }
+    }
+  }
   void render(int n) {
     // A committed graph must survive command saturation and emergency stops.
     if (auto *p = transition.exchange(nullptr)) {
@@ -625,6 +659,9 @@ template <int Channels> struct RuntimeFor {
       else
         configure(p);
     }
+    allowStarts = synchronized.load() && outputReady;
+    if (!allowStarts)
+      cancelStarts();
     Task task;
     auto epoch = stopEpoch.load();
     if (emergency.exchange(false) || state.epoch != epoch) {
