@@ -109,8 +109,59 @@ class Library:
             self.s.monitor.record("JOB_FAILED", fields.get("code", "ANALYSIS"))
         return status != "failed"
 
+    def init_folders(self):
+        # Logical paths never become host paths. Playback uses (storage, SHA-256).
+        self.s.db.executescript("""
+            CREATE TABLE IF NOT EXISTS folders(path TEXT PRIMARY KEY);
+            INSERT OR IGNORE INTO folders VALUES('');
+            CREATE TABLE IF NOT EXISTS file_folder(
+                hash TEXT, storage TEXT, folder TEXT NOT NULL, PRIMARY KEY(hash,storage));
+            CREATE TRIGGER IF NOT EXISTS clear_file_folder AFTER DELETE ON files
+            BEGIN DELETE FROM file_folder WHERE hash=OLD.hash AND storage=OLD.storage; END;
+        """)
+
+    def folders(self):
+        with self.s.lock:
+            return [r[0] for r in self.s.db.execute("SELECT path FROM folders ORDER BY path")]
+
+    def check_path(self, folder, name, storage=None, exclude=None):
+        if folder not in self.folders():
+            raise HTTPException(409, "Папка недоступна. Обновите список")
+        child = (folder + "/" if folder else "") + safe_name(name)
+        need(len(child) <= 1024)
+        if child in self.folders() or self.s.db.execute("""
+            SELECT 1 FROM files LEFT JOIN file_folder USING(hash,storage)
+            WHERE coalesce(folder,'')=? AND name=? AND (? IS NULL OR storage=?)
+              AND (? IS NULL OR hash<>?)""",
+            (folder, name, storage, storage, exclude, exclude)
+        ).fetchone():
+            raise HTTPException(409, "Имя уже занято в этой папке")
+        return child
+
+    def mkdir(self, folder, name):
+        with self.s.lock:
+            path = self.check_path(folder, name)
+            self.s.db.execute("INSERT INTO folders VALUES(?)", (path,))
+            return {"path": path}
+
+    def move(self, key, storage, folder):
+        with self.s.lock, self.s.db:
+            self.s.db.execute("BEGIN IMMEDIATE")
+            row = self.s.db.execute(
+                "SELECT name FROM files WHERE hash=? AND storage=?", (key, storage)
+            ).fetchone()
+            if not row or not location(self.root, key, storage).is_file():
+                raise HTTPException(404, "Файл недоступен")
+            self.check_path(folder, row[0], storage, key)
+            self.s.db.execute("INSERT OR REPLACE INTO file_folder VALUES(?,?,?)",
+                              (key, storage, folder))
+            return {"folder": folder}
+
     def list(self):
         with self.s.lock:
+            folders = {}
+            if self.s.db.execute("SELECT 1 FROM sqlite_master WHERE name='file_folder'").fetchone():
+                folders = {(h, v): f for h, v, f in self.s.db.execute("SELECT * FROM file_folder")}
             rows = self.s.db.execute(
                 "select hash,storage,name,size from files order by name"
             ).fetchall()
@@ -122,6 +173,7 @@ class Library:
                     size=z,
                     analysis=self.s.metadata(h, v, "mix"),
                     used=self.users(h, v),
+                    folder=folders.get((h,v), ""),
                 )
                 for h, v, n, z in rows
             ]
@@ -140,13 +192,13 @@ class Library:
                         users.add(name)
         return sorted(users)
 
-    def upload(self, name, fp, storage, expected=None):
+    def upload(self, name, fp, storage, expected=None, folder=None):
         safe_name(name)
         need(storage in ("ram", "media", "usb"))
         monitor = getattr(self.s, "monitor", None)
         issue = "STORAGE_WRITE_" + storage.upper()
         try:
-            result = self._upload(name, fp, storage, expected)
+            result = self._upload(name, fp, storage, expected, folder)
         except (OSError, sqlite3.Error) as error:
             if monitor is not None:
                 monitor.flag(issue, True)
@@ -161,8 +213,11 @@ class Library:
             monitor.flag(issue, False)
         return result
 
-    def _upload(self, name, fp, storage, expected):
-        directory = volume(self.root, storage)
+    def _upload(self, name, fp, storage, expected, folder=None):
+        try:
+            directory = volume(self.root, storage)
+        except HTTPException as exc:
+            raise HTTPException(422, "Носитель недоступен. Проверьте подключение") from exc
         sha = hashlib.sha256()
         size = 0
         path = None
@@ -199,6 +254,8 @@ class Library:
                 timeout=20,
             )
             info = json.loads(result.stdout or b"{}")
+            if result.returncode:
+                raise HTTPException(422, "Не удалось прочитать аудиофайл")
             need(
                 not result.returncode
                 and info.get("streams")
@@ -222,6 +279,16 @@ class Library:
                     # only this upload's inode if the final commit fails.
                     with self.s.db:
                         self.s.db.execute("BEGIN IMMEDIATE")
+                        if folder is not None:
+                            self.check_path(folder, name, storage, digest)
+                            existing = self.s.db.execute(
+                                "SELECT coalesce(folder,'') FROM files LEFT JOIN file_folder USING(hash,storage) WHERE hash=? AND storage=?",
+                                (digest, storage),
+                            ).fetchone()
+                            if existing and existing[0] != folder:
+                                raise HTTPException(409, "Файл уже есть в другой папке")
+                            self.s.db.execute("INSERT OR REPLACE INTO file_folder VALUES(?,?,?)",
+                                              (digest,storage,folder))
                         self.s.db.execute(
                             "insert or ignore into files values(?,?,?,?)",
                             (digest, storage, name, size),
@@ -305,14 +372,17 @@ class Library:
             self.update_job(job, "failed")
         return job
 
-    def change(self, key, storage, action, name, target):
+    def change(self, key, storage, action, name, target, folder=None):
         path = location(self.root, key, storage)
         if action == "copy":
             need(storage != target)
             with path.open("rb") as f:
-                return self.upload(name, f, target, expected=key)
+                return self.upload(name, f, target, expected=key, folder=folder)
         with self.s.lock:
             if action == "rename":
+                if folder is not None:
+                    row = self.s.db.execute("SELECT folder FROM file_folder WHERE hash=? AND storage=?", (key,storage)).fetchone()
+                    self.check_path(row[0] if row else "", name, storage, key)
                 self.s.db.execute(
                     "update files set name=? where hash=? and storage=?",
                     (safe_name(name), key, storage),

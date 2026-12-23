@@ -739,6 +739,13 @@
             "title": "Players",
             "type": "array"
           },
+          "sourceName": {
+            "default": "",
+            "maxLength": 255,
+            "pattern": "^[^/\\\\\\x00-\\x1f]*$",
+            "title": "Sourcename",
+            "type": "string"
+          },
           "ticket": {
             "title": "Ticket",
             "type": "string"
@@ -1705,6 +1712,16 @@
               "title": "Storage",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "folder",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Folder",
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -1848,6 +1865,16 @@
               "title": "Mode",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "folder",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Folder",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -1871,6 +1898,67 @@
           }
         },
         "summary": "Edit"
+      }
+    },
+    "/api/v2/folders": {
+      "get": {
+        "operationId": "folders_api_v2_folders_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Folders"
+      },
+      "post": {
+        "operationId": "mkdir_api_v2_folders_post",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "folder",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Folder",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Mkdir"
       }
     },
     "/api/v2/generator": {
@@ -2389,6 +2477,22 @@
           }
         },
         "summary": "Storage"
+      }
+    },
+    "/api/v2/version": {
+      "get": {
+        "operationId": "version_api_v2_version_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Version"
       }
     }
   }

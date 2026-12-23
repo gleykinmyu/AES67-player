@@ -88,6 +88,8 @@ def create(v2=True):
     service = Control(root) if v2 else Service(root)
     auth = Auth(root, v2=v2)
     library = Library(service)
+    if v2:
+        library.init_folders()
     monitor = service.monitor = Monitor(root)
     mqtt_lock = threading.Lock()
 
@@ -257,13 +259,26 @@ def create(v2=True):
     def active():
         return service.doc
 
+    if v2:
+        @private.get("/version")
+        def version():
+            return {"version": os.getenv("PLAYER_VERSION", "Локальная сборка · API 2.0")}
+
+        @private.get("/folders")
+        def folders():
+            return library.folders()
+
+        @private.post("/folders")
+        def mkdir(name: str, folder: str = ""):
+            return library.mkdir(folder, name)
+
     @private.get("/files")
     def files():
         return library.list()
 
     @private.post("/files")
-    def upload(file: UploadFile, storage: str = "media"):
-        return library.upload(file.filename, file.file, storage)
+    def upload(file: UploadFile, storage: str = "media", folder: str = ""):
+        return library.upload(file.filename, file.file, storage, folder=folder if v2 else None)
 
     @private.get("/files/{key}")
     def download(key: str, storage: str = "media"):
@@ -283,10 +298,13 @@ def create(v2=True):
         name: str = "",
         target: str = "media",
         mode: str = "mix",
+        folder: str = "",
     ):
         if action == "analyse":
             return {"job": library.analyse(key, storage, mode)}
-        return library.change(key, storage, action, name, target)
+        if v2 and action == "move":
+            return library.move(key, storage, folder)
+        return library.change(key, storage, action, name, target, folder if v2 else None)
 
     @private.get("/jobs")
     def jobs():

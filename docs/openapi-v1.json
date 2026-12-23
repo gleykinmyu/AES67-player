@@ -1382,6 +1382,16 @@
               "title": "Storage",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "folder",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Folder",
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -1523,6 +1533,16 @@
             "schema": {
               "default": "mix",
               "title": "Mode",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "folder",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Folder",
               "type": "string"
             }
           }
