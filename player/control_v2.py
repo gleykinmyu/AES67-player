@@ -74,7 +74,7 @@ class Control(Catalog):
         self.node = json.loads(
             self.db.execute("SELECT device FROM v2_origin").fetchone()[0]
         )["nodeId"]
-        self.supports_issued_ns = False
+        self.supports_issued_ns = None
         self.tickets = {}
         self.telemetry = {}
         self.next_probe = 0
@@ -234,9 +234,13 @@ class Control(Catalog):
             self.monitor.record("V2_APPLY", str(rev))
         return self.draft()
 
-    def command(self, order, allowed=None, key=""):
-        issued = time.perf_counter_ns()
+    def command(self, order, allowed=None, key="", *, issued=None):
+        if issued is None:
+            issued = time.perf_counter_ns()
         with self.lock:
+            # A keyed request can arrive before the first status poll at startup.
+            if key and self.supports_issued_ns is None:
+                self.state()
             ensure(order.revision == self.rev, "STALE")
             action = order.action
             params = dict(action=action)
@@ -262,7 +266,7 @@ class Control(Catalog):
                 ensure(action in ("play", "restart", "seek"), "TRACK", 422)
                 params["track"] = order.track
             args = dict(revision=self.rev, requestId=key)
-            if self.supports_issued_ns:
+            if not key or self.supports_issued_ns:
                 args["issuedNs"] = issued
             if order.relative is not None:
                 args["relative"] = order.relative

@@ -26,6 +26,18 @@ from player.model_v2 import Installation, Showfile
 from player.ipc import Error, call
 
 
+class CommandIngress:
+    """Capture the same-host monotonic instant before body reads and worker queues."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http":
+            scope["issuedNs"] = time.perf_counter_ns()
+        await self.app(scope, receive, send)
+
+
 class Snapshots:
     """One in-flight read per application, for full cookie sessions only."""
 
@@ -103,6 +115,7 @@ def create(v2=True):
     app = FastAPI(
         title="Управление AES67", version="2.0" if v2 else "1.0", lifespan=lifespan
     )
+    app.add_middleware(CommandIngress)
     app.state.service = service
     snapshots = Snapshots(service.state, events=v2)
     app.state.auth = auth
@@ -326,7 +339,10 @@ def create(v2=True):
 
         @api.post("/command")
         def player_command(req: Request, body: Order):
-            return service.command(body, auth.permission(req, True), request_key(req))
+            return service.command(
+                body, auth.permission(req, True), request_key(req),
+                issued=req.scope["issuedNs"],
+            )
 
         @private.put("/draft")
         def save_players(revision: int, version: int, doc: Installation):
@@ -444,6 +460,7 @@ def create(v2=True):
 
     @private.post("/generator")
     def generator(
+        req: Request,
         channel: int,
         confirm: bool,
         kind: int = 0,
@@ -461,6 +478,7 @@ def create(v2=True):
         )
         return call(
             "generator",
+            issuedNs=req.scope["issuedNs"],
             channel=channel,
             kind=kind,
             hz=hz,

@@ -124,6 +124,7 @@ class Bridge(Base):
         self.online = True
 
     def receive(self, c, userdata, msg):
+        issued = time.perf_counter_ns()
         key = ""
         if not self.cfg.commands or msg.retain or len(msg.payload) > 4096:
             return
@@ -187,6 +188,7 @@ class Bridge(Base):
                     order,
                     self.cfg.players,
                     f"mqtt:{self.cfg.client}:{key}" if key else "",
+                    issued=issued,
                 )
                 if key:
                     identity = (reply["engine"], reply["commandId"])
