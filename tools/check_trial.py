@@ -7,6 +7,20 @@ COUNTERS = ("xruns", "drops", "gaps", "timestamps", "streamChanges",
             "masterChanges", "continuousErrors", "captureDrops", "failedSamples")
 
 
+SINK = ("writtenFrames", "lostFrames", "waitTimeouts", "waitErrors", "writeErrors",
+        "recoveries", "recoveryFailures", "forcedSilenceFrames", "skippedFrames")
+
+
+def sink_error(before, current):
+    if not isinstance(current, dict) or any(
+        type(current.get(k)) is not int or current[k] < 0 for k in SINK
+    ):
+        return "coverageGap"
+    if isinstance(before, dict) and all(type(before.get(k)) is int for k in SINK) and (current["writtenFrames"] <= before["writtenFrames"] or
+                   any(current[k] != before[k] for k in SINK[1:])):
+        return "sinkDiscontinuity"
+
+
 def check(lines, hours, *, qualification=False):
     first = prev = initial_overruns = None
     bad, review = set(), set()
@@ -31,6 +45,9 @@ def check(lines, hours, *, qualification=False):
                     bad.add("revision changed")
                 if row.get("errors") != [] or row.get("programErrors") != []:
                     review.add("missing clean sample")
+                error = sink_error(prev.get("sink") if prev else None, row.get("sink"))
+                if error:
+                    (review if error == "coverageGap" else bad).add(error)
                 timing = row.get("timing")
                 render = timing.get("renderUs") if isinstance(timing, dict) else None
                 if not isinstance(render, dict) or type(render.get("max")) is not int:

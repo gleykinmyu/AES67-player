@@ -14,7 +14,7 @@ if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from player import soak
-from tools.check_trial import check
+from tools.check_trial import check, sink_error
 
 SERVICES = ("engine", "control", "aes67")
 ROOT = Path("/var/lib/aes67-qualification")
@@ -64,6 +64,7 @@ def inspect(names):
 class Guard:
     def __init__(self, names, home, containers):
         self.names, self.home, self.containers = names, home, containers
+        self.sink = None
         self.identity = self.last = self.overruns = None
 
     def __call__(self, sample):
@@ -79,6 +80,10 @@ class Guard:
             self.identity = identity
         if self.identity != identity:
             errors.append("identityChanged")
+        error = sink_error(self.sink, sample.get("sink"))
+        if error:
+            errors.append(error)
+        self.sink = sample.get("sink")
         count = (sample.get("timing") or {}).get("renderOverruns")
         if type(count) is not int or count < 0:
             errors.append("coverageGap")
@@ -104,8 +109,28 @@ def write(path, obj):
     tmp.replace(path)
 
 
-def qualify(folder, guard, player, outputs):
+def receiver_result(path, start, end):
+    """Read only the independent host's cumulative report, never infer it from TX."""
+    try:
+        row = json.loads(path.read_bytes())
+        a, b = row["start"], row["end"]
+        errors = row["errors"]
+        if (not isinstance(errors, list) or len(errors) != 8
+                or not isinstance(row["observer"], str) or not row["observer"]
+                or any(type(n) is not int or n < 0 for n in (*errors, row["gaps"], row["blocks"]))
+                or not (0 < a <= start <= end <= b <= time.time() + .25)
+                or abs(row["blocks"] - (b-a)) > 1 + .001 * (b-a)):
+            return {"result": "UNKNOWN"}
+        return dict(result="FAIL" if any(errors) or row["gaps"] else "PASS",
+                    **{k: row[k] for k in ("observer", "start", "end", "errors", "gaps", "blocks")})
+    except (KeyError, TypeError, ValueError, OSError, OverflowError):
+        return {"result": "UNKNOWN"}
+
+
+def qualify(folder, guard, player, outputs, receiver=None):
+    receiver = receiver or folder / "receiver.json"
     for hours in (24, 72):
+        begin = time.time()
         log = folder / f"{hours}h.jsonl"
         write(
             folder / "status.json",
@@ -128,7 +153,14 @@ def qualify(folder, guard, player, outputs):
             verdict = "PASS"
         else:
             verdict = "UNKNOWN"
-        summary = dict(
+        sender = verdict
+        rx = {"result": "UNKNOWN"}
+        if sender == "PASS":
+            # Wait for the first full receiver block covering the final sender sample.
+            time.sleep(3)
+            rx = receiver_result(receiver, begin, now)
+            verdict = rx["result"]
+        summary = dict(sender=sender, receiver=rx,
             hours=hours, result=verdict, monitor=rc, check=report, fresh=fresh
         )
         write(folder / f"{hours}h.json", summary)
@@ -180,13 +212,13 @@ def start(args):
                 dict(
                     sha=args.sha,
                     containers=containers,
-                    player=args.player,
-                    outputs=args.output_channel,
+                    players=args.sources,
+                    outputs=list(range(1, 9)),
                     start=int(time.time()),
                 ),
             )
             guard = Guard(names, home, containers)
-            return qualify(folder, guard, args.player, args.output_channel)
+            return qualify(folder, guard, tuple(args.sources), list(range(1, 9)), args.receiver)
         except (ValueError, OSError, KeyError, TypeError) as exc:
             reason = str(exc)
             if reason not in {
@@ -227,10 +259,8 @@ def main():
     parser.add_argument("run")
     parser.add_argument("--status", action="store_true")
     parser.add_argument("--sha")
-    parser.add_argument("--player", type=int)
-    parser.add_argument(
-        "--output-channel", type=int, choices=range(1, 9), action="append"
-    )
+    parser.add_argument("--sources", type=int, nargs=8)
+    parser.add_argument("--receiver", type=Path)
     for service in SERVICES:
         parser.add_argument("--" + service, default=f"aes67-v1-{service}-1")
         parser.add_argument("--" + service + "-image")
@@ -245,9 +275,9 @@ def main():
         print(json.dumps(result, indent=2))
         return {"PASS": 0, "FAIL": 1, "RUNNING": 3}.get(result["result"], 2)
     if (
-        not args.output_channel
+        not args.sources or not args.receiver or not args.receiver.is_file()
         or not re.fullmatch(r"[0-9a-f]{40}", args.sha or "")
-        or not 1 <= (args.player or 0) <= 65535
+        or len(set(args.sources)) != 8 or not all(1 <= i <= 65535 for i in args.sources)
     ):
         parser.error("Проверьте SHA коммита и номер плеера")
     for service in SERVICES:

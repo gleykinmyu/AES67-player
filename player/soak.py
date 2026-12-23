@@ -9,13 +9,21 @@ from player.ipc import call, Error
 
 
 def program_metrics(state, player, outputs):
-    voice = state["players"][str(player)]
+    voice = state["players"][str(player[0] if isinstance(player, tuple) else player)]
     playing = voice["status"] == "playing" and not voice["mute"]
     signal = any(state["outputs"][n - 1]["post"]["peak"] > 0 for n in outputs)
     timing = state["timing"]
     errors = []
     if not playing:
         errors.append("program")
+    if isinstance(player, tuple):
+        playing = all(
+            state["players"][str(i)]["status"] == "playing"
+            and not state["players"][str(i)]["mute"]
+            for i in player
+        )
+        if not playing and "program" not in errors:
+            errors.append("program")
     if not signal:
         errors.append("noSignal")
     if timing["lost"]:
@@ -62,6 +70,10 @@ def sample(player=None, outputs=()):
         captureDrops=m.get("captureDrops"),
         timing=s.get("timing"),
         frame=s["frame"],
+        sink={k: s.get(k) for k in (
+            "writtenFrames", "lostFrames", "waitTimeouts", "waitErrors", "writeErrors",
+            "recoveries", "recoveryFailures", "forcedSilenceFrames", "skippedFrames",
+        )},
         xruns=s["xruns"],
         drops=s["drops"],
         packets=m["packets"],
@@ -72,9 +84,9 @@ def sample(player=None, outputs=()):
         masterChanges=m["gmChanges"],
         **(
             dict(
-                music=s["players"][str(player)].get("role") == "music",
+                music=all(s["players"][str(i)].get("role") == "music" for i in (player if isinstance(player, tuple) else (player,))),
                 assigned=all(
-                    any(r["player"] == player and r["output"] == n for r in s["routes"])
+                    any(r["player"] == (player[n-1] if isinstance(player, tuple) else player) and r["output"] == n for r in s["routes"])
                     for n in outputs
                 ),
             )

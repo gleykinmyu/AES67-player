@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from tools import run_trial as trial
+from tools.check_trial import SINK as trial_sink
 
 
 class Clock:
@@ -42,6 +43,7 @@ class Clock:
             frame=1 + 48000 * self.now,
             packets=1 + 1000 * self.now,
             wraps=self.now * 48000 // 2**32,
+            sink=dict.fromkeys(trial_sink, 0) | {"writtenFrames": 1 + 48000 * self.now},
             xruns=0,
             drops=0,
             gaps=0,
@@ -72,13 +74,26 @@ class Qualification(unittest.TestCase):
             return trial.qualify(self.folder, self.guard, 11, [1])
 
     def test_both_intervals(self):
-        self.assertEqual(self.run_fake(self.clock.sample), 0)
-        self.assertEqual(self.clock.now, (24 + 72) * 3600)
+        with patch.object(trial, "receiver_result", return_value={"result":"PASS"}):
+            self.assertEqual(self.run_fake(self.clock.sample), 0)
+        self.assertEqual(self.clock.now, (24 + 72) * 3600 + 6)
         for hours in (24, 72):
             report = json.loads((self.folder / f"{hours}h.json").read_bytes())
             self.assertEqual(report["result"], "PASS")
             self.assertEqual(report["check"]["elapsed"], hours * 3600)
             self.assertEqual(report["check"]["packetsDelta"], hours * 3600000)
+
+    def test_missing_receiver_blocks_transition(self):
+        self.assertEqual(self.run_fake(self.clock.sample), 2)
+        self.assertFalse((self.folder / "72h.jsonl").exists())
+
+    def test_loss_between_samples(self):
+        def sample(*args):
+            row = self.clock.sample(*args)
+            row["sink"]["lostFrames"] = 144 if self.clock.now else 0
+            return row
+        self.assertEqual(self.run_fake(sample), 1)
+        self.assertFalse((self.folder / "72h.jsonl").exists())
 
     def test_overrun_outside_sliding_window_blocks_transition(self):
         def sample(*args):
@@ -120,13 +135,14 @@ class Qualification(unittest.TestCase):
             self.assertEqual(self.guard(row), [])
             self.clock.sleep(16)
             self.assertEqual(
-                self.guard(dict(row, observer="new")),
+                self.guard(dict(self.clock.sample(11, [1]), observer="new")),
                 ["identityChanged", "coverageGap"],
             )
 
     def test_container_changes_and_restart(self):
         for service in trial.SERVICES:
             for value in (dict(id="another"), dict(restarts=1)):
+                self.clock.sleep(1)
                 copy = self.base | {service: self.base[service] | value}
                 with patch.object(trial, "inspect", return_value=(self.folder, copy)):
                     self.assertEqual(
