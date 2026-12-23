@@ -44,7 +44,45 @@ struct Fixture {
   }
 };
 
+static void pauseResume(int gap, int fadeIn, bool reverse) {
+  Fixture f;
+  auto &b = f.graph.blocks[0];
+  b.wait = 0;
+  b.in = fadeIn;
+  b.out = 480;
+  b.speech = false;
+  b.tracks[0].source->samples.resize(5000, .125f);
+  b.tracks[0].length = 5000;
+  f.graph.outputs[0].bypass = true;
+  f.rt->configure(&f.graph);
+  f.run(Play, 0, 800);
+  if (reverse)
+    f.run(Pause, 0, 800);
+  auto begin = f.rt->state.frame;
+  auto pos = f.rt->state.voices[0].pos;
+  assert(f.rt->commands.push({begin, 1, 4, Command{0, reverse ? Resume : Pause}}));
+  assert(f.rt->commands.push({begin + gap, 1, 5, Command{0, reverse ? Pause : Resume}}));
+  f.rt->render(1300);
+  auto &v = f.rt->state.voices[0];
+  assert(v.playing && v.paused == reverse && !v.changing && v.id == 1);
+  assert(v.pos == pos + (reverse ? gap + 480 : 1300 - std::max(0, gap - 480)));
+  assert(f.event(Applied, 5, 0));
+  // S24_3LE after the bypass delay. No step larger than one ramp sample.
+  int last = reverse ? 0 : 1048576;
+  for (int i = 0; i < 1300; ++i) {
+    auto *p = f.rt->engine.pcm.data() + i * 24;
+    int sample = p[0] | p[1] << 8 | p[2] << 16;
+    assert(std::abs(sample - last) <= 2186);
+    last = sample;
+  }
+  assert(last == (reverse ? 0 : 1048576));
+}
+
 int main() {
+  for (int gap : {0, 1, 239, 479, 480, 481})
+    for (int fadeIn : {0, 480})
+      for (bool reverse : {false, true})
+        pauseResume(gap, fadeIn, reverse);
   {
     // Scheduled speech that comes due without PTP cannot start after relock.
     Fixture f;

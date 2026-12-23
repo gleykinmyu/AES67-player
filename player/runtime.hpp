@@ -463,8 +463,10 @@ template <int Channels> struct RuntimeFor {
       emit(Ignored, t.id, i, cmd.track);
       return;
     }
+    bool pausing = v.changing && v.next.op == Pause;
     if ((cmd.op == Pause && (!v.playing || v.paused)) ||
-        (cmd.op == Resume && !v.paused) || (cmd.op == Stop && !v.playing) ||
+        (cmd.op == Resume && !v.paused && !pausing) ||
+        (cmd.op == Stop && !v.playing) ||
         ((cmd.op == Play || cmd.op == Random) && v.playing && !v.paused &&
          (!targeted || (!v.changing ? v.track == cmd.track :
                         v.next.op == Play && v.next.track == cmd.track)))) {
@@ -483,10 +485,15 @@ template <int Channels> struct RuntimeFor {
         return;
       }
     }
+    if (cmd.op == Resume && pausing) {
+      emit(Cancelled, v.nextId, i, v.track);
+      v.changing = false;
+    }
     emit(Applied, t.id, i);
     if (cmd.op == Resume) {
       v.paused = false;
-      v.fade.set(1, b.in);
+      // A zero attack on Play must not turn a pause reversal into a step.
+      v.fade.set(1, b.in ? b.in : b.out);
       return;
     }
     if (v.playing && !v.paused) {
