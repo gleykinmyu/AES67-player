@@ -66,7 +66,7 @@ struct Generator {
   float level = 0;
 };
 struct Batch {
-  std::array<Command, 16> commands{};
+  std::array<Command, 64> commands{};
   int count = 0;
 };
 struct Task {
@@ -363,8 +363,9 @@ template <int Channels> struct RuntimeFor {
   static bool needsTransport(Action op) {
     return op != Stop && op != Pause && op != Gain && op != Mute;
   }
-  bool validBatch(const Batch &batch) const {
-    if (!program || batch.count < 1 || batch.count > 16)
+  static bool validBatch(const Batch &batch, const Program *program,
+                         const Snapshot &state, bool allowStarts) {
+    if (!program || batch.count < 1 || batch.count > batch.commands.size())
       return false;
     uint64_t slots = 0;
     int voices = 0, music = 0;
@@ -400,7 +401,8 @@ template <int Channels> struct RuntimeFor {
   }
   void apply(const Task &t) {
     if (auto batch = std::get_if<Batch>(&t.payload)) {
-      if (t.revision != state.revision || !validBatch(*batch)) {
+      if (t.revision != state.revision ||
+          !validBatch(*batch, program, state, allowStarts)) {
         emit(Rejected, t.id);
         return;
       }
@@ -710,13 +712,20 @@ template <int Channels> struct RuntimeFor {
       std::fill_n(b.data.data(), n, 0);
     for (int f = 0; f < n; f++, state.frame++) {
       while (used && pending[0].frame <= state.frame && ops < 64) {
+        // Keep a large group intact for the next block if this one is busy.
+        auto group = std::get_if<Batch>(&pending[0].payload);
+        if (ops && group && ops + group->count > 32) {
+          ops = 64;
+          break;
+        }
         std::pop_heap(pending.begin(), pending.begin() + used, later);
         auto &t = pending[--used];
         auto batch = std::get_if<Batch>(&t.payload);
         ops += batch ? batch->count : 1;
         if (t.frame && t.frame < resumeFrame)
           events.push({state.frame, t.id, -1, -1, Cancelled, ++state.seq, true});
-        else if (ops > 32)
+        // One large atomic group may consume the entire block budget.
+        else if (ops > 32 && !(batch && ops == batch->count))
           emit(Rejected, t.id);
         else
           apply(t);

@@ -2,7 +2,68 @@
 #include <cassert>
 #include <iostream>
 using namespace player;
+static void groupCommands() {
+  auto rt = std::make_unique<Runtime>();
+  auto source = std::make_shared<Source>();
+  source->samples.resize(4800, .125f);
+  Program p;
+  p.revision = 8;
+  for (int i = 0; i < 64; ++i) {
+    Block block;
+    block.playerId = i + 1;
+    block.speech = i >= 24;
+    block.out = 5;
+    block.tracks.push_back({1, source, 4800});
+    p.blocks.push_back(block);
+  }
+  rt->configure(&p);
+  uint64_t id = 0;
+  auto apply = [&](const Batch &batch, int revision = 8) {
+    assert(rt->commands.push({0, uint64_t(revision), ++id, batch}));
+    rt->render(10);
+  };
+  for (int count : {16, 17, 32, 64}) {
+    Batch batch;
+    assert(batch.commands.size() >= count);
+    batch.count = count;
+    for (int i = 0; i < count; ++i)
+      batch.commands[i] = {i, Play};
+    apply(batch);
+    for (int i = 0; i < 64; ++i)
+      assert(rt->state.voices[i].playing == (count <= 32 && i < count));
+    if (count == 64) {
+      assert(rt->commands.push({0, 8, ++id, Command{63, Play}}));
+      rt->render(10);
+    }
+    for (int i = 0; i < count; ++i)
+      batch.commands[i] = {i, Mute};
+    apply(batch, 7);
+    auto valid = batch;
+    batch.commands[count - 1].slot = 0;
+    apply(batch);
+    for (int i = 0; i < 64; ++i)
+      assert(!rt->state.levels[i].mute);
+    if (count == 64)
+      assert(rt->commands.push({0, 8, ++id, Command{64, Mute}}));
+    apply(valid);
+    if (count == 64) {
+      assert(rt->state.levels[64].mute && !rt->state.levels[63].mute);
+      rt->render(10);
+    }
+    for (int i = 0; i < 64; ++i)
+      assert(rt->state.levels[i].mute == (i < count));
+    for (int i = 0; i < count; ++i)
+      valid.commands[i].level = 0;
+    apply(valid);
+    for (int i = 0; i < count; ++i)
+      valid.commands[i] = {i, Stop};
+    apply(valid);
+    for (auto &voice : rt->state.voices)
+      assert(!voice.playing);
+  }
+}
 int main() {
+  groupCommands();
   auto source = std::make_shared<Source>();
   source->samples.resize(4800, .125f);
   Program p;

@@ -697,14 +697,16 @@ struct Controller {
                   !j.contains("block") && !j.contains("output"),
               "BATCH");
       auto &items = j.at("batch");
-      require(items.is_array() && items.size() && items.size() <= 16, "BATCH");
       Batch batch;
+      require(items.is_array() && items.size() && items.size() <= batch.commands.size(), "BATCH");
       std::set<int> slots;
       for (auto &item : items) {
         auto cmd = parseCommand(item);
         require(cmd.slot < 64 && slots.insert(cmd.slot).second, "BATCH");
         batch.commands[batch.count++] = cmd;
       }
+      // Provide an immediate reason. Render rechecks at the actual frame.
+      require(Runtime::validBatch(batch, active.get(), current, true), "RESOURCES");
       task.payload = batch;
     } else
       task.payload = parseCommand(j);
