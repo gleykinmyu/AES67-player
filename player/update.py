@@ -15,6 +15,7 @@ import time
 from player import snapshot
 from player.upgrade_data import exchange, owner
 
+PROJECT = "aes67-v1"
 HOME = Path("state/v1")
 SETTINGS = Path("state/install.env")
 TRUST = Path("/etc/aes67-player/release.pub")
@@ -128,7 +129,7 @@ def compose(version, live, *args):
         files.append("player/live.yaml")
     options = [x for f in files for x in ("-f", f)]
     subprocess.run(
-        ["docker", "compose", "-p", "aes67-v1", *options, *args],
+        ["docker", "compose", "-p", PROJECT, *options, *args],
         check=True,
         env=dict(os.environ, PLAYER_VERSION=version),
         timeout=180,
@@ -159,7 +160,7 @@ def start(version, ids, live, manifest):
         "--pull",
         "never",
         "--no-deps",
-        *SERVICES
+        *SERVICES,
     )
     smoke(os.environ["PLAYER_ORIGIN"], HOME, manifest, "")
     deadline = time.monotonic() + 60
@@ -187,11 +188,11 @@ def start(version, ids, live, manifest):
 
 
 def installed_profile(recovery=False):
-    live = bool(output("docker", "ps", "-q", "--filter", "name=^/aes67-v1-aes67-1$"))
+    live = bool(output("docker", "ps", "-q", "--filter", f"name=^/{PROJECT}-aes67-1$"))
     require(live == Path("state/live.env").is_file(), "LIVE_PROFILE")
     require(not os.environ.get("PLAYER_USB_ROOT"), "EXTERNAL_CONFIGURATION")
     for service in SERVICES:
-        name = "aes67-v1-" + service + "-1"
+        name = PROJECT + "-" + service + "-1"
         if recovery and not output(
             "docker", "ps", "-aq", "--filter", "name=^/" + name + "$"
         ):
@@ -232,7 +233,7 @@ def image_manifest(image_id):
     return (
         output(
             *cmd,
-            "from pathlib import Path;import hashlib;p=Path('player/ui2.sha256');rows=p.read_text().splitlines();assert len(rows)==5 and all(hashlib.sha256(Path(r.split()[1]).read_bytes()).hexdigest()==r.split()[0] for r in rows);print(p.read_text())"
+            "from pathlib import Path;import hashlib;p=Path('player/ui2.sha256');rows=p.read_text().splitlines();assert len(rows)==5 and all(hashlib.sha256(Path(r.split()[1]).read_bytes()).hexdigest()==r.split()[0] for r in rows);print(p.read_text())",
         )
         + "\n"
     )
@@ -286,7 +287,7 @@ def install(package, folder, doc):
         "inspect",
         "-f",
         "{{.Image}}",
-        *["aes67-v1-" + s + "-1" for s in SERVICES]
+        *[PROJECT + "-" + s + "-1" for s in SERVICES],
     ).splitlines()
     require(previous == active, "DEPLOYMENT")
     live = installed_profile()
@@ -309,7 +310,7 @@ def install(package, folder, doc):
         [
             "docker",
             "cp",
-            "aes67-v1-control-1:/app/player/ui2.sha256",
+            PROJECT + "-control-1:/app/player/ui2.sha256",
             str(folder / "previous.sha256"),
         ],
         check=True,
@@ -364,7 +365,7 @@ def main():
     os.umask(0o077)
     import fcntl
 
-    Path("state").mkdir(exist_ok=True,mode=0o700)
+    Path("state").mkdir(exist_ok=True, mode=0o700)
     with open("state/update.lock", "a") as lock, tempfile.TemporaryDirectory(
         dir="state"
     ) as tmp:
