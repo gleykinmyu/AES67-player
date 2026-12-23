@@ -58,6 +58,7 @@ def sample(player=None, outputs=()):
         sampleTime=time.monotonic(),
         continuousErrors=m.get("continuousErrors"),
         incidentSteps=timing_anomalies(m.get("incident", [])),
+        continuousSteps=m.get("continuousSteps", []),
         captureDrops=m.get("captureDrops"),
         timing=s.get("timing"),
         frame=s["frame"],
@@ -166,7 +167,7 @@ def run(log, seconds, *, player=None, outputs=(), guard=None):
                     k: v
                     for k, v in cur.items()
                     if k not in ("engine", "observer", "sampleTime")
-                    and (k != "incidentSteps" or v)
+                    and (k not in ("incidentSteps", "continuousSteps") or v)
                 },
             )
             if guard is not None:

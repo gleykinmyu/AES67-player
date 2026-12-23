@@ -123,3 +123,24 @@ def test_delayed_pair_and_reordered_headers():
     assert [x["seqStep"] for x in rows] == [2, -1, 0]
     assert all(x["errorSamples"] == 0 for x in rows)
     assert timing_anomalies([(65535, 2**32 - 48, 1), (0, 0, 2)]) == []
+
+
+def test_separate_timestamp_errors_survive_window_replacement():
+    c = Counters()
+    stamp = 2**32 - 48
+    for i in range(100):
+        data = bytearray(54)
+        data[14] = 0x45
+        if i:
+            stamp += 96 if i == 12 else 0 if i == 85 else 48
+        struct.pack_into("!BBHII", data, 42, 128, 98, i, stamp % 2**32, 1)
+        c.packet(data, i * 1000)
+    assert c.continuous == 2 and c.gaps == 0
+    assert [v["sampleStep"] for v in c.recent_steps] == [96, 0]
+    assert [v["packet"] for v in c.recent_steps] == [13, 86]
+    assert all(v["elapsedUs"] == 1000 for v in c.recent_steps)
+    for i in range(100, 150):
+        struct.pack_into("!H", data, 44, i)
+        c.packet(data, i * 1000)
+    assert len(c.recent_steps) == 32
+    assert c.recent_steps[-1]["number"] == c.continuous == 52

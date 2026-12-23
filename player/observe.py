@@ -40,6 +40,8 @@ class Counters:
         self.observer = uuid.uuid4().hex
         self.before = deque(maxlen=32)
         self.incident = []
+        self.recent_steps = deque(maxlen=32)
+        self.forward_us = None
         self.remaining = 0
         self.priority = False
         self.duplicates = self.continuous = self.late = self.reordered = 0
@@ -89,12 +91,27 @@ class Counters:
                     if step == 1:
                         priority = True
                         self.continuous += 1
+                        # A later trigger can replace the header window before
+                        # the next poll. Keep the relative steps separately.
+                        self.recent_steps.append(
+                            dict(
+                                number=self.continuous,
+                                packet=self.total + 1,
+                                sampleStep=(ts - stamp + 2**31) % 2**32 - 2**31,
+                                elapsedUs=(
+                                    captured_us - self.forward_us
+                                    if captured_us is not None and self.forward_us is not None
+                                    else None
+                                ),
+                            )
+                        )
                         anomaly = True
                 elif forward and ts < stamp:
                     self.wraps += 1
         self.total += 1
         if forward:
             self.previous = seq, ts, source
+            self.forward_us = captured_us
             if self.total % 512 == 0:
                 self.missing = {n for n in self.missing if (seq - n) % 65536 < 1024}
         self.seen[seq] = None
@@ -232,6 +249,7 @@ def observe(nic, address, output):
                 packets=counts.total,
                 observer=counts.observer,
                 continuousErrors=counts.continuous,
+                continuousSteps=list(counts.recent_steps),
                 duplicates=counts.duplicates,
                 late=counts.late,
                 reordered=counts.reordered,
