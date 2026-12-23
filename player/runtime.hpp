@@ -235,6 +235,9 @@ struct Runtime {
       e.playerId = block.playerId;
       if (track >= 0 && track < int(block.tracks.size()))
         e.trackId = block.tracks[track].id;
+      else if (track < 0 && state.voices[slot].id == id &&
+               state.voices[slot].pinned)
+        e.trackId = state.voices[slot].detachedId;
     }
     events.push(e);
   }
@@ -274,6 +277,7 @@ struct Runtime {
               if (target < 0 || v.next.position >= b.tracks[target].length) {
                 emit(Cancelled, v.nextId, j, v.next.track);
                 v.changing = false;
+                v.preparing = 0;
                 v.fade.set(1, b.in);
               } else
                 v.next.track = target;
@@ -338,13 +342,14 @@ struct Runtime {
       return;
     }
     b.tracks[cmd.track].source->activate(cmd.position);
-    bool replacing = v.playing;
+    // Replacements share the same duck attack, including its remaining wait.
+    int delay = v.playing && !v.paused ? v.delay : b.wait;
     v = {};
     v.playing = true;
     v.track = cmd.track;
     v.pos = cmd.position;
     v.id = id;
-    v.delay = replacing ? 0 : b.wait;
+    v.delay = delay;
     v.fade.set(0, 0);
     v.fade.set(1, b.in);
   }
@@ -427,11 +432,22 @@ struct Runtime {
       emit(Rejected, t.id, i);
       return;
     }
+    const bool targeted = cmd.targeted || (b.speech && !b.playerId);
+    if (cmd.op == Play && targeted && v.playing && !v.paused && v.changing &&
+        v.track == cmd.track && v.next.op == Play && v.next.track != v.track) {
+      // A -> B -> A while fading A: keep the original position and playback ID.
+      emit(Cancelled, v.nextId, i, v.next.track);
+      v.changing = false;
+      v.preparing = 0;
+      v.fade.set(1, b.in);
+      emit(Ignored, t.id, i, cmd.track);
+      return;
+    }
     if ((cmd.op == Pause && (!v.playing || v.paused)) ||
         (cmd.op == Resume && !v.paused) || (cmd.op == Stop && !v.playing) ||
         ((cmd.op == Play || cmd.op == Random) && v.playing && !v.paused &&
-         (!(cmd.targeted || (b.speech && !b.playerId)) ||
-          (v.changing ? v.next.track : v.track) == cmd.track))) {
+         (!targeted || (!v.changing ? v.track == cmd.track :
+                        v.next.op == Play && v.next.track == cmd.track)))) {
       emit(Ignored, t.id, i);
       return;
     }
@@ -455,7 +471,8 @@ struct Runtime {
     }
     if (v.playing && !v.paused) {
       if (v.changing)
-        emit(Cancelled, v.nextId, i);
+        emit(Cancelled, v.nextId, i, v.next.op == Stop || v.next.op == Pause
+                                            ? v.track : v.next.track);
       v.next = cmd;
       v.nextId = t.id;
       v.changing = true;
@@ -466,8 +483,11 @@ struct Runtime {
         v.fade.set(1, b.in);
       } else
         v.fade.set(0, b.out);
-    } else
+    } else {
+      if (v.paused)
+        emit(cmd.op == Stop ? Stopped : Interrupted, v.id, i, v.track);
       launch(cmd, t.id);
+    }
   }
   std::array<int, 256> dynamicRoutes{};
   int dynamicCount = 0;
