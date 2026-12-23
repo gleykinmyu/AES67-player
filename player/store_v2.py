@@ -1,6 +1,7 @@
 """Offline SQLite v2 migration and draft storage. Never started by Control v1."""
 
 import argparse
+import hashlib
 import json
 import os
 import sqlite3
@@ -300,7 +301,9 @@ def save_draft(db, revision, draft, document):
             added = sorted({item.id for item in getattr(candidate, kind)} - existing)
             if not added:
                 continue
-            if added != list(range(highest + 1, highest + 1 + len(added))):
+            # A local edit may remove an unsaved predecessor. Retire the gap
+            # with the same high-water mark, preserving every surviving link.
+            if added[0] <= highest:
                 raise ValueError("RESERVED_ID")
             if kind == "players":
                 db.executemany(
@@ -316,6 +319,56 @@ def save_draft(db, revision, draft, document):
         return draft + 1
 
 
+def init_origins(db):
+    db.executescript("""
+        CREATE TABLE IF NOT EXISTS v2_origins(
+            player INTEGER PRIMARY KEY, rev INTEGER, name TEXT, digest TEXT
+        );
+        CREATE TABLE IF NOT EXISTS v2_pending_origins(
+            player INTEGER PRIMARY KEY, rev INTEGER, name TEXT
+        );
+    """)
+
+
+def stage_origins(db, rev, source_name, selected_ids):
+    """Persist recall metadata in the same transaction as v2_pending."""
+    db.execute("DELETE FROM v2_pending_origins")
+    db.executemany(
+        "INSERT INTO v2_pending_origins VALUES(?,?,?)",
+        [(i, rev, source_name) for i in selected_ids],
+    )
+
+
+def _slot_digest(player):
+    # Names, routes and access flags are outside the show slot.
+    data = player.model_dump_json(exclude={"name", "protected"})
+    return hashlib.sha256(data.encode()).hexdigest()
+
+
+def commit_origins(db, rev, doc):
+    """Called only after Runtime confirms the pending revision."""
+    players = {p.id: p for p in doc.players}
+    for i, name in db.execute(
+        "SELECT player,name FROM v2_pending_origins WHERE rev=?", (rev,)
+    ):
+        db.execute(
+            "INSERT OR REPLACE INTO v2_origins VALUES(?,?,?,?)",
+            (i, rev, name, _slot_digest(players[i])),
+        )
+    db.execute("DELETE FROM v2_pending_origins")
+    removed = {i for (i,) in db.execute("SELECT player FROM v2_origins")} - players.keys()
+    db.executemany("DELETE FROM v2_origins WHERE player=?", [(i,) for i in removed])
+
+
+def origins(db, doc):
+    players = {p.id: p for p in doc.players}
+    return {
+        str(i): dict(name=name, revision=rev, modified=digest != _slot_digest(players[i]))
+        for i, rev, name, digest in db.execute("SELECT player,rev,name,digest FROM v2_origins")
+        if i in players
+    }
+
+
 def restore(db):
     """Remove only the v2 overlay on a disposable copy, preserving all v1 rows."""
     with writing(db):
@@ -329,6 +382,8 @@ def restore(db):
         source_documents(db, *origin)
         db.execute("DROP TABLE IF EXISTS v2_pending")
         db.execute("DROP TABLE IF EXISTS v2_history")
+        db.execute("DROP TABLE IF EXISTS v2_pending_origins")
+        db.execute("DROP TABLE IF EXISTS v2_origins")
         for table in ("v2_documents", "v2_players", "v2_sequence", "v2_origin"):
             db.execute(f"DROP TABLE {table}")
         db.execute("PRAGMA user_version=1")

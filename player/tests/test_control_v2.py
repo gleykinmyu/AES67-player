@@ -122,7 +122,12 @@ def test_control(player, tmp_path, monkeypatch):
         assert post("command", dict(revision=2, action="play", players=[2])).is_success
         time.sleep(0.1)
         assert post("shows/recall", dict(players=[2], ticket=ticket)).status_code == 409
-        assert post("shows/recall", dict(players=[2], ticket=preview())).is_success
+        assert get("draft")["origins"] == {}
+        assert post("shows/recall", dict(players=[2], ticket=preview(), sourceName="Проект.json")).is_success
+        assert get("draft")["origins"] == {
+            "2": {"name": "Проект.json", "revision": 3, "modified": False}
+        }
+        assert get("draft")["active"] == get("installation")
         assert get("state")["revision"] == 3
         assert [p["gainDb"] for p in get("installation")["players"]] == [0, -6]
         missing = copy.deepcopy(show)

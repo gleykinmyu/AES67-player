@@ -44,6 +44,7 @@ class Order(Selection):
 
 
 class Recall(Record):
+    sourceName: str = Field(default="", max_length=255, pattern=r"^[^/\\\x00-\x1f]*$")
     ticket: str
     players: list[Id] = Field(min_length=1, max_length=64)
 
@@ -70,6 +71,7 @@ class Control(Catalog):
             CREATE TABLE IF NOT EXISTS v2_pending(id INTEGER PRIMARY KEY CHECK(id=1),rev INTEGER,body TEXT,replace_draft INTEGER);
             CREATE TABLE IF NOT EXISTS v2_history(rev INTEGER PRIMARY KEY,body TEXT);
         """)
+        store.init_origins(self.db)
         self.rev, self.doc = store.read(self.db, "active")
         self.node = json.loads(
             self.db.execute("SELECT device FROM v2_origin").fetchone()[0]
@@ -87,6 +89,8 @@ class Control(Catalog):
                 version=v,
                 document=doc.model_dump(),
                 activeRevision=self.rev,
+                active=self.doc.model_dump(),
+                origins=store.origins(self.db, self.doc),
                 nextId={k: n + 1 if n < 65535 else None for k, n in marks.items()},
             )
 
@@ -143,6 +147,7 @@ class Control(Catalog):
                     "UPDATE v2_documents SET rev=?,body=? WHERE slot='active'",
                     (rev, body),
                 )
+                store.commit_origins(self.db, rev, Installation.model_validate_json(body))
                 if replace:
                     self.db.execute(
                         "UPDATE v2_documents SET rev=rev+1,body=? WHERE slot='draft'",
@@ -216,14 +221,16 @@ class Control(Catalog):
             ensure((revision, version) == (self.rev, v))
             return self._apply(doc, False)
 
-    def _apply(self, doc, replace):
+    def _apply(self, doc, replace, source_name=None, selected_ids=()):
         if self.doc != doc:
             rev = self.rev + 1
             config = doc.program(rev, self.metadata)
-            self.db.execute(
-                "INSERT INTO v2_pending VALUES(1,?,?,?)",
-                (rev, doc.model_dump_json(), replace),
-            )
+            with store.writing(self.db):
+                self.db.execute(
+                    "INSERT INTO v2_pending VALUES(1,?,?,?)",
+                    (rev, doc.model_dump_json(), replace),
+                )
+                store.stage_origins(self.db, rev, source_name, selected_ids)
             try:
                 call("apply", config=config)
             except Error:
@@ -423,4 +430,4 @@ class Control(Catalog):
                 candidate = Installation.model_validate(data)
             except ValidationError:
                 raise Error("ROUTES", 422)
-            return self._apply(candidate, True)
+            return self._apply(candidate, True, request.sourceName, ids)
