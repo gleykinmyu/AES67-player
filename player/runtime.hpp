@@ -32,11 +32,11 @@ struct Level {
   bool mute = false, bypass = false;
   float ceiling = .89125094f;
 };
-struct Program {
+template <int Channels> struct ProgramFor {
   std::string installation;
   std::vector<Block> blocks;
   std::vector<Link> links;
-  std::array<Level, 8> outputs;
+  std::array<Level, Channels> outputs;
   uint64_t revision = 0;
   bool degraded = false;
   std::array<int, 64> mapping{};
@@ -108,23 +108,26 @@ struct Voice {
   uint64_t length = 0;
   float gain = 1;
 };
-struct Snapshot {
+template <int Channels> struct SnapshotFor {
   uint64_t epoch = 0;
   Generator generator{};
   uint64_t frame = 0, revision = 0, seq = 0;
   std::array<Voice, 64> voices;
-  std::array<Level, 72> levels;
+  std::array<Level, 64 + Channels> levels;
   std::array<audio::Meter, 64> buses;
-  std::array<audio::Meter, 8> pre, post;
-  std::array<float, 8> reduction, preLimiterPeak{};
+  std::array<audio::Meter, Channels> pre, post;
+  std::array<float, Channels> reduction, preLimiterPeak{};
   std::array<float, 256> routeLevel{};
-  std::array<uint64_t, 8> guards;
+  std::array<uint64_t, Channels> guards;
 };
-struct Runtime {
-  audio::Engine engine{65, 8, 257};
+template <int Channels> struct RuntimeFor {
+  static_assert(Channels > 0);
+  using Program = ProgramFor<Channels>;
+  using Snapshot = SnapshotFor<Channels>;
+  audio::Engine engine{65, Channels, 257};
   ma_waveform wave{};
   ma_noise white{}, pink{};
-  Runtime() {
+  RuntimeFor() {
     auto tone = ma_waveform_config_init(ma_format_f32, 1, 48000,
                                         ma_waveform_type_sine, 1, 400);
     auto w = ma_noise_config_init(ma_format_f32, 1, ma_noise_type_white, 77, 1);
@@ -133,7 +136,7 @@ struct Runtime {
         ma_noise_init(&p, nullptr, &pink))
       throw std::runtime_error("GENERATOR");
   }
-  ~Runtime() {
+  ~RuntimeFor() {
     ma_noise_uninit(&white, nullptr);
     ma_noise_uninit(&pink, nullptr);
     ma_waveform_uninit(&wave);
@@ -312,7 +315,7 @@ struct Runtime {
       link.gain.set(r.mute ? 0 : r.gain, program ? 240 : 0);
       engine.routes.push_back(link);
     }
-    for (int c = 0; c < 8; c++) {
+    for (int c = 0; c < Channels; c++) {
       auto l = p->outputs[c];
       if (program && program->outputs[c].gain == l.gain &&
           program->outputs[c].mute == l.mute) {
@@ -404,7 +407,7 @@ struct Runtime {
     }
     auto cmd = std::get<Command>(t.payload);
     int i = cmd.slot;
-    if (!program || t.revision != state.revision || i < 0 || i >= 72 ||
+    if (!program || t.revision != state.revision || i < 0 || i >= 64 + Channels ||
         (i >= program->blocks.size() && i < 64)) {
       emit(Rejected, t.id);
       return;
@@ -676,7 +679,7 @@ struct Runtime {
         sample(f, n);
         for (int i = 0; i < program->blocks.size(); ++i)
           engine.buses[i].data[f] *= engine.buses[i].gain.next();
-        for (int i = 0; i < 8; ++i)
+        for (int i = 0; i < Channels; ++i)
           outGain[i][f] = engine.outputs[i].gain.next();
       }
     }
@@ -689,7 +692,7 @@ struct Runtime {
         state.routeLevel[j] = engine.routes[j].duck.value;
     if (test)
       engine.routes.pop_back();
-    for (int j = 0; j < 8; j++) {
+    for (int j = 0; j < Channels; j++) {
       auto &o = engine.outputs[j];
       state.pre[j] = o.pre;
       state.post[j] = o.post;
@@ -701,9 +704,13 @@ struct Runtime {
       state.buses[j] = engine.buses[j].meter;
     images.push(state);
   }
-  std::vector<std::array<float, audio::Max>> duck{257}, outGain{8};
+  std::vector<std::array<float, audio::Max>> duck{257}, outGain{Channels};
   static bool later(const Task &a, const Task &b) {
     return a.frame == b.frame ? a.id > b.id : a.frame > b.frame;
   }
 };
+// Only this profile is exposed by the IPC server and the AES67 sink.
+using Runtime = RuntimeFor<8>;
+using Program = Runtime::Program;
+using Snapshot = Runtime::Snapshot;
 } // namespace player
