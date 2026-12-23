@@ -78,7 +78,7 @@ class Snapshots:
 
 def create(v2=True):
     if v2:
-        from player.mqtt_v2 import Broker, Bridge, persist, load
+        from player.mqtt_v2 import Broker, Bridge, persist, load, Retirements
     else:
         # This adapter and the old service are excluded from the Control image.
         from player.tests.legacy_api import register
@@ -98,6 +98,9 @@ def create(v2=True):
         )
         if v2:
             service.mqtt_bridges = app.state.bridges
+            retirements = app.state.retirements = Retirements(service, mqtt_lock)
+            if os.environ.get("PLAYER_DEMO") != "1":
+                retirements.start()
         for b in app.state.bridges:
             b.start()
         watcher = threading.Thread(
@@ -107,6 +110,8 @@ def create(v2=True):
         yield
         monitor.stop.set()
         watcher.join(2)
+        if v2:
+            retirements.stop()
         with mqtt_lock:
             for b in app.state.bridges:
                 b.close()
@@ -438,7 +443,7 @@ def create(v2=True):
     def broker(client: str, credentials: Credentials, config: Broker | None = None):
         check(os.environ.get("PLAYER_DEMO") != "1")
         check(auth.verify(credentials.password.get_secret_value()))
-        need(config is None or config.client == client)
+        need(v2 or config is None or config.client == client)
         with mqtt_lock:
             bridges = app.state.bridges
             old = next((b for b in bridges if b.cfg.client == client), None)
@@ -446,16 +451,20 @@ def create(v2=True):
             need(config is not None or old is not None)
             if config:
                 need(len(new) < 16)
+                need(config.client == client or (old and all(
+                    b.cfg.client != config.client for b in new
+                )))
                 if v2 and config.players is not None:
                     need(config.players <= {p.id for p in service.doc.players})
                 if not v2 and config.scenes is not None:
                     need(config.scenes <= service.doc.scenes.keys())
                 new.append(Bridge(service, config))
-            persist(service, [b.cfg for b in new])
-            if old:
-                old.close()
-                if v2 and config:
-                    new[-1].inherit_topics(old)
+            if v2:
+                app.state.retirements.replace(old, new, config)
+            else:
+                persist(service, [b.cfg for b in new])
+                if old:
+                    old.close()
             bridges[:] = new
             if config:
                 new[-1].start()

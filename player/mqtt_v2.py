@@ -7,7 +7,8 @@ import tempfile
 import re
 import time
 from collections import deque, OrderedDict
-from threading import Lock
+from contextlib import nullcontext
+from threading import Event, Lock, Thread
 
 from pydantic import ConfigDict
 
@@ -55,6 +56,11 @@ class Bridge(Base):
                 ):
                     raise ValueError("MQTT_MANIFEST")
                 self.owned = set(topics)
+
+    def start(self):
+        # The broker may publish the will before the first state refresh.
+        self.save_topics(self.owned | {self.will, self.node + "/health"})
+        super().start()
 
     def published(self, client, userdata, mid, reason, properties):
         # Paho marks a QoS 1 message as published even after a negative PUBACK.
@@ -126,7 +132,12 @@ class Bridge(Base):
     def receive(self, c, userdata, msg):
         issued = time.perf_counter_ns()
         key = ""
-        if not self.cfg.commands or msg.retain or len(msg.payload) > 4096:
+        if (
+            self.stop.is_set()
+            or not self.cfg.commands
+            or msg.retain
+            or len(msg.payload) > 4096
+        ):
             return
         m = re.fullmatch(
             re.escape(self.base)
@@ -322,27 +333,18 @@ class Bridge(Base):
         self.since = status["seq"]
         self.instance = status["engine"]
         items = {k: stringify(v) for k, v in items.items()}
+        with getattr(self.s, "mqtt_owners", nullcontext()):
+            if not self.stop.is_set():
+                self.publish_snapshot(items, health, resend, generation)
+
+    def publish_snapshot(self, items, health, resend, generation):
         retained = {p for p in items if not p.endswith("/position")}
         obsolete = (
             self.owned | {p for p in self.last if not p.endswith("/position")}
         ) - retained
-        for peer in tuple(getattr(self.s, "mqtt_bridges", ())):
-            if peer is not self and all(
-                getattr(peer.cfg, k) == getattr(self.cfg, k)
-                for k in ("host", "port", "tls")
-            ):
-                obsolete.difference_update(peer.owned)
         # Keep tombstones until delivery is acknowledged, including across restart.
         self.save_topics(self.owned | obsolete | retained)
-        denied = self.denied
-        deletes = [
-            self.client.publish(path, b"", qos=1, retain=True) for path in obsolete
-        ]
-        deadline = time.monotonic() + 2
-        for info in deletes:
-            info.wait_for_publish(max(0.001, deadline - time.monotonic()))
-            if not info.is_published() or self.denied != denied:
-                raise Error("MQTT_ACK")
+        self.delete_topics(obsolete, getattr(self.s, "mqtt_bridges", ()))
         self.save_topics(retained)
         for path, value in items.items():
             if (
@@ -357,6 +359,27 @@ class Bridge(Base):
                     raise Error("MQTT_PUBLISH")
         self.last = items
         self.sent = generation
+
+    def same_broker(self, other):
+        return all(
+            getattr(other.cfg, k) == getattr(self.cfg, k)
+            for k in ("host", "port", "tls")
+        )
+
+    def delete_topics(self, paths, peers):
+        obsolete = set(paths)
+        for peer in tuple(peers):
+            if peer is not self and self.same_broker(peer):
+                obsolete.difference_update(peer.owned)
+        denied = self.denied
+        deletes = [
+            self.client.publish(path, b"", qos=1, retain=True) for path in obsolete
+        ]
+        deadline = time.monotonic() + 2
+        for info in deletes:
+            info.wait_for_publish(max(0.001, deadline - time.monotonic()))
+            if not info.is_published() or self.denied != denied:
+                raise Error("MQTT_ACK")
 
 
 def persist(service, configs):
@@ -373,3 +396,114 @@ def load(service):
     if len({c.client for c in configs}) != len(configs):
         raise ValueError("Client ID")
     return [Bridge(service, c) for c in configs]
+
+
+class Retirements:
+    """Write intent before removing a connection. Retry without a will or subscriptions."""
+
+    def __init__(self, service, lock):
+        self.s = service
+        self.lock = lock
+        self.s.mqtt_owners = Lock()
+        self.path = service.home / "mqtt-retiring.json"
+        self.done = Event()
+        self.worker = Thread(target=self.retry, daemon=True)
+        self.pending = {}
+
+    def start(self):
+        if self.path.exists():
+            active = {b.manifest for b in self.s.mqtt_bridges}
+            for data in json.loads(self.path.read_bytes()):
+                b = Bridge(self.s, Broker.model_validate(data))
+                if b.manifest not in active and b.owned:
+                    self.pending[b.manifest] = b.cfg
+            self.save()
+        self.s.monitor.flag("MQTT_CLEANUP", bool(self.pending))
+        self.worker.start()
+
+    def stop(self):
+        self.done.set()
+        if self.worker.is_alive():
+            self.worker.join()
+
+    def save(self):
+        if self.pending:
+            store(self.s, self.pending.values(), self.path.name)
+        else:
+            self.path.unlink(missing_ok=True)
+
+    def clean(self, old, peers, sender):
+        with self.s.mqtt_owners:
+            if not sender.online:
+                raise Error("MQTT_OFFLINE")
+            obsolete = old.owned if sender is old else old.owned - sender.owned
+            sender.delete_topics(obsolete, peers)
+            old.save_topics(set())
+        self.pending.pop(old.manifest, None)
+        self.save()
+
+    def retry(self):
+        while not self.done.wait(2):
+            with self.lock:
+                for cfg in list(self.pending.values()):
+                    if self.done.is_set():
+                        return
+                    try:
+                        self.reconnect(cfg)
+                    except (Error, RuntimeError, OSError, ValueError):
+                        continue
+                self.s.monitor.flag("MQTT_CLEANUP", bool(self.pending))
+
+    def reconnect(self, cfg):
+        old = Bridge(self.s, cfg)
+        peers = self.s.mqtt_bridges
+        for peer in peers:
+            if peer.same_broker(old) and peer.cfg.client == cfg.client:
+                # A second connection with this ID would disconnect the live bridge.
+                self.clean(old, peers, peer)
+                return
+        connected = Event()
+
+        def ready(c, userdata, flags, reason, properties):
+            old.online = not reason.is_failure
+            connected.set()
+
+        old.client.will_clear()
+        old.client.on_connect = ready
+        old.client.on_message = None
+        old.client.loop_start()
+        try:
+            if connected.wait(2):
+                self.clean(old, peers, old)
+        finally:
+            old.client.disconnect()
+            old.client.loop_stop()
+
+    def replace(self, old, new, config):
+        previous = self.pending.copy()
+        retiring = old and (not config or old.manifest != new[-1].manifest)
+        try:
+            if retiring:
+                self.pending[old.manifest] = old.cfg
+                self.save()
+            persist(self.s, [b.cfg for b in new])
+        except Exception:
+            self.pending = previous
+            self.save()
+            raise
+        if config and self.pending.pop(new[-1].manifest, None):
+            self.save()
+        if retiring:
+            old.stop.set()
+            old.worker.join(3)
+            try:
+                self.clean(old, new, old)
+            except (Error, RuntimeError, OSError, ValueError):
+                self.s.monitor.record("MQTT_CLEANUP", "pending")
+            finally:
+                old.close(offline=False)
+        elif old:
+            old.close()
+            if config:
+                new[-1].inherit_topics(old)
+        self.s.monitor.flag("MQTT_CLEANUP", bool(self.pending))

@@ -73,10 +73,10 @@ class Transport:
         self.client.loop_start()
         self.worker.start()
 
-    def close(self):
+    def close(self, *, offline=True):
         self.stop.set()
         self.worker.join(3)
-        if self.online:
+        if self.online and offline:
             try:
                 self.client.publish(
                     self.will, "offline", qos=1, retain=True
