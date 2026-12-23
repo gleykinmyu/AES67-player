@@ -6,6 +6,7 @@
 #include <random>
 #ifdef __linux__
 #include <sched.h>
+#include <sys/resource.h>
 #endif
 using namespace player;
 using namespace audio;
@@ -40,6 +41,21 @@ static int placeRenderer(int cpu) {
   return -1;
 }
 
+// Only a process explicitly launched with a sufficient RLIMIT_NICE can opt in.
+// Keep SCHED_OTHER so a delayed device can never monopolize a CPU.
+static int renderPriority() {
+#ifdef __linux__
+  rlimit limit{};
+  int current = getpriority(PRIO_PROCESS, 0);
+  if (current > -8 && getrlimit(RLIMIT_NICE, &limit) == 0 &&
+      limit.rlim_cur >= 28 && setpriority(PRIO_PROCESS, 0, -8) == 0)
+    return -8;
+  return current;
+#else
+  return 0;
+#endif
+}
+
 struct Controller {
   Runtime rt;
   std::unique_ptr<Program> active;
@@ -50,13 +66,14 @@ struct Controller {
   using Timing = std::array<uint64_t, 4>;
   audio::Queue<Timing> periods{2048};
   std::atomic<uint64_t> missedPeriods = 0;
-  std::atomic<int> renderCpu = -1;
+  std::atomic<int> renderCpu = -1, renderNice = 0;
   uint64_t renderOverruns = 0;
   std::deque<Timing> window;
   J timing() const {
     constexpr std::array<uint64_t, 7> limits{50, 100, 250, 500, 1000, 2500, 5000};
     J report = {{"samples", window.size()}, {"upperUs", limits},
                 {"renderCpu", renderCpu.load()},
+                {"renderNice", renderNice.load()},
                 {"renderOverruns", renderOverruns},
                 {"lost", missedPeriods.load()}};
     int index = 0;
@@ -732,6 +749,7 @@ int main(int argc, char **argv) {
     }
     std::thread render([&]() {
       c->renderCpu = placeRenderer(renderCpu);
+      c->renderNice = renderPriority();
       auto tick = Clock::now();
       auto previous = tick - 5ms;
       for (;;) {

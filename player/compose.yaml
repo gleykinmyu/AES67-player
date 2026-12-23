@@ -24,6 +24,8 @@ services:
     build: {context: .., dockerfile: player/Dockerfile, target: engine}
     network_mode: none
     command: ["null"]
+    ulimits:
+      nice: {soft: 28, hard: 28}
     volumes:
       - ../state/v1/data:/data
       - ../state/v1/data/media:/data/media:ro

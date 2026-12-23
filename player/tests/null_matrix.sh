@@ -7,7 +7,7 @@ root=$(mktemp -d)
 mkdir "$root/media"
 args=(--pull never --network none --read-only --cap-drop ALL --security-opt=no-new-privileges
   --user "$(id -u):$(id -g)" -v "$root:/data" --tmpfs /tmp:mode=1777,size=32m)
-id=$(docker run -d --rm "${args[@]}" "local/player-runtime:$version" null)
+id=$(docker run -d --rm --ulimit nice=28:28 "${args[@]}" "local/player-runtime:$version" null)
 trap 'docker stop -t 8 "$id" >/dev/null; python3 -c "import shutil,sys;shutil.rmtree(sys.argv[1])" "$root"' EXIT
 docker run -i --rm "${args[@]}" -e PLAYER_HOME=/data --entrypoint python "local/player-control:$version" -B - <<'PY'
 import hashlib, io, math, struct, time, wave
@@ -55,7 +55,7 @@ while time.monotonic() - start < 60:
     time.sleep(.1)
 call("stopAll")
 print(dict(checks=count, workers=workers, peakRenderUs=peak, peakWakeUs=wake, frames=last,
-           renderCpu=s['timing'].get('renderCpu', -1)))
+           renderCpu=s['timing'].get('renderCpu', -1), renderNice=s['timing'].get('renderNice')))
 assert peak <= 5000 and workers >= 16
 assert s["timing"].get("renderOverruns", 0) == 0
 PY
