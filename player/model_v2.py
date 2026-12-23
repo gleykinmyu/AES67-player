@@ -4,7 +4,7 @@ from typing import Literal
 
 from pydantic import ConfigDict, Field, model_validator
 
-from player.model import Gain, Id, Key, Ms, Name, Output, Strict, Track
+from player.types_shared import Gain, Id, Key, Ms, Name, Output, Strict, Track
 from player.ipc import Error
 
 

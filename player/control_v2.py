@@ -11,7 +11,7 @@ from pydantic import Field, ValidationError
 from common.storage import Catalog, location
 from player import store_v2 as store
 from player.ipc import Error, call
-from player.model import Id
+from player.types_shared import Id
 from player.model_v2 import Installation, Record
 from fastapi import HTTPException
 

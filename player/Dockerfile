@@ -25,9 +25,11 @@ WORKDIR /app
 COPY player/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY --from=build /build/out/analyse /usr/local/bin/analyse
-COPY common/*.py common/
+COPY common/auth.py common/diagnostics.py common/host_client.py common/storage.py common/
 COPY --from=panel /build/common/ui2 common/ui2
-COPY player/*.py player/ui2.sha256 player/
+COPY player/control_v2.py player/ipc.py player/migration.py player/model.py player/model_v2.py \
+     player/mqtt_transport.py player/mqtt_v2.py player/snapshot.py player/soak.py player/store_v2.py \
+     player/types_shared.py player/upgrade_data.py player/web.py player/ui2.sha256 player/
 RUN chmod 755 common common/ui2 player && chmod 644 common/ui2/* && sha256sum -c player/ui2.sha256
 ENV PLAYER_V2=1 ANALYSE=/usr/local/bin/analyse PLAYER_HOME=/data PYTHONDONTWRITEBYTECODE=1
 ENTRYPOINT ["python","-m","uvicorn","player.web:create","--factory","--host","0.0.0.0","--port","8443","--ssl-keyfile","/cert/server.key","--ssl-certfile","/cert/server.crt","--no-access-log","--no-proxy-headers"]

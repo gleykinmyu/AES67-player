@@ -63,7 +63,7 @@ def run_ui(tmp_path, monkeypatch, player, v2=False, exercise=None, password=None
         sys.executable,
         "-m",
         "uvicorn",
-        "player.web:create",
+        "player.web:create" if v2 else "player.tests.legacy_api:create",
         "--factory",
         "--host",
         "127.0.0.1",

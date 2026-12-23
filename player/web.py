@@ -18,11 +18,9 @@ from fastapi import (
 from fastapi.responses import JSONResponse, FileResponse
 from fastapi.exceptions import RequestValidationError
 from fastapi.staticfiles import StaticFiles
-from common.auth import Auth, Credentials, Scope, PlayerScope, check
+from common.auth import Auth, Credentials, PlayerScope, check
 from common.storage import Library, location, need, volume
 from common.host_client import request as agent
-from player.service import Service
-from player.model import Document, Schedule
 from player.control_v2 import Control, Order, Recall, Selection
 from player.model_v2 import Installation, Showfile
 from player.ipc import Error, call
@@ -66,12 +64,13 @@ class Snapshots:
         return data
 
 
-def create(v2=None):
-    if v2 is None:
-        v2 = os.getenv("PLAYER_V2", "1") == "1"
+def create(v2=True):
     if v2:
         from player.mqtt_v2 import Broker, Bridge, persist, load
     else:
+        # This adapter and the old service are excluded from the Control image.
+        from player.tests.legacy_api import register
+        from player.service import Service
         from player.mqtt import Broker, Bridge, persist, load
     root = Path(os.getenv("PLAYER_HOME", ".")).resolve()
     service = Control(root) if v2 else Service(root)
@@ -119,8 +118,6 @@ def create(v2=None):
         return agent(op, **fields)
 
     private = APIRouter(dependencies=[Depends(admin)])
-    legacy = APIRouter() if v2 else private
-    legacy_api = APIRouter() if v2 else api
 
     @app.exception_handler(Error)
     async def on_error(req, e):
@@ -189,11 +186,6 @@ def create(v2=None):
         check(auth.verify(old.password.get_secret_value()))
         auth.change(new.password.get_secret_value())
 
-    @legacy.post("/auth/tokens")
-    def issue(scope: Scope):
-        need(scope.scenes <= service.doc.scenes.keys())
-        return auth.issue(scope)
-
     @private.get("/auth/tokens")
     def tokens():
         return list(auth.tokens.values())
@@ -231,28 +223,6 @@ def create(v2=None):
             )
         return key
 
-    def send(req, scene, kind, action, value):
-        allowed = auth.permission(req, True)
-        return service.command(scene, kind, action, value, allowed, request_key(req))
-
-    @legacy_api.post("/schedule")
-    def schedule(req: Request, body: Schedule):
-        allowed = auth.permission(req, True)
-        return service.schedule(body, allowed, request_key(req))
-
-    @legacy_api.post("/scenes/{scene}/messages/{message}/play")
-    def message(req: Request, scene: int, message: int):
-        return send(req, scene, "messages", "play", message)
-
-    @legacy_api.post("/scenes/{scene}/{kind}/{action}")
-    def command(req: Request, scene: int, kind: str, action: str, value: float = 1):
-        need(kind in ("music", "messages"))
-        return send(req, scene, kind, action, value)
-
-    @legacy.post("/outputs/{channel}/{action}")
-    def output(req: Request, channel: int, action: str, value: float):
-        return send(req, channel, "output", action, value)
-
     @private.post("/stopAll")
     def stop():
         return call("stopAll")
@@ -261,62 +231,9 @@ def create(v2=None):
     def draft():
         return service.draft()
 
-    @legacy.put("/draft")
-    def save(version: int, doc: Document):
-        return service.save(version, doc)
-
-    @legacy.post("/apply")
-    def apply(version: int, confirm: bool = False):
-        return service.apply(version, confirm)
-
     @private.get("/installation")
     def active():
         return service.doc
-
-    @legacy.post("/installation/reset")
-    def reset_installation(
-        version: int, revision: int, credentials: Credentials, confirm: bool = False
-    ):
-        check(confirm and auth.verify(credentials.password.get_secret_value()))
-        with service.lock:
-            if version != service.draft()["version"] or revision != service.rev:
-                raise Error("CONFLICT", 409)
-            if Document.model_validate(service.draft()["document"]) != service.doc:
-                raise Error("PENDING_DRAFT", 409)
-            previous = service.doc
-            clean = Document(playerId=previous.playerId, nodeId=previous.nodeId)
-            service.save(version, clean)
-            try:
-                result = service.apply(version + 1, True)
-            except Exception:
-                if service.rev == revision:
-                    service.save(version + 1, previous)
-                raise
-            with auth.lock:
-                auth.store({})
-            monitor.record("INSTALLATION_RESET", "ok")
-            return dict(**result, previous=revision)
-
-    @legacy.post("/showfiles/{key}/activate")
-    def activate(key: str, scene: int, version: int, confirm: bool = False):
-        return service.activate(key, scene, version, confirm)
-
-    @legacy.get("/revisions")
-    def revisions():
-        return [
-            r[0]
-            for r in service.db.execute(
-                "select id from revisions where confirmed=1 order by id desc"
-            )
-        ]
-
-    @legacy.post("/revisions/{rev}/restore")
-    def restore(rev: int, version: int):
-        row = service.db.execute(
-            "select body from revisions where id=? and confirmed=1", (rev,)
-        ).fetchone()
-        need(row)
-        return service.save(version, Document.model_validate_json(row[0]))
 
     @private.get("/files")
     def files():
@@ -353,35 +270,6 @@ def create(v2=None):
     def jobs():
         return library.jobs.copy()
 
-    @legacy.get("/packages")
-    def export_package(show: str | None = None, media: bool = False):
-        from player.packages import export_package
-        from starlette.background import BackgroundTask
-
-        path = export_package(service, show, media)
-        return FileResponse(
-            path,
-            media_type="application/zip",
-            filename="show.zip" if show else "installation.zip",
-            background=BackgroundTask(path.unlink, missing_ok=True),
-        )
-
-    @legacy.post("/packages")
-    def import_package(
-        file: UploadFile,
-        version: int,
-        confirm: bool = False,
-        as_name: str | None = None,
-        background: bool = False,
-    ):
-        from player.packages import import_package, enqueue
-
-        if background:
-            need(confirm)
-            return enqueue(service, library, file.file, version, as_name)
-
-        return import_package(service, library, file.file, version, confirm, as_name)
-
     @private.get("/backup")
     def backup():
         return Response(
@@ -389,10 +277,6 @@ def create(v2=None):
             media_type="application/json",
             headers={"Content-Disposition": "attachment; filename=installation.json"},
         )
-
-    @legacy.post("/backup/restore")
-    def recover(doc: Document, version: int):
-        return service.save(version, doc)
 
     if v2:
 
@@ -470,6 +354,9 @@ def create(v2=None):
         @private.post("/shows/recall")
         def recall(body: Recall):
             return service.recall(body)
+
+    else:
+        register(private, api, service, auth, library, monitor, request_key)
 
     @app.websocket("/ws/v2" if v2 else "/ws/v1")
     async def ws(socket: WebSocket):

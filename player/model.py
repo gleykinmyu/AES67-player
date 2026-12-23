@@ -1,19 +1,9 @@
-from typing import Annotated, Literal
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+"""Offline migration input and v1 regression fixtures."""
+
+from typing import Literal
+from pydantic import Field, model_validator
 from player.ipc import Error
-
-Name = Annotated[
-    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)
-]
-Key = Annotated[str, StringConstraints(pattern=r"^[a-zA-Z0-9_-]{1,40}$")]
-Id = Annotated[int, Field(ge=1, le=65535)]
-Gain = Annotated[float, Field(ge=-80, le=12)]
-Ms = Annotated[int, Field(ge=0, le=60000)]
-Digest = Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{64}$")]
-
-
-class Strict(BaseModel):
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+from player.types_shared import Digest, Gain, Id, Key, Ms, Name, Output, Strict, Track
 
 
 class Order(Strict):
@@ -39,15 +29,6 @@ class Schedule(Strict):
     orders: list[Order] = Field(min_length=1, max_length=16)
     relative: int | None = Field(default=None, ge=0, le=4147200000)
     frame: int | None = Field(default=None, ge=0, le=2**63 - 1)
-
-
-class Track(Strict):
-    id: Id
-    file: Digest
-    mode: Literal["mix", "left", "right", "equal"] = "mix"
-    storage: Literal["media", "ram", "usb"] = "media"
-    stream: bool = False
-    gainDb: Gain = 0
 
 
 class Block(Strict):
@@ -86,14 +67,6 @@ class Link(Strict):
     holdMs: Ms = 300
     releaseMs: Ms = 1500
     before: bool = True
-
-
-class Output(Strict):
-    name: Name
-    gainDb: float = Field(default=0, ge=-80, le=0)
-    mute: bool = False
-    bypass: bool = False
-    ceiling: float = Field(default=-1, ge=-24, le=0)
 
 
 class Assignment(Strict):

@@ -13,9 +13,9 @@ from pydantic import ConfigDict
 
 from player.control_v2 import Order
 from player.ipc import Error
-from player.model import Id
-from player.mqtt import (
-    Bridge as Base,
+from player.types_shared import Id
+from player.mqtt_transport import (
+    Transport as Base,
     Connection,
     mqtt,
     parse,
