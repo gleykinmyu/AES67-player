@@ -1471,7 +1471,8 @@ td button.chosen {
 @media (max-width: 1150px) {
   nav button { flex-direction: column; gap: 2px; padding-inline: 3px; white-space: nowrap }
   header.line { display: contents }
-  header > svg, header .ident { display: inline-block; vertical-align: middle }
+  header > svg, header .ident { display: inline-flex; vertical-align: middle }
+  header .ident { flex-direction: column; gap: 2px }
   header .actions { display: inline-flex; width: auto; margin: 6px 0 }
   .emergency {
     display: flex;
