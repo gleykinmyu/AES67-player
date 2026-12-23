@@ -76,4 +76,3 @@ def test_origins_survive_restart(source):
         assert not db.execute(
             "SELECT name FROM sqlite_master WHERE name LIKE 'v2_%origins'"
         ).fetchall()
-

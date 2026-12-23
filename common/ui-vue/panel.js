@@ -1,3 +1,5 @@
+import { differences } from './Show'
+import { createApi } from './Api'
 import { outputs as showOutputs } from './Outputs'
 import { settings as showSettings } from './Settings'
 import { mqttPreview } from './MqttPreview'
@@ -11,7 +13,7 @@ import { brokerDialog, brokerList } from './Brokers'
 import { useDraft } from './Draft'
 import { actions, hostDialog } from './Host'
 import { mountShell } from './Shell'
-import { mountMatrix } from './Routing'
+import { mountMatrix, matrixAddress } from './Routing'
 import { createConnection } from './socket'
 import { buildMixer } from './mixer.js?v=console2'
 const pict = [
@@ -92,7 +94,7 @@ const $ = (q) => document.querySelector(q),
   body = $('#body'),
   dialog = $('dialog'),
   content = $('#content')
-let unmountMatrix, unmountRoute, unmountBrokers, unmountPlayer, unmountPage
+let unmountMatrix, routeForm, unmountBrokers, unmountPlayer, unmountPage
 function pageRoot() {
   const root = box('pageView')
   root.style.display = 'contents'
@@ -122,7 +124,9 @@ const errors = {
   PROTECTED: 'Плеер защищён',
   ENGINE: 'Движок недоступен',
   PENDING_DRAFT: 'Сначала примените черновик.',
-  BATCH: 'Выберите от 1 до 16 плееров',
+  BATCH: 'Выберите от 1 до 64 плееров',
+  RESOURCES: 'Недостаточно ресурсов для одновременного запуска всех плееров',
+  FULL: 'Очередь команд заполнена. Повторите позже',
   UNAVAILABLE: 'Нет доступных треков',
   TRACK: 'У одного из плееров нет такого трека',
   TRANSPORT: 'Нет готовности транспорта',
@@ -298,44 +302,23 @@ window.onunhandledrejection = (e) => {
   e.preventDefault()
   note(e.reason?.message || 'Ошибка операции')
 }
-const { api, post, command } = createApi()
-function createApi() {
-  async function api(path, method = 'GET', data, key) {
-    const headers = { 'X-CSRF': csrf || '' }
-    if (key) headers['Idempotency-Key'] = key
-    if (data && !(data instanceof FormData)) {
-      headers['Content-Type'] = 'application/json'
-      data = JSON.stringify(data)
-    }
-    const response = await fetch('/api/v2/' + path, {
-      method,
-      headers,
-      body: data,
-      cache: 'no-store',
-    })
-    const value = await response.json().catch(() => {
-      throw Error('Неверный ответ сервера · HTTP ' + response.status)
-    })
-    if (!response.ok) {
-      if (response.status === 401) logout()
-      throw Error(
-        errors[value.code] ||
-          (typeof value.detail === 'string'
-            ? value.detail
-            : 'Проверьте параметры · HTTP ' + response.status),
-      )
-    }
-    return value
-  }
-  const post = (path, data) => api(path, 'POST', data)
-  async function command(ids, action, extra = {}) {
-    const payload = { revision: draft.rev, action, ...extra }
-    if (ids) payload.players = Array.isArray(ids) ? ids : [ids]
-    return api('command', 'POST', payload, crypto.randomUUID())
-  }
-  return { api, post, command }
+let preserveDraft = false
+let confirmedEngine, synchronizing, retryAt = 0
+function coherent() {
+  return state.engine && state.engine === confirmedEngine &&
+    state.revision === draft.activeRev
 }
-function logout() {
+const { api, post, command, busy, confirmCommands } = createApi({
+  csrf: () => csrf,
+  expire: () => logout(true),
+  revision: () => coherent() ? draft.activeRev : undefined,
+  errors,
+  repaint: () => { if (csrf && draft.active) meters() },
+})
+function logout(expired = false) {
+  if (csrf) preserveDraft = expired && dirty()
+  confirmedEngine = undefined
+  confirmCommands(true)
   cancelDraft()
   unmountPage?.()
   unmountPage = undefined
@@ -343,8 +326,8 @@ function logout() {
   unmountPlayer = undefined
   unmountBrokers?.()
   unmountBrokers = undefined
-  unmountRoute?.()
-  unmountRoute = undefined
+  routeForm?.dispose()
+  routeForm = undefined
   unmountMatrix?.()
   unmountMatrix = undefined
   ui.snapshot.value = {}
@@ -361,6 +344,7 @@ function logout() {
   historyData.length = 0
   state = {}
   selected.clear()
+  Object.assign(fileFilters, { folder: '', batch: undefined, storage: '', use: '', key: '' })
   assign.clear()
   audio.removeAttribute('src')
   audio.load()
@@ -375,9 +359,29 @@ $('#panic').onclick = async () => {
   note('Команда остановки отправлена всем плеерам')
 }
 const { listen, disconnect } = createConnection((snapshot) => {
+  const transition = state.engine !== snapshot.engine || state.error !== snapshot.error
   state = snapshot
+  if (!snapshot.engine) confirmedEngine = undefined
+  if (transition) window.dispatchEvent(new Event('runtime-change'))
+  if (coherent()) confirmCommands()
+  else if (snapshot.engine && !draft.pending && !synchronizing && performance.now() >= retryAt) {
+    const current = () =>
+      state.engine === snapshot.engine && state.revision === snapshot.revision
+    synchronizing = synchronize(snapshot.revision, current)
+      .then((ok) => {
+        if (!ok || !current() || !csrf) return
+        confirmedEngine = snapshot.engine
+        if (page === 'Обзор') render()
+        else meters()
+      })
+      .catch((e) => {
+        retryAt = performance.now() + 1500
+        if (csrf) note(e.message)
+      })
+      .finally(() => { synchronizing = undefined })
+  }
   meters()
-}, logout)
+}, () => logout(true), () => api('auth/session', 'GET', undefined, undefined, AbortSignal.timeout(3000)))
 const statusName = (s) =>
   ({
     playing: 'Играет',
@@ -457,7 +461,18 @@ function metricLabel(key, value) {
 function meters() {
   plot(state)
   ui.snapshot.value = state
-  const s = state
+  const verified = coherent()
+  const s = verified ? state : {}
+  const notice = $('#syncNotice')
+  if (notice) {
+    notice.hidden = !!verified
+    if (!verified) notice.textContent = 'Состояние и маршруты не подтверждены · ' +
+      (state.engine ? 'сверяем редакцию № ' + state.revision : 'ожидаем связь')
+  }
+  const desk = body.querySelector('.desk')
+  if (desk) desk.hidden = !verified
+  const batch = body.querySelector('.batch')
+  if (batch) batch.hidden = !verified
   const set = (a, t) => {
     if (a && a.textContent !== t) a.textContent = t
   }
@@ -465,7 +480,7 @@ function meters() {
     const v = s.players?.[a.dataset.voice]
     syncGain(a, v)
     a.classList.toggle('live', v?.status === 'playing')
-    a.refresh(v, set)
+    a.refresh(v, set, busy(+a.dataset.voice))
     const seek = a.querySelector('.seek')
     if (seek && !seek.matches(':active')) {
       seek.max = v?.duration || 1
@@ -500,8 +515,30 @@ function meters() {
         .join(' · '),
     )
   }
+  const matching = !ui.changes.changed && draft.rev === draft.activeRev
   for (const b of document.querySelectorAll('[data-player-status]'))
-    set(b, statusName(s.players?.[b.dataset.playerStatus]?.status))
+    set(b, matching ? statusName(s.players?.[b.dataset.playerStatus]?.status) : 'Проект')
+  const originLabel = $('#slotOrigin')
+  if (originLabel) {
+    const source = draft.origins[pid]
+    set(originLabel, source
+      ? 'Последний импорт · ' + (source.name || 'без имени') +
+        ' · № ' + source.revision + (source.modified ? ' · изменено локально' : '')
+      : 'Нет данных об импорте')
+  }
+  const applied = $('#appliedRoutes')
+  if (applied) {
+    const players = page === 'Плееры'
+      ? draft.active.players.filter((p) => p.id === pid)
+      : draft.active.players.filter((p) => s.players?.[p.id]?.status === 'playing')
+    set(applied, !verified ? '' : 'Активная редакция № ' + draft.activeRev + ' · ' +
+      (players.map((p) => {
+        const channels = draft.active.routes.filter((r) => r.player === p.id && !r.mute)
+          .map((r) => 'CH' + r.output)
+        return label(p) + ' · ' + statusName(s.players?.[p.id]?.status) +
+          ' → ' + (channels.join(' · ') || 'Нет выходов')
+      }).join(' / ') || (page === 'Плееры' ? 'Плеера нет' : 'Нет играющих плееров')))
+  }
   for (const a of document.querySelectorAll('[data-meter]')) {
     const [kind, id] = a.dataset.meter.split(':'),
       out = s.outputs?.[id]
@@ -515,11 +552,11 @@ function meters() {
       (kind === 'post' ? label + ' · ' : '') +
       (x == null ? 'Нет данных' : x ? a.value.toFixed(1) + ' дБFS' : '−∞')
   }
-  $('#aes67-outputs')?.update(s.revision === draft.rev ? s.outputs : null)
+  $('#aes67-outputs')?.update(verified ? s.outputs : null)
   for (const a of document.querySelectorAll('[data-metric]'))
     set(a, metricLabel(a.dataset.metric, s[a.dataset.metric]))
   for (const a of document.querySelectorAll('[data-duck]')) {
-    const r = s.routes?.find(
+    const r = matching && s.routes?.find(
       (r) => r.player + ':' + r.output === a.dataset.duck,
     )
     set(
@@ -537,6 +574,7 @@ const {
   draft,
   dirty,
   changed,
+  synchronize,
   reload,
   persist,
   replace,
@@ -591,8 +629,8 @@ function render() {
   unmountPlayer = undefined
   unmountBrokers?.()
   unmountBrokers = undefined
-  unmountRoute?.()
-  unmountRoute = undefined
+  routeForm?.dispose()
+  routeForm = undefined
   unmountMatrix?.()
   unmountMatrix = undefined
   body.querySelectorAll('audio').forEach((a) => a.pause())
@@ -617,6 +655,15 @@ function render() {
   refresh.textContent = '↻'
   notifyChange()
   pageViews[pages.indexOf(page)]()
+  const notice = el('div', 'warn')
+  notice.id = 'syncNotice'
+  notice.setAttribute('role', 'status')
+  heading().after(notice)
+  if (page === 'Матрица' || page === 'Плееры') {
+    const applied = small('')
+    applied.id = 'appliedRoutes'
+    heading().after(line(badge('Черновик'), applied))
+  }
   meters()
 }
 function checks(list, selected, change) {
@@ -1073,7 +1120,7 @@ function messages() {
   )
 }
 function updateTransport() {
-  const v = state.players?.[target],
+  const v = coherent() && state.players?.[target],
     p = $('#transport')
   if (p)
     p.value =
@@ -1101,11 +1148,28 @@ function createRouting() {
     )
   }
   let selectedRoute
+  // Ask before any navigation or replacement of the isolated route form.
+  // Emergency stop and in-form save/cancel must always remain available.
+  document.addEventListener('click', (e) => {
+    const target = e.target.closest('button, .filters label, .editor select')
+    if (!target || !routeForm?.dirty() ||
+        target.closest('.inlineRoute, #panic, dialog, .matrixSearch')) return
+    if (!confirm('Сбросить изменения маршрута? Чтобы сохранить их, нажмите «Отмена», затем «Готово» в редакторе маршрута.')) {
+      e.preventDefault()
+      e.stopImmediatePropagation()
+    }
+  }, true)
   function routeEditor(p, n, root) {
-    unmountRoute?.()
-    unmountRoute = editRoute(root, draft.doc, p, n, () => {
-      selectedRoute = undefined
+    routeForm?.dispose()
+    const table = body.querySelector('.routingGrid')
+    const { scrollTop, scrollLeft } = table
+    const pageTop = window.scrollY
+    routeForm = editRoute(root, draft.doc, p, n, () => {
       render()
+      const grid = body.querySelector('.routingGrid')
+      grid.scrollTo(scrollLeft, scrollTop)
+      grid.querySelector('[data-cell="' + p.id + ':' + n + '"]')?.focus({ preventScroll: true })
+      window.scrollTo(0, pageTop)
     })
   }
   function quickRoute(p, n, root, expand) {
@@ -1273,6 +1337,8 @@ function createRouting() {
           ),
         )
     }
+    const search = matrixAddress(table, voices, draft.doc.outputs)
+    search.classList.add('matrixSearch')
     const tableCard = card(
       compact &&
         line(
@@ -1282,6 +1348,7 @@ function createRouting() {
       box(
         'layout',
         stack(
+          search,
           table,
           !compact &&
             line(
@@ -1413,6 +1480,7 @@ $('#export').onclick = () => {
   )
 }
 $('#open').onclick = () => {
+  if (!coherent()) return note('Дождитесь подтверждения активной редакции')
   if (changed() || dirty())
     return note('Сначала примените изменения или отмените их')
   $('#pick').click()
@@ -1429,6 +1497,7 @@ $('#pick').onchange = async (e) => {
     return note('Проверьте формат JSON')
   }
   const r = await post('shows/preview', show)
+  if (r.revision !== draft.activeRev || !coherent()) return note(errors.STALE)
   const labels = {
     unknown: 'Нет такого ID',
     protected: 'Защищён',
@@ -1458,8 +1527,11 @@ $('#pick').onchange = async (e) => {
           ' → ' +
           (after.gainDb ?? 0) +
           ' дБ · ' +
-          p.groups.map((i) => 'G' + i).join(', '),
+          p.groups.map((i) => 'G' + i + ' ' +
+            (draft.active.groups.find((g) => g.id === i)?.name || '')).join(', '),
       ),
+      ...(before ? differences(before, after, (t) => fileOf(t)?.name)
+        .map((diff) => el('span', 'warn', diff)) : []),
       el(
         'span',
         p.reason ? 'dim' : 'warn',
@@ -1485,7 +1557,11 @@ $('#pick').onchange = async (e) => {
           )
         )
           return
-        await post('shows/recall', { ticket: r.ticket, players: [...ids] })
+        if (!coherent() || r.revision !== draft.activeRev || changed() || dirty())
+          return note(errors.STALE)
+        await post('shows/recall', {
+          ticket: r.ticket, players: [...ids], sourceName: file.name,
+        })
         dialog.close()
         await reload()
         note('Шоу загружено')
@@ -1669,7 +1745,8 @@ const pageViews = [
 ]
 async function enter(session) {
   csrf = session.csrf
-  await reload()
+  await reload(preserveDraft)
+  preserveDraft = false
   if (!csrf || session.csrf !== csrf) return
   $('#login').hidden = true
   $('main').hidden = false
@@ -1683,7 +1760,7 @@ $('#login').onsubmit = async (e) => {
   await enter(await post('auth/login', { password }))
 }
 window.addEventListener('beforeunload', (e) => {
-  if (draft.doc && csrf && dirty()) {
+  if (routeForm?.dirty() || (draft.doc && (csrf || preserveDraft) && dirty())) {
     e.preventDefault()
     e.returnValue = ''
   }

@@ -1,9 +1,10 @@
-type Snapshot = { engine?: string; seq?: number; error?: string }
+type Snapshot = { engine?: string; seq?: number; revision?: number; error?: string }
 type Cursor = { engine: string; since: number }
 
 export function createConnection(
   update: (s: Snapshot) => void,
   logout: () => void,
+  checkSession: () => Promise<unknown>,
 ) {
   let socket: WebSocket | null = null
   let cursor: Cursor | undefined
@@ -53,6 +54,9 @@ export function createConnection(
       clearTimeout(expiry)
       update({ error: 'WSS' })
       if (e.code === 4401 || e.code === 4403) return logout()
+      // A rejection before accept appears as 1006. Only HTTP 401 ends
+      // this session. A network failure leaves reconnection enabled.
+      checkSession().catch(() => {})
       retry = window.setTimeout(listen, 1500)
     }
   }

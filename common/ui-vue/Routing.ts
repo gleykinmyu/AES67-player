@@ -10,9 +10,58 @@ type Route = Position & {
   depthDb: number
 }
 const key = (p: number, ch: number) => p + ':' + ch
-const channelName = (output: Output, channel: number) => {
+export const channelName = (output: Output, channel: number) => {
   const id = 'CH' + channel
   return output.name === id ? id : id + ' · ' + output.name
+}
+
+export function matrixAddress(
+  table: HTMLElement, players: Player[], outputs: Output[],
+) {
+  const tools = document.createElement('div')
+  tools.className = 'line'
+  const input = document.createElement('input')
+  input.type = 'search'
+  input.placeholder = 'Имя или ID плеера'
+  input.setAttribute('aria-label', 'Найти плеер в матрице')
+  const address = document.createElement('small')
+  address.className = 'grow'
+  address.style.overflowWrap = 'anywhere'
+  address.setAttribute('aria-live', 'polite')
+  function show(e: Event) {
+    const button = (e.target as Element).closest<HTMLButtonElement>('[data-cell]')
+    if (button) address.textContent = button.title
+  }
+  table.addEventListener('focusin', show)
+  table.addEventListener('pointerover', show)
+  table.addEventListener('pointerdown', show)
+  const find = document.createElement('button')
+  find.type = 'button'
+  find.textContent = 'Найти'
+  find.onclick = () => {
+    const text = input.value.trim().toLocaleLowerCase()
+    const target = players.find((p) => String(p.id) === text.replace(/^p/, '')) ||
+      players.find((p) => text && p.name.toLocaleLowerCase().includes(text))
+    if (!target) {
+      address.textContent = 'В этой выборке плеер не найден'
+      return
+    }
+    const selected = table.querySelector<HTMLElement>('.chosen')
+    const row = Number(selected?.dataset.cell?.split(':')[1]) || 1
+    const cell = table.querySelector<HTMLElement>('[data-cell="' + key(target.id, row) + '"]')
+    cell?.focus({ preventScroll: true })
+    cell?.scrollIntoView({ block: 'nearest', inline: 'center' })
+    address.textContent = 'P' + target.id + ' · ' + target.name +
+      ' → ' + channelName(outputs[row - 1], row)
+  }
+  input.onkeydown = (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault()
+      find.click()
+    }
+  }
+  tools.append(input, find, address)
+  return tools
 }
 
 export const RoutingMatrix = defineComponent({

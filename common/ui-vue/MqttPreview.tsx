@@ -126,10 +126,11 @@ export function mqttPreview(
       const reject =
         group &&
         (!ps.length ||
-          ps.length > 16 ||
+          (['play', 'track', 'resume'].includes(op) &&
+            (ps.length > 32 || ps.filter(p => p.role === 'music').length > 24)) ||
           ps.some(
             (p) =>
-              !p.tracks.length || !allowed(p) || (op === 'track' && !track(p)),
+              (!p.tracks.length && ['play', 'track'].includes(op)) || !allowed(p) || (op === 'track' && !track(p)),
           ))
       const stateField = op === 'mute' || op === 'gainDb' ? op : 'status'
       const publication = (value: boolean) =>

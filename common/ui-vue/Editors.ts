@@ -10,6 +10,7 @@ import {
   level,
 } from './Forms'
 import type { Group, Installation, Media, Player, Role, Route } from './Draft'
+import { channelName } from './Routing'
 
 const accept = (title: string) => h('button', { class: 'primary' }, title)
 const nameEditor = (name: string, update: (v: string) => void) =>
@@ -165,14 +166,17 @@ export function editRoute(
         (link) => link.player === x.id && link.output === output && !link.mute,
       ),
   )
-  return form(
+  const initial = JSON.stringify(r)
+  const dispose = form(
     root,
     'EditRoute',
     () => [
       h(
         'h2',
-        label(p) + ' → CH' + output + ' · ' + doc.outputs[output - 1].name,
+        label(p) + ' → ' + channelName(doc.outputs[output - 1], output),
       ),
+      JSON.stringify(r) !== initial &&
+        h('small', { class: 'warn' }, 'Изменения маршрута ещё не внесены в черновик'),
       p.role === 'messages' &&
         !r.mute &&
         overlaps.length > 0 &&
@@ -260,4 +264,8 @@ export function editRoute(
       done()
     },
   )
+  return {
+    dispose,
+    dirty: () => JSON.stringify(r) !== initial || !!root.querySelector('input:invalid'),
+  }
 }

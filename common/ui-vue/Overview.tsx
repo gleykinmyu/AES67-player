@@ -192,10 +192,16 @@ export function overview(
       const refresh = (
         s: Voice | undefined,
         set: (e: Element, t: string) => void,
+        pending: boolean,
       ) => {
         const on = s?.status === 'playing',
           paused = s?.status === 'paused'
-        set(status, msg && s?.status === 'stopped' ? '' : ctx.status(s?.status))
+        if (el.ariaBusy !== String(pending)) {
+          el.ariaBusy = String(pending)
+          for (const b of el.querySelectorAll<HTMLButtonElement>('.mainPlay, .mini'))
+            b.disabled = pending
+        }
+        set(status, pending ? 'Ожидание…' : msg && s?.status === 'stopped' ? '' : ctx.status(s?.status))
         set(pos, ctx.time(s?.position))
         set(dur, ctx.time(s?.duration))
         slider.disabled = !s?.track || !s.duration

@@ -285,6 +285,7 @@ export function mountPlayer(
           ]),
         ),
       ),
+      h('small', { id: 'slotOrigin' }),
       inspector(),
       line(
         small('Группы'),

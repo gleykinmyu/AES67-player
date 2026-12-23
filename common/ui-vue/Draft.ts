@@ -44,6 +44,7 @@ export type Route = {
   before: boolean
 }
 export type Installation = {
+  schemaVersion: number
   installationId: string
   players: Player[]
   groups: Group[]
@@ -59,8 +60,11 @@ export type Installation = {
 }
 type Kind = 'players' | 'groups' | 'messages'
 type Ids = Record<Kind, number | null>
+type Origins = Record<string, { name: string | null; revision: number; modified: boolean }>
 type Response = {
   document: Installation
+  active: Installation
+  origins: Origins
   version: number
   activeRevision: number
   nextId: Ids
@@ -83,6 +87,8 @@ export function useDraft(ctx: Dependencies) {
     active: undefined as Installation | undefined,
     version: 0,
     rev: 0,
+    activeRev: 0,
+    origins: {} as Origins,
     pending: false,
   })
   let saved: Installation
@@ -101,11 +107,11 @@ export function useDraft(ctx: Dependencies) {
   }
   function scheduleDraft() {
     clearTimeout(timer)
-    if (!ctx.session() || draft.pending || !dirty()) return
+    if (!ctx.session() || draft.pending || draft.rev !== draft.activeRev || !dirty()) return
     const data = JSON.stringify(draft.doc)
     if (data === lastAttempt) return
     timer = window.setTimeout(() => {
-      if (draft.pending || !ctx.session() || !dirty()) return
+      if (draft.pending || !ctx.session() || draft.rev !== draft.activeRev || !dirty()) return
       if (ctx.blocked()) return scheduleDraft()
       persist(false, true).catch((e) => ctx.notify(e.message))
     }, 2500)
@@ -118,13 +124,17 @@ export function useDraft(ctx: Dependencies) {
     draft.rev = d.activeRevision
     reserved = d.nextId
   }
-  async function reload() {
+  function activate(d: Response) {
+    draft.active = d.active
+    draft.activeRev = d.activeRevision
+    draft.origins = d.origins
+  }
+  async function reload(preserve = false) {
     const session = ctx.session()
     const local = JSON.stringify(draft.doc)
     const before = params()
-    const [d, a, files] = await Promise.all([
+    const [d, files] = await Promise.all([
       ctx.api<Response>('draft'),
-      ctx.api<Installation>('installation'),
       ctx.api<Media[]>('files'),
     ])
     if (!session || ctx.session() !== session) return
@@ -136,10 +146,36 @@ export function useDraft(ctx: Dependencies) {
       throw Error(
         'Во время обновления появились новые изменения. Они сохранены в этой вкладке.',
       )
-    adopt(d)
-    draft.active = a
-    ctx.loading(files, a)
+    if (!preserve || draft.doc?.installationId !== d.active.installationId) adopt(d)
+    activate(d)
+    ctx.loading(files, d.active)
     ctx.refresh()
+  }
+  async function synchronize(revision: number, current: () => boolean) {
+    const session = ctx.session()
+    const [d, files] = await Promise.all([
+      ctx.api<Response>('draft'),
+      ctx.api<Media[]>('files'),
+    ])
+    if (!session || session !== ctx.session() || !current() ||
+        draft.pending || d.activeRevision !== revision) return false
+    // Keep the base of a local edit for optimistic concurrency. A command
+    // always targets the separately confirmed active revision.
+    // Reconnecting to the same document must not remount the current view
+    // (for example, an open incident log or a file upload in progress).
+    if (d.activeRevision === draft.activeRev && d.version === draft.version &&
+        JSON.stringify(d.active) === JSON.stringify(draft.active)) {
+      draft.origins = d.origins
+      ctx.loading(files, d.active)
+      return true
+    }
+    const keep = dirty() || changed() || ctx.blocked()
+    if (!keep) adopt(d)
+    activate(d)
+    ctx.loading(files, d.active)
+    if (keep) ctx.invalidate()
+    else ctx.refresh()
+    return true
   }
   async function persist(apply: boolean, auto = false) {
     if (draft.pending) return
@@ -154,6 +190,7 @@ export function useDraft(ctx: Dependencies) {
       const local = draft.doc
       const later = JSON.stringify(local) !== submitted
       adopt(response)
+      activate(response)
       if (auto) saved = JSON.parse(submitted)
       if (later || auto || apply) draft.doc = local
     }
@@ -165,7 +202,6 @@ export function useDraft(ctx: Dependencies) {
         )
       if (apply) {
         acknowledge(await ctx.api<Response>('apply' + params(), 'POST'))
-        draft.active = structuredClone(saved)
         if (JSON.stringify(draft.doc) === submitted)
           draft.doc = structuredClone(saved)
       }
@@ -193,6 +229,7 @@ export function useDraft(ctx: Dependencies) {
       )
       if (!session || ctx.session() !== session) throw Error('Сеанс завершён')
       adopt(response)
+      activate(response)
     } finally {
       draft.pending = false
       ctx.invalidate()
@@ -226,6 +263,7 @@ export function useDraft(ctx: Dependencies) {
     draft,
     dirty,
     changed,
+    synchronize,
     reload,
     persist,
     replace,
