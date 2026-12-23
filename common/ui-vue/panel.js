@@ -1,3 +1,4 @@
+import { mountPlayer } from './PlayerCard'
 import { createPlayer, editGroup, editRoute, pickFiles } from './Editors'
 import { brokerDialog, brokerList } from './Brokers'
 import { useDraft } from './Draft'
@@ -84,7 +85,7 @@ const $ = (q) => document.querySelector(q),
   body = $('#body'),
   dialog = $('dialog'),
   content = $('#content')
-let unmountMatrix, unmountRoute, unmountBrokers
+let unmountMatrix, unmountRoute, unmountBrokers, unmountPlayer
 let page = pages[0],
   csrf,
   files = [],
@@ -326,6 +327,8 @@ function createApi() {
 }
 function logout() {
   cancelDraft()
+  unmountPlayer?.()
+  unmountPlayer = undefined
   unmountBrokers?.()
   unmountBrokers = undefined
   unmountRoute?.()
@@ -570,6 +573,8 @@ function nav(name) {
 function render() {
   if (!draft.doc) return
   ui.current.value = page
+  unmountPlayer?.()
+  unmountPlayer = undefined
   unmountBrokers?.()
   unmountBrokers = undefined
   unmountRoute?.()
@@ -1054,215 +1059,21 @@ function players() {
     body.append(side)
     return
   }
-  const inspector = card(
-    title('Параметры P' + pid),
-    field('Название', nameField(p)),
-    field(
-      'Роль',
-      select(
-        [
-          ['music', 'Музыка'],
-          ['messages', 'Сообщения'],
-        ],
-        p.role,
-        (v) => {
-          if (
-            p.tracks.length ||
-            draft.doc.routes.some(
-              (r) => r.player === pid || r.sources.includes(pid),
-            )
-          ) {
-            note('Сначала освободите треки и маршруты')
-            render()
-            return
-          }
-          edit(() => {
-            p.role = v
-            p.startup = 'stop'
-          })
-        },
-      ),
-    ),
-    field(
-      'Режим',
-      select(
-        [
-          ['playlist', 'Плейлист'],
-          ['single', 'По одному'],
-        ],
-        p.mode,
-        (v) => edit(() => (p.mode = v)),
-      ),
-    ),
-    p.mode === 'playlist' &&
-      flag('Повторять', p.loop, (v) => mutate(() => (p.loop = v))),
-    p.role === 'music' &&
-      field(
-        'При включении',
-        select(
-          [
-            ['stop', 'Стоп'],
-            ['always', 'Всегда запускать'],
-            ['restore', 'Восстановить позицию'],
-            ['random', 'Случайная позиция'],
-          ],
-          p.startup,
-          (v) => mutate(() => (p.startup = v)),
-        ),
-      ),
-    flag('Нормализация', p.normalize, (v) => mutate(() => (p.normalize = v))),
-    field(
-      'Появление, мс',
-      num(p.inMs ?? (p.role === 'music' ? 2000 : 10), (v) =>
-        mutate(() => (p.inMs = v)),
-      ),
-    ),
-    field(
-      'Затухание, мс',
-      num(p.outMs ?? (p.role === 'music' ? 3000 : 100), (v) =>
-        mutate(() => (p.outMs = v)),
-      ),
-    ),
-    flag('Защитить от загрузки шоу', p.protected, (v) =>
-      edit(() => (p.protected = v)),
-    ),
-    title('Группы'),
-    checks(
-      draft.doc.groups.map((g) => [g.id, g.name]),
-      members(pid).map((g) => g.id),
-      (id, v) => {
-        const g = draft.doc.groups.find((x) => x.id === id)
-        edit(() => (g.players = toggle(g.players, pid, v)))
-      },
-    ),
-    line(
-      btn('Копировать', () => newPlayer(p)),
-      btn(
-        'Удалить',
-        () => {
-          if (!confirm('Удалить P' + pid + ' с маршрутами и назначениями?'))
-            return
-          draft.doc.players = draft.doc.players.filter((x) => x !== p)
-          for (const g of draft.doc.groups)
-            g.players = g.players.filter((i) => i !== pid)
-          draft.doc.routes = draft.doc.routes.filter((r) => r.player !== pid)
-          for (const r of draft.doc.routes)
-            r.sources = r.sources.filter((i) => i !== pid)
-          render()
-        },
-        'remove',
-      ),
-    ),
-  )
-  const tracks = box('scroll')
-  p.tracks.forEach((t, i) => {
-    const move = (k) => {
-      if (i + k < 0 || i + k >= p.tracks.length) return
-      edit(() => p.tracks.splice(i + k, 0, ...p.tracks.splice(i, 1)))
-    }
-    const detail = el('details'),
-      summary = el('summary', '', 'Параметры файла')
-    detail.append(
-      summary,
-      small(fileOf(t)?.name || 'Файл недоступен'),
-      field(
-        'Канал',
-        select(
-          [
-            ['mix', 'Моно'],
-            ['left', 'Левый'],
-            ['right', 'Правый'],
-            ['equal', 'Сумма'],
-          ],
-          t.mode,
-          (v) => mutate(() => (t.mode = v)),
-        ),
-      ),
-      flag('Потоковое чтение', t.stream, (v) => mutate(() => (t.stream = v))),
-    )
-    const row = box(
-      'row',
-      badge('#' + t.id),
-      text(trackLabel(p, t, draft.doc)),
-      small(t.gainDb + ' дБ'),
-    )
-    const toggle = tool('pen', 'Параметры трека ' + t.id, () => {
-      editor.hidden = !editor.hidden
-    })
-    toggle.dataset.editTrack = t.id
-    row.draggable = true
-    row.dataset.trackId = t.id
-    row.ondragstart = (e) => {
-      e.dataTransfer.effectAllowed = 'move'
-      e.dataTransfer.setData('application/x-player-track', String(t.id))
-    }
-    row.ondragover = (e) => {
-      if (e.dataTransfer.types.includes('application/x-player-track'))
-        e.preventDefault()
-    }
-    row.ondrop = (e) => {
-      e.preventDefault()
-      const id = Number(e.dataTransfer.getData('application/x-player-track'))
-      const from = p.tracks.findIndex((track) => track.id === id)
-      if (from >= 0 && from !== i)
-        edit(() => p.tracks.splice(i, 0, ...p.tracks.splice(from, 1)))
-    }
-    row.append(toggle)
-    const editor = stack(
-      level(t.gainDb, (v) => {
-        mutate(() => (t.gainDb = v))
-        row.querySelector('small').textContent = v + ' дБ'
-      }),
-      detail,
-      line(
-        btn('Выше', () => move(-1)),
-        btn('Ниже', () => move(1)),
-        btn('Убрать', () => edit(() => p.tracks.splice(i, 1)), 'remove'),
-      ),
-    )
-    editor.hidden = true
-    tracks.append(row, editor)
-  })
-  const options = el('details', 'options')
-  const summary = el('summary', 'inline', 'Настройки плеера')
-  summary.prepend(glyph(8))
-  inspector.className = 'fields'
-  options.append(summary)
-  const center = card(
-    line(title(p.name), small('ID ' + pid), options),
-    line(
-      small('Группы'),
-      ...members(pid).map((g) => badge(g.name)),
-      btn(
-        'Изменить',
-        () => {
-          options.open = true
-          inspector
-            .querySelector('.scroll')
-            ?.scrollIntoView({ block: 'nearest' })
-        },
-        'compact',
-      ),
-    ),
-    line(
-      text(
-        (p.mode === 'playlist' ? 'Плейлист' : 'Записи') +
-          ' · ' +
-          p.tracks.length,
-      ),
-      btn('+ Треки', () => filePicker(p)),
-    ),
-    tracks,
-    box(
-      'line volume',
-      flag('Mute', p.mute, (v) => mutate(() => (p.mute = v))),
-      level(p.gainDb, (v) => mutate(() => (p.gainDb = v))),
-    ),
-  )
-  center.querySelector('.line').after(inspector)
-  inspector.hidden = true
-  options.ontoggle = () => (inspector.hidden = !options.open)
+  const center = card()
   body.append(box('split editor', side, center))
+  unmountPlayer = mountPlayer(center, draft.doc, p, {
+    notifyChange,
+    refresh: render,
+    copy: () => newPlayer(p),
+    pick: () => filePicker(p),
+    label: (t) => trackLabel(p, t, draft.doc),
+    fileName: (t) => fileOf(t)?.name || 'Файл недоступен',
+    note,
+    icon: { pen: paths.pen, settings: pict[8] },
+    rename: (name) =>
+      (side.querySelector('.on strong').textContent =
+        name + (p.protected ? ' · 🔒' : '')),
+  })
   matrix(true)
 }
 function messageName() {
