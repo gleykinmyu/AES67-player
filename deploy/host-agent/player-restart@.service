@@ -1,0 +1,13 @@
+[Unit]
+Description=Restart selected player container %i
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/player-host-agent/restart %i
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+RestrictAddressFamilies=AF_UNIX
+TimeoutStartSec=40

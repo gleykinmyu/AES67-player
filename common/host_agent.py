@@ -1,163 +1,204 @@
-"""Read-only inventory and explicit, reversible NetworkManager operations."""
+"""Versioned local device API. The system owns all network rollback timers."""
 
-import ipaddress, subprocess, time, json, os, socket, struct, threading, shutil, re
+import ipaddress
+import json
+import os
+import secrets
+import shutil
+import socket
+import struct
+import subprocess
+import time
 from pathlib import Path
 
+from .network_manager import NetworkManager, TIMEOUT, plan
 
-def plan(profile, interfaces):
-    parent = profile["parent"]
-    if parent not in interfaces or not re.fullmatch("[A-Za-z0-9_-]{1,13}", parent):
-        raise ValueError
-    vid = profile.get("vid")
-    if vid is not None and (type(vid) != int or not 1 <= vid <= 4094):
-        raise ValueError
-    iface = parent if vid is None else f"{parent}.{vid}"
-    if len(iface) > 15:
-        raise ValueError
-    command = [
-        "nmcli",
-        "connection",
-        "add",
-        "type",
-        "ethernet" if vid is None else "vlan",
-        "ifname",
-        iface,
-        "con-name",
-        "audio-" + iface,
-    ]
-    if vid is not None:
-        command.extend(["dev", parent, "id", str(vid)])
-    command.extend(
-        [
-            "ipv4.never-default",
-            "yes",
-            "ipv6.method",
-            "disabled",
-            "connection.autoconnect",
-            "no",
-        ]
+VERSION = 1
+SOCKET = Path("/run/player-agent/host.sock")
+COMMANDS = {
+    "poweroff": ["poweroff"],
+    "reboot": ["reboot"],
+    **{
+        "restart-" + service: ["start", f"player-restart@{service}.service"]
+        for service in ("engine", "control", "aes67")
+    },
+}
+
+
+def execute(command):
+    return subprocess.run(
+        command, timeout=8, capture_output=True, text=True, check=True
+    ).stdout
+
+
+def read_number(path):
+    try:
+        return int(path.read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def usb_inventory(run):
+    disks = json.loads(
+        run(["lsblk", "--json", "--bytes", "-o", "NAME,TRAN,UUID,MOUNTPOINTS,SIZE"])
     )
-    if profile.get("address"):
-        command.extend(
-            [
-                "ipv4.method",
-                "manual",
-                "ipv4.addresses",
-                str(ipaddress.IPv4Interface(profile["address"])),
-            ]
-        )
-    else:
-        command.extend(["ipv4.method", "auto"])
-    return command
+    return [
+        {k: item[k] for k in ("name", "uuid", "mountpoints", "size")}
+        for disk in disks["blockdevices"]
+        if disk["tran"] == "usb"
+        for item in disk.get("children", [disk])
+    ]
+
+
+def peer(msg):
+    address = ipaddress.ip_address(msg["peer"])
+    port = msg["port"]
+    if type(port) != int or not 1 <= port <= 65535:
+        raise ValueError
+    return address, port
 
 
 class Agent:
-    def __init__(self, allow=(), run=None):
+    def __init__(self, allow=(), actions=(), run=execute, network=NetworkManager):
         self.allow = set(allow)
-        self.run = run or self.execute
+        self.actions = set(actions) & COMMANDS.keys()
+        self.run = run
+        self.network = network
         self.pending = None
-        self.lock = threading.RLock()
 
-    def execute(self, cmd):
-        return subprocess.run(
-            cmd, timeout=15, capture_output=True, text=True, check=True
-        ).stdout
-
-    def rollback(self):
-        with self.lock:
-            if self.pending:
-                checkpoint, timer = self.pending
-                self.run(["nmcli", "connection", "delete", "id", checkpoint])
-                timer.cancel()
-                self.pending = None
+    def status(self):
+        names = [name for _, name in socket.if_nameindex()]
+        temp = read_number(Path("/sys/class/thermal/thermal_zone0/temp"))
+        try:
+            usb = usb_inventory(self.run)
+        except (ValueError, KeyError, OSError, subprocess.SubprocessError):
+            usb = None
+        return {
+            "interfaces": names,
+            "audioInterfaces": sorted(self.allow.intersection(names)),
+            "actions": sorted(self.actions),
+            "free": shutil.disk_usage("/").free,
+            "temperatureC": temp / 1000 if temp is not None else None,
+            "usb": usb,
+            "pending": bool(self.pending),
+            "links": {
+                name: {
+                    "carrier": read_number(Path("/sys/class/net") / name / "carrier"),
+                    "speedMbps": read_number(Path("/sys/class/net") / name / "speed"),
+                }
+                for name in names
+            },
+        }
 
     def handle(self, msg):
-        with self.lock:
-            op = msg.get("op")
-            if op == "status":
-                return {
-                    "interfaces": [name for _, name in socket.if_nameindex()],
-                    "free": shutil.disk_usage("/").free,
-                    "pending": bool(self.pending),
-                }
+        if type(msg.get("version")) != int or msg["version"] != VERSION:
+            raise ValueError
+        op = msg["op"]
+        if self.pending:
+            nm, tx, profile, source, token = self.pending
+            if not nm.pending(tx):
+                self.pending = None
+        if op == "status":
+            return self.status()
+        if op == "action" and not self.pending and msg["action"] in self.actions:
+            self.run(["systemctl", "--no-block", *COMMANDS[msg["action"]]])
+            return {"accepted": True}
+        if op in ("plan", "stage"):
+            profile = plan(msg["profile"], self.allow)
             if op == "plan":
-                return {"command": plan(msg["profile"], self.allow)}
-            if op == "stage":
-                if self.pending or not self.allow:
-                    raise ValueError
-                conf = msg["profile"]
-                # Only new, isolated tagged interfaces can be activated by this agent.
-                if not conf.get("vid"):
-                    raise ValueError
-                cmd = plan(conf, self.allow)
-                name = cmd[cmd.index("con-name") + 1]
+                return {
+                    "command": [
+                        profile["iface"],
+                        profile["address"] or profile["method"],
+                        "без шлюза по умолчанию",
+                        "метрика",
+                        str(profile["metric"]),
+                    ],
+                    "profile": profile,
+                    "timeout": TIMEOUT,
+                }
+            source = peer(msg)
+            if self.pending or (
+                profile["address"]
+                and source[0] in ipaddress.ip_interface(profile["address"]).network
+            ):
+                raise ValueError
+            nm = self.network()
+            token = secrets.token_urlsafe(18)
+            tx = nm.start(profile)
+            self.pending = nm, tx, profile, source, token
+            return {
+                "pending": token,
+                "expiresIn": max(0, int(tx["deadline"] - time.monotonic())),
+            }
+        if self.pending and msg.get("name") == token:
+            if op == "rollback":
+                nm.rollback(tx)
+            elif op == "confirm":
+                address, port = peer(msg)
                 if (
-                    name
-                    in self.run(
-                        ["nmcli", "-t", "-f", "NAME", "connection", "show"]
-                    ).splitlines()
-                    or name[6:] in dict(socket.if_nameindex()).values()
+                    source[0] != address
+                    or source[1] == port
+                    or time.monotonic() >= tx["deadline"]
                 ):
                     raise ValueError
-                self.run(cmd)
-                timer = threading.Timer(60, self.rollback)
-                self.pending = name, timer
-                timer.start()
-                try:
-                    self.run(["nmcli", "connection", "up", "id", name])
-                except Exception:
-                    self.rollback()
-                    raise
-                return {"pending": name}
-            if op == "confirm" and self.pending and msg["name"] == self.pending[0]:
-                self.run(
-                    [
-                        "nmcli",
-                        "connection",
-                        "modify",
-                        "id",
-                        self.pending[0],
-                        "connection.autoconnect",
-                        "yes",
-                    ]
-                )
-                self.pending[1].cancel()
-                self.pending = None
-                return {"ok": True}
-            raise ValueError
+                nm.confirm(tx, profile)
+            else:
+                raise ValueError
+            self.pending = None
+            return {"ok": True}
+        raise ValueError
 
 
 def serve():
-    path = Path("/run/player-agent/host.sock")
-    path.parent.mkdir(mode=0o750, exist_ok=True)
+    import fcntl
+
     uid = int(os.environ["CONTROL_UID"])
     gid = int(os.environ["CONTROL_GID"])
-    agent = Agent(os.environ.get("AUDIO_INTERFACES", "").split())
-    path.unlink(missing_ok=True)
+    agent = Agent(
+        os.environ.get("AUDIO_INTERFACES", "").split(),
+        os.environ.get("HOST_ACTIONS", "").split(),
+    )
+    SOCKET.parent.mkdir(mode=0o750, exist_ok=True)
+    lock = (SOCKET.parent / "agent.lock").open("a")
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    if SOCKET.exists():
+        with socket.socket(socket.AF_UNIX) as probe:
+            probe.settimeout(1)
+            try:
+                probe.connect(str(SOCKET))
+            except ConnectionRefusedError:
+                SOCKET.unlink()
+            else:
+                raise RuntimeError("SOCKET_IN_USE")
+    os.chown(SOCKET.parent, 0, gid)
+    SOCKET.parent.chmod(0o750)
     with socket.socket(socket.AF_UNIX) as server:
-        server.bind(str(path))
-        os.chown(path.parent, 0, gid)
-        os.chown(path, 0, gid)
-        path.chmod(0o660)
-        server.listen()
+        server.bind(str(SOCKET))
+        os.chown(SOCKET, 0, gid)
+        SOCKET.chmod(0o660)
+        server.listen(16)
         while True:
             conn, _ = server.accept()
             with conn:
                 conn.settimeout(2)
                 try:
-                    if (
-                        struct.unpack(
-                            "3i",
-                            conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12),
-                        )[1]
-                        != uid
-                    ):
+                    credentials = conn.getsockopt(
+                        socket.SOL_SOCKET, socket.SO_PEERCRED, 12
+                    )
+                    if struct.unpack("3i", credentials)[1] != uid:
                         continue
-                    msg = json.loads(conn.makefile("rb").readline(4096))
-                    conn.sendall(json.dumps(agent.handle(msg)).encode() + b"\n")
+                    with conn.makefile("rb") as stream:
+                        line = stream.readline(4097)
+                    if len(line) > 4096 or not line.endswith(b"\n"):
+                        raise ValueError
+                    reply = agent.handle(json.loads(line))
+                    conn.sendall(
+                        json.dumps(dict(version=VERSION, **reply)).encode() + b"\n"
+                    )
                 except Exception:
                     try:
-                        conn.sendall(b'{"error":"HOST"}\n')
+                        conn.sendall(b'{"version":1,"error":"HOST"}\n')
                     except OSError:
                         pass
 

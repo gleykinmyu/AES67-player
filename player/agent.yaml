@@ -1,5 +1,9 @@
 services:
   control:
     volumes:
-      - /run/player-agent:/run/player-agent:ro
+      - type: bind
+        source: /run/player-agent
+        target: /run/player-agent
+        read_only: true
+        bind: {create_host_path: false}
       - /run/player-telemetry:/run/player-telemetry:ro

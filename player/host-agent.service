@@ -1,19 +1,33 @@
 [Unit]
-Description=AES67 Host Agent
+Description=Player Host Agent
 After=NetworkManager.service
+Wants=NetworkManager.service
+ConditionPathExists=/etc/aes67-player/agent.conf
+ConditionPathExists=!/etc/systemd/system/aes67-player-host-agent.service
 
 [Service]
 Type=simple
 EnvironmentFile=/etc/aes67-player/agent.conf
-ExecStart=/usr/bin/python3 -I /usr/local/lib/aes67-player/host_agent.py
+ExecStart=/usr/bin/python3 -IB -m player_host.host_agent
 RuntimeDirectory=player-agent
 RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=yes
+UMask=0007
+CapabilityBoundingSet=CAP_CHOWN
 ProtectSystem=strict
 ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
 PrivateTmp=yes
 NoNewPrivileges=yes
-RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+InaccessiblePaths=-/run/docker.sock
 Restart=on-failure
+RestartSec=2
 
 [Install]
 WantedBy=multi-user.target

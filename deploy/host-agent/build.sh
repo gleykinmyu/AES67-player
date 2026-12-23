@@ -1,0 +1,15 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/../.."
+output=${1:-state/player-host-agent.deb}
+mkdir -p "$(dirname "$output")"
+root=$(mktemp -d)
+trap 'rm -rf -- "$root"' EXIT
+install -dm0755 "$root/DEBIAN" "$root/usr/lib/python3/dist-packages/player_host" "$root/lib/systemd/system"
+install -m0644 deploy/host-agent/DEBIAN/control "$root/DEBIAN/"
+install -m0644 common/host_agent.py common/network_manager.py "$root/usr/lib/python3/dist-packages/player_host/"
+install -m0644 player/host-agent.service "$root/lib/systemd/system/player-agent.service"
+install -m0644 deploy/host-agent/player-restart@.service "$root/lib/systemd/system/"
+install -Dm0755 deploy/host-agent/restart.sh "$root/usr/lib/player-host-agent/restart"
+chmod 0755 "$root"
+dpkg-deb --root-owner-group --build "$root" "$output"
