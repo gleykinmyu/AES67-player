@@ -1,3 +1,5 @@
+import { overview as showOverview } from './Overview'
+import { diagnostics as showDiagnostics } from './Diagnostics'
 import { mountPlayer } from './PlayerCard'
 import { createPlayer, editGroup, editRoute, pickFiles } from './Editors'
 import { brokerDialog, brokerList } from './Brokers'
@@ -85,7 +87,13 @@ const $ = (q) => document.querySelector(q),
   body = $('#body'),
   dialog = $('dialog'),
   content = $('#content')
-let unmountMatrix, unmountRoute, unmountBrokers, unmountPlayer
+let unmountMatrix, unmountRoute, unmountBrokers, unmountPlayer, unmountPage
+function pageRoot() {
+  const root = box('pageView')
+  root.style.display = 'contents'
+  body.append(root)
+  return root
+}
 let page = pages[0],
   csrf,
   files = [],
@@ -327,6 +335,8 @@ function createApi() {
 }
 function logout() {
   cancelDraft()
+  unmountPage?.()
+  unmountPage = undefined
   unmountPlayer?.()
   unmountPlayer = undefined
   unmountBrokers?.()
@@ -573,6 +583,8 @@ function nav(name) {
 function render() {
   if (!draft.doc) return
   ui.current.value = page
+  unmountPage?.()
+  unmountPage = undefined
   unmountPlayer?.()
   unmountPlayer = undefined
   unmountBrokers?.()
@@ -662,264 +674,40 @@ function trackLabel(p, t, d) {
   )
 }
 function overview() {
-  const shown = filtered(draft.active),
-    ids = shown.map((p) => p.id)
-  const music = box('stack decks'),
-    speech = box('stack decks')
-  const count = small('')
-  count.id = 'playing'
-  const muteAll = btn('Выключить звук · ' + ids.length, () => {
-    const muted = ids.every((id) => state.players?.[id]?.mute)
-    return command(ids, 'mute', { value: !muted })
-  })
-  muteAll.id = 'silence'
-  const batch = el('details', 'batchMenu')
-  batch.append(
-    el('summary', '', 'Группа'),
-    line(
-      ...['Пуск', 'Пауза', 'Продолжить', 'Стоп'].map((name, i) =>
-        btn(
-          name,
-          () => command(ids, ['play', 'pause', 'resume', 'stop'][i]),
-          'compact',
-        ),
-      ),
-    ),
-  )
-  const group = box('line batch', count, batch, muteAll)
-  if (scope.length) {
-    const affected = draft.active.groups.filter(
-      (g) => !scope.includes(g.id) && g.players.some((id) => ids.includes(id)),
-    )
-    if (affected.length)
-      group.append(
-        el(
-          'small',
-          'warn',
-          'Общие плееры также изменятся в группах «' +
-            affected.map((g) => g.name).join('», «') +
-            '»',
-        ),
-      )
-  }
-  group.querySelectorAll('button').forEach((b) => (b.disabled = !ids.length))
+  const shown = filtered(draft.active)
   heading().insertBefore(scopeBar(draft.active), heading().lastChild)
-  body.append(group)
-  for (const p of shown) {
-    const msg = p.role === 'messages',
-      v = () => state.players?.[p.id]
-    const run = (op, val) => command(p.id, op, val)
-    const open = (t) => {
-      scope = []
-      intersection = false
-      if (!player(p.id)) return note('Плеера нет в черновике')
-      pid = p.id
-      if (msg && t) {
-        target = pid
-        mid = t.id
-        category = filter = assignmentFilter = ''
-        favorite = false
-        perPlayer = false
-        nav('Сообщения')
-      } else {
-        nav('Плееры')
-        if (t) body.querySelector('[data-edit-track="' + t.id + '"]')?.click()
-      }
+  function open(p, t) {
+    const msg = p.role === 'messages'
+    scope = []
+    intersection = false
+    if (!player(p.id)) return note('Плеера нет в черновике')
+    pid = p.id
+    if (msg && t) {
+      target = pid
+      mid = t.id
+      category = filter = assignmentFilter = ''
+      favorite = false
+      perPlayer = false
+      nav('Сообщения')
+    } else {
+      nav('Плееры')
+      if (t) body.querySelector('[data-edit-track="' + t.id + '"]')?.click()
     }
-    const channels = draft.active.routes
-      .filter((r) => r.player === p.id && !r.mute)
-      .map((r) => 'CH' + r.output)
-    const info = stack(
-      title(p.name),
-      small(
-        [
-          'ID ' + p.id,
-          channels.join(' · ') || 'Нет выходов',
-          members(p.id, draft.active)
-            .map((g) => g.name)
-            .join(' / '),
-        ]
-          .filter(Boolean)
-          .join('  ·  '),
-      ),
-    )
-    info.classList.add('grow')
-    const head = line(glyph(msg ? 'bell' : 'note', 'roleIcon'), info, small(''))
-    const stop = tool(
-      'stop',
-      'Стоп · ' + p.name,
-      () => run('stop'),
-      'round stop',
-    )
-    const primary = tool(
-      'play',
-      'Пуск · ' + p.name,
-      () =>
-        run(
-          v()?.status === 'playing'
-            ? 'pause'
-            : v()?.status === 'paused'
-              ? 'resume'
-              : 'play',
-        ),
-      'round mainPlay',
-    )
-    const seek = input(
-      0,
-      (val) => {
-        const a = v()
-        if (a?.track && a.duration > 0)
-          run('seek', {
-            track: a.track,
-            position: Math.min(
-              Math.floor(+val * 48000),
-              Math.ceil(a.duration * 48000) - 1,
-            ),
-          })
-      },
-      'range',
-    )
-    seek.className = 'seek'
-    seek.step = '.01'
-    seek.title = 'Позиция трека'
-    const pos = small(''),
-      dur = small(''),
-      timeline = box(
-        'line timeline',
-        pos,
-        seek,
-        dur,
-        tool('start', 'С начала', () => run('restart'), 'round'),
-        primary,
-      )
-    const status = head.lastChild
-    status.className = 'status'
-    if (msg) {
-      stop.append('Стоп')
-      stop.classList.add('compact')
-      head.append(stop)
-    } else timeline.append(stop)
-    const rows = box('tracks')
-    for (const t of p.tracks) {
-      const name = trackLabel(p, t, draft.active)
-      const row = box(
-        'row',
-        small('#' + t.id),
-        tool(
-          'play',
-          'Запустить ' + name,
-          () => run('play', { track: t.id }),
-          'round mini',
-        ),
-        text(name),
-        small(t.gainDb + ' дБ'),
-        tool('pen', 'Изменить ' + name, () => open(t)),
-      )
-      row.dataset.track = t.id
-      rows.append(row)
-    }
-    if (!p.tracks.length) rows.append(btn('Добавить записи', () => open()))
-    const list = el('details', 'playlist'),
-      summary = el('summary', 'line')
-    if (!msg) {
-      summary.append(small(''), text(''), glyph('down'), small(''))
-      list.append(summary, rows)
-    }
-    const details = el('details', 'extra')
-    details.append(
-      el('summary', '', 'Ещё'),
-      line(
-        btn('Случайно', () => run('reshuffle')),
-        btn('Настройки плеера', () => open()),
-        meter('p:' + p.id),
-      ),
-    )
-    if (msg) details.append(timeline)
-    const mute = tool(
-      'sound',
-      'Отключить звук',
-      () => run('mute', { value: !v()?.mute }),
-      'mute',
-    )
-    mute.dataset.mute = p.id
-    const volume = box(
-      'line volume',
-      mute,
-      level(v()?.gainDb ?? p.gainDb, (value) => run('gainDb', { value })),
-      details,
-    )
-    const a = card(
-      head,
-      msg
-        ? rows
-        : line(
-            list,
-            tool('pen', 'Изменить трек', () =>
-              open(p.tracks.find((t) => t.id === v()?.track) || p.tracks[0]),
-            ),
-          ),
-      !msg && timeline,
-      volume,
-    )
-    a.className = 'deck' + (msg ? ' speech' : '')
-    a.dataset.voice = p.id
-    a.refresh = (s, set) => {
-      const on = s?.status === 'playing',
-        paused = s?.status === 'paused'
-      set(status, msg && s?.status === 'stopped' ? '' : statusName(s?.status))
-      set(pos, clock(s?.position))
-      set(dur, clock(s?.duration))
-      seek.disabled = !s?.track || !s.duration
-      swap(
-        primary,
-        on ? 'pause' : 'play',
-        (on ? 'Пауза' : paused ? 'Продолжить' : 'Пуск') + ' · ' + p.name,
-      )
-      swap(
-        mute,
-        s?.mute ? 'mute' : 'sound',
-        s?.mute ? 'Включить звук' : 'Отключить звук',
-      )
-      if (!msg) {
-        const current = p.tracks.find((t) => t.id === s?.track) || p.tracks[0]
-        set(summary.firstChild, current ? '#' + current.id : '')
-        set(
-          summary.children[1],
-          current ? trackLabel(p, current, draft.active) : 'Нет записей',
-        )
-        set(summary.lastChild, current ? current.gainDb + ' дБ' : '')
-      }
-    }
-    ;(msg ? speech : music).append(a)
   }
-  if (!ids.length)
-    music.append(
-      card(
-        title('Нет плееров в выборке'),
-        btn('Настроить плееры', () => nav('Плееры')),
-      ),
-    )
-  const outputs = card(
-    line(title('Выходы'), small('Пик · дБFS')),
-    box(
-      'banks',
-      ...draft.active.outputs.map((o, i) =>
-        box(
-          'out',
-          el('small', '', 'CH' + (i + 1)),
-          meter('post:' + i),
-          small(''),
-        ),
-      ),
-    ),
-    line(
-      el('small', 'grow duckInfo'),
-      btn('Матрица →', () => nav('Матрица')),
-      btn('Аудио →', () => nav('Аудио')),
-    ),
-  )
-  music.append(outputs)
-  body.append(box('desk', music, speech))
+
+  unmountPage = showOverview(pageRoot(), draft.active, shown, scope, {
+    open,
+    paths,
+    go: nav,
+    note,
+    command,
+    level,
+    swap,
+    status: statusName,
+    time: clock,
+    state: (id) => state.players?.[id],
+    label: (p, t) => trackLabel(p, t, draft.active),
+  })
 }
 function nameField(obj, key = 'name') {
   const n = input(obj[key], (v) => {
@@ -2719,116 +2507,14 @@ async function brokers() {
     fetchList,
   )
 }
-async function diagnostics() {
-  const issues = box('stack'),
-    events = box('scroll'),
-    result = box('grid')
-  const units = ['Аудиодвижок', 'AES67', 'PTP'].map((n) => card(title(n)))
-  units.forEach((u, i) => u.firstChild.prepend(glyph(['equal', 6, 7][i])))
-  const grid = box('grid units', ...units)
-  const banner = card(title('Ожидание данных'))
-  const canvas = el('canvas', 'cycle')
-  canvas.width = 1200
-  canvas.height = 180
-  const chart = card(
-    line(
-      title('Аудиоцикл · мкс'),
-      el('span', 'good', 'Рендер'),
-      el('span', 'ice', 'Пробуждение'),
-      small('Последняя минута'),
-    ),
-    canvas,
+function diagnostics() {
+  unmountPage = showDiagnostics(
+    pageRoot(),
+    heading(),
+    [paths.equal, pict[6], pict[7]],
+    api,
+    note,
   )
-  banner.className = 'banner line'
-  body.append(banner)
-  for (const [k, t] of [
-    ['revision', 'Редакция'],
-    ['frame', 'Кадр'],
-    ['renderUs', 'Рендер, мкс'],
-    ['wakeUs', 'Пробуждение, мкс'],
-    ['xruns', 'XRUN'],
-    ['drops', 'Потери'],
-    ['ptp', 'PTP'],
-    ['rtp', 'Передача RTP'],
-    ['packetRate', 'Пакетов в секунду'],
-    ['rtpGaps', 'Разрывы нумерации RTP'],
-    ['rtpTimestamps', 'Отклонения шага RTP'],
-    ['gmChanges', 'Смены ведущих часов'],
-    ['jitter', 'Джиттер PTP'],
-    ['configSource', 'Конфигурация'],
-  ]) {
-    const val = title('—')
-    val.dataset.metric = k
-    const idx = ['ptp', 'gmChanges', 'jitter'].includes(k)
-      ? 2
-      : ['rtp', 'packetRate', 'rtpGaps', 'rtpTimestamps'].includes(k)
-        ? 1
-        : 0
-    units[idx].append(box('row', text(t), val))
-  }
-  body.append(
-    grid,
-    chart,
-    line(
-      btn(
-        'Проверить готовность',
-        async () => {
-          const r = await post('preflight'),
-            names = {
-              engine: 'Движок',
-              revision: 'Редакция',
-              ptp: 'PTP',
-              media: 'Медиа',
-              routes: 'Маршруты',
-              rtp: 'RTP',
-              receiver: 'Приёмник',
-            }
-          result.replaceChildren(
-            ...Object.entries(r.checks).map(([k, v]) =>
-              el(
-                'span',
-                v === null ? 'idle' : v ? 'good' : 'warn',
-                names[k] +
-                  ' · ' +
-                  (v === null ? 'Нет данных' : v ? 'Готово' : 'Проверить'),
-              ),
-            ),
-          )
-        },
-        'primary',
-      ),
-      link('Экспорт ZIP', '/api/v2/diagnostics/export'),
-    ),
-    result,
-    card(title('Неисправности'), issues),
-    card(title('Журнал'), events),
-  )
-  const actions = result.previousElementSibling
-  const pages = sectionTabs([
-    ['Монитор', [grid, chart, banner]],
-    ['Готовность', [actions, result]],
-    ['Журнал', [events.parentNode]],
-  ])
-  heading().append(pages)
-  banner.append(btn('Готовность →', () => pages.children[1].click()))
-  const d = await api('diagnostics')
-  if (!d.issues.length)
-    issues.append(text('Зарегистрированных неисправностей нет'))
-  for (const i of d.issues)
-    issues.append(
-      line(
-        el('strong', i.active ? 'warn' : 'good', i.code),
-        text(i.active ? 'Активна' : 'Устранена'),
-        small(i.last + ' · ' + i.count),
-        !i.ack &&
-          btn('Квитировать', async () => {
-            await post('diagnostics/' + encodeURIComponent(i.code) + '/ack')
-            render()
-          }),
-      ),
-    )
-  for (const [ts, code, s] of d.events.reverse())
-    events.append(box('row', small(ts), text(code), small(s)))
 }
 async function settings() {
   const storage = card(title('Хранилища')),

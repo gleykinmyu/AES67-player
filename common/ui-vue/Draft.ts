@@ -1,6 +1,12 @@
 import { shallowReactive } from 'vue'
 
 export type Named = { id: number; name: string }
+export type Message = Named & { category: string | null; favorite: boolean }
+export type FileItem = Media & {
+  name: string
+  size: number
+  analysis?: { frames: number }
+}
 export type Group = Named & { players: number[] }
 export type Role = 'music' | 'messages'
 export type Media = { file: string; storage: string }
@@ -41,7 +47,7 @@ export type Installation = {
   installationId: string
   players: Player[]
   groups: Group[]
-  messages: Named[]
+  messages: Message[]
   routes: Route[]
   outputs: { name: string }[]
 }
