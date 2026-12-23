@@ -2,6 +2,7 @@ from collections import deque
 import os, asyncio, time, hashlib, threading
 from common.diagnostics import Monitor
 from pathlib import Path
+from typing import Literal
 from contextlib import asynccontextmanager
 from fastapi import (
     FastAPI,
@@ -109,7 +110,13 @@ def create(v2=None):
     api = APIRouter(prefix="/api/v2" if v2 else "/api/v1")
 
     def admin(req: Request):
+        # Never elevate a scoped bearer request using an ambient admin cookie.
+        check(not req.headers.get("authorization"))
         return auth.session(req)
+
+    def host(op, **fields):
+        check(os.getenv("PLAYER_DEMO") != "1")
+        return agent(op, **fields)
 
     private = APIRouter(dependencies=[Depends(admin)])
     legacy = APIRouter() if v2 else private
@@ -389,6 +396,26 @@ def create(v2=None):
 
     if v2:
 
+        @private.post("/device/action")
+        def device_action(
+            action: Literal[
+                "restart-control",
+                "restart-engine",
+                "restart-aes67",
+                "reboot",
+                "poweroff",
+            ],
+            confirm: bool,
+            credentials: Credentials,
+        ):
+            check(confirm and auth.verify(credentials.password.get_secret_value()))
+            monitor.record("HOST_REQUEST", action)
+            return host("action", action=action)
+
+        @private.post("/network/rollback")
+        def rollback_network(name: str):
+            return host("rollback", name=name)
+
         @private.post("/auth/tokens")
         def issue_players(scope: PlayerScope):
             need(scope.players <= {p.id for p in service.doc.players})
@@ -541,7 +568,7 @@ def create(v2=None):
 
     @private.get("/device")
     def device():
-        return agent("status")
+        return host("status")
 
     @private.get("/storage")
     def storage():
@@ -565,16 +592,21 @@ def create(v2=None):
 
     @private.post("/network/plan")
     def plan(profile: dict):
-        return agent("plan", profile=profile)
+        return host("plan", profile=profile)
 
     @private.post("/network/stage")
-    def stage(profile: dict, credentials: Credentials):
+    def stage(
+        req: Request, response: Response, profile: dict, credentials: Credentials
+    ):
         check(auth.verify(credentials.password.get_secret_value()))
-        return agent("stage", profile=profile)
+        response.headers["Connection"] = "close"
+        return host(
+            "stage", profile=profile, peer=req.client.host, port=req.client.port
+        )
 
     @private.post("/network/confirm")
-    def confirm(name: str):
-        return agent("confirm", name=name)
+    def confirm(req: Request, name: str):
+        return host("confirm", name=name, peer=req.client.host, port=req.client.port)
 
     @private.get("/diagnostics")
     def diagnostics():

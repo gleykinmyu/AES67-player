@@ -1419,6 +1419,69 @@
         "summary": "Device"
       }
     },
+    "/api/v2/device/action": {
+      "post": {
+        "operationId": "device_action_api_v2_device_action_post",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "action",
+            "required": true,
+            "schema": {
+              "enum": [
+                "restart-control",
+                "restart-engine",
+                "restart-aes67",
+                "reboot",
+                "poweroff"
+              ],
+              "title": "Action",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "confirm",
+            "required": true,
+            "schema": {
+              "title": "Confirm",
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Credentials"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Device Action"
+      }
+    },
     "/api/v2/diagnostics": {
       "get": {
         "operationId": "diagnostics_api_v2_diagnostics_get",
@@ -2023,6 +2086,43 @@
           }
         },
         "summary": "Plan"
+      }
+    },
+    "/api/v2/network/rollback": {
+      "post": {
+        "operationId": "rollback_network_api_v2_network_rollback_post",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Rollback Network"
       }
     },
     "/api/v2/network/stage": {

@@ -131,3 +131,42 @@ def test_control(player, tmp_path, monkeypatch):
             "command", dict(action="mute", value=True, revision=3, players=[1])
         ).is_success
         assert post("stopAll").is_success
+
+
+def test_host_access_and_ambient_cookie(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+
+    password = secrets.token_hex(16)
+    monkeypatch.setenv("PLAYER_HOME", str(tmp_path))
+    monkeypatch.setenv("PLAYER_PASSWORD", password)
+    monkeypatch.setenv("PLAYER_TOKENS", "1")
+    mock = Mock(return_value={"ok": True})
+    monkeypatch.setattr("player.web.agent", mock)
+    origin = "https://localhost:8443"
+    app = create()
+    with TestClient(app, base_url=origin, headers={"origin": origin}) as c:
+        creds = dict(password=password)
+        login = c.post("/api/v2/auth/login", json=creds)
+        c.headers["X-CSRF"] = login.json()["csrf"]
+        url = "/api/v2/device/action?action=reboot&confirm=true"
+        bearer = {"authorization": "Bearer example"}
+        assert c.post("/api/v2/stopAll", headers=bearer).status_code == 403
+        assert c.post(url, headers=bearer, json=creds).status_code == 403
+        assert c.post(url, json={"password": "wrong"}).status_code == 403
+        assert c.post(url.replace("true", "false"), json=creds).status_code == 403
+        assert c.post(url.replace("reboot", "other"), json=creds).status_code == 422
+        mock.assert_not_called()
+        assert c.post(url, json=creds).is_success
+        mock.assert_called_once_with("action", action="reboot")
+        r = c.post("/api/v2/network/stage", json=dict(profile={}, credentials=creds))
+        assert r.headers["connection"] == "close"
+        mock.assert_called_with("stage", profile={}, peer="testclient", port=50000)
+        assert c.post("/api/v2/network/confirm?name=abc").is_success
+        mock.assert_called_with("confirm", name="abc", peer="testclient", port=50000)
+        assert c.post("/api/v2/network/rollback?name=abc").is_success
+        mock.assert_called_with("rollback", name="abc")
+        monkeypatch.setenv("PLAYER_DEMO", "1")
+        mock.reset_mock()
+        assert c.post(url, json=creds).status_code == 403
+        assert c.get("/api/v2/device").status_code == 403
+        mock.assert_not_called()
