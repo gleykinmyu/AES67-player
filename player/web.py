@@ -137,7 +137,11 @@ def create(v2=True):
         return JSONResponse(
             {
                 "code": e.code,
-                "detail": "Проверьте состояние, версию и параметры команды",
+                "detail": (
+                    "Недостаточно ресурсов для одновременного запуска всей группы"
+                    if e.code == "RESOURCES"
+                    else "Проверьте состояние, версию и параметры команды"
+                ),
             },
             status_code=e.status,
         )

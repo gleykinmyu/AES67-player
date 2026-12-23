@@ -289,7 +289,7 @@ class Control(Catalog):
                 except ValueError:
                     raise Error("TARGET", 422)
                 ensure(allowed is None or set(ids) <= allowed, "FORBIDDEN", 403)
-                ensure(1 <= len(ids) <= 16, "BATCH", 422)
+                ensure(1 <= len(ids) <= 64, "BATCH", 422)
                 for p in self.doc.players:
                     if p.id in ids:
                         if p.role == "messages" and order.track is not None:
@@ -304,7 +304,7 @@ class Control(Catalog):
                                 422,
                             )
                         ensure(
-                            p.tracks or action in ("stop", "pause", "resume"),
+                            p.tracks or action in ("stop", "pause", "resume", "mute", "gainDb"),
                             "UNAVAILABLE",
                             422,
                         )
