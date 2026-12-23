@@ -118,6 +118,7 @@ def test_action_list_and_version():
         "restart-aes67",
         "reboot",
         "poweroff",
+        "eject-usb",
     }
 
 

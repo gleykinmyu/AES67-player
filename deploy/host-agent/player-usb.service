@@ -1,0 +1,13 @@
+[Unit]
+Description=Mount selected player USB volume
+Requires=player-media-root.service
+After=player-media-root.service
+ConditionPathExists=/etc/aes67-player/usb.conf
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/aes67-player/usb.conf
+EnvironmentFile=/etc/aes67-player/agent.conf
+ExecStart=/usr/lib/player-host-agent/media attach
+ExecStop=/usr/lib/player-host-agent/media detach
+RemainAfterExit=yes

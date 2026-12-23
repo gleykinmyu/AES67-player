@@ -1,6 +1,7 @@
 #pragma once
 #include "runtime.hpp"
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -28,6 +29,24 @@ inline int timing(const J &j, const char *key, int fallback) {
   auto n = j.value(key, fallback);
   require(n >= 0 && n <= 60000);
   return n * 48;
+}
+inline bool usbVolumeReady() {
+#ifdef __linux__
+  auto uuid = std::getenv("PLAYER_USB_UUID");
+  struct stat mount{}, parent{}, marker{};
+  if (!uuid || !*uuid || lstat("usb", &parent) || !S_ISDIR(parent.st_mode) ||
+      lstat("usb/volume", &mount) || !S_ISDIR(mount.st_mode) ||
+      mount.st_dev == parent.st_dev || lstat("usb/device.json", &marker) ||
+      !S_ISREG(marker.st_mode) || marker.st_size > 256)
+    return false;
+  std::ifstream input("usb/device.json");
+  auto data = J::parse(input, nullptr, false);
+  return data.is_object() && data.contains("uuid") && data["uuid"] == uuid &&
+         data.contains("dev") && data["dev"].is_number_unsigned() &&
+         data["dev"] == mount.st_dev;
+#else
+  return false;
+#endif
 }
 inline std::unique_ptr<Program>
 prepare(const J &j, const Program *existing = nullptr, bool partial = false) {
@@ -96,14 +115,18 @@ prepare(const J &j, const Program *existing = nullptr, bool partial = false) {
               mode == "equal");
       auto storage = a.value("storage", "media");
       require(storage == "media" || storage == "ram" || storage == "usb");
-      auto path = storage + "/" + file;
+      auto late = std::getenv("PLAYER_USB_LATE");
+      bool removable = storage == "usb" && late && std::string(late) == "1";
+      auto path = storage + (removable ? "/volume/" : "/") + file;
       require(a.at("id").is_number_integer() && a.at("id") > 0 &&
               a.at("id") <= 65535);
       int id = a.at("id");
       require(id > 0 && id <= 65535 && seen.insert(id).second);
       auto available = remaining;
       try {
-        if (!same)
+        if (removable && (!same || a.value("stream", false)))
+          require(usbVolumeReady(), "UNAVAILABLE");
+        if (!same || (removable && a.value("stream", false)))
           require(!fs::is_symlink(storage) && !fs::is_symlink(path) &&
                       fs::is_regular_file(path),
                   "UNAVAILABLE");

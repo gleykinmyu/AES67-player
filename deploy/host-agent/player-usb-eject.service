@@ -1,0 +1,8 @@
+[Unit]
+Description=Safely eject the configured player USB volume
+After=player-usb.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/player-host-agent/media detach
+ExecStartPost=/usr/bin/systemctl --no-block stop player-usb.service

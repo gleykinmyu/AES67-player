@@ -1,0 +1,12 @@
+[Unit]
+Description=Shared media mount for player containers
+Before=docker.service
+ConditionPathExists=/etc/aes67-player/usb.conf
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/player-host-agent/media root
+RemainAfterExit=yes
+
+[Install]
+WantedBy=docker.service

@@ -18,6 +18,7 @@ SOCKET = Path("/run/player-agent/host.sock")
 COMMANDS = {
     "poweroff": ["poweroff"],
     "reboot": ["reboot"],
+    "eject-usb": ["start", "player-usb-eject.service"],
     **{
         "restart-" + service: ["start", f"player-restart@{service}.service"]
         for service in ("engine", "control", "aes67")
@@ -76,7 +77,12 @@ class Agent:
         return {
             "interfaces": names,
             "audioInterfaces": sorted(self.allow.intersection(names)),
-            "actions": sorted(self.actions),
+            "actions": sorted(
+                action
+                for action in self.actions
+                if action != "eject-usb"
+                or Path("/run/player-media/device.json").is_file()
+            ),
             "free": shutil.disk_usage("/").free,
             "temperatureC": temp / 1000 if temp is not None else None,
             "usb": usb,
@@ -101,6 +107,14 @@ class Agent:
         if op == "status":
             return self.status()
         if op == "action" and not self.pending and msg["action"] in self.actions:
+            if msg["action"] == "eject-usb":
+                marker = Path("/run/player-media/device.json")
+                if not marker.is_file():
+                    raise ValueError
+                self.run(["systemctl", *COMMANDS[msg["action"]]])
+                if marker.exists():
+                    raise ValueError
+                return {"accepted": True}
             self.run(["systemctl", "--no-block", *COMMANDS[msg["action"]]])
             return {"accepted": True}
         if op in ("plan", "stage"):

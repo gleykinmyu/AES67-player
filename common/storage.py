@@ -24,6 +24,22 @@ def volume(root, storage):
     path = root / storage
     if storage == "media":
         path.mkdir(exist_ok=True)
+    elif storage == "usb" and os.getenv("PLAYER_USB_LATE") == "1":
+        need(not path.is_symlink())
+        marker = path / "device.json"
+        need(not marker.is_symlink())
+        try:
+            device = json.loads(marker.read_text(encoding="ascii"))
+            path = path / "volume"
+            expected = os.getenv("PLAYER_USB_UUID", "")
+            need(
+                re.fullmatch("[a-fA-F0-9-]+", expected)
+                and device["uuid"] == expected
+                and path.is_mount()
+                and device["dev"] == path.stat().st_dev
+            )
+        except (OSError, KeyError, ValueError, TypeError):
+            need(False)
     else:
         need(path.is_mount())
         if storage == "usb":
@@ -160,7 +176,7 @@ class Library:
         need(mode in ("mix", "equal", "left", "right"))
         path = location(self.root, key, storage)
         job = uuid.uuid4().hex
-        self.jobs[job] = {"status": "queued", "file": key}
+        self.jobs[job] = {"status": "queued", "file": key, "storage": storage}
 
         def run():
             try:

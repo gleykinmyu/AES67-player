@@ -1,9 +1,48 @@
 import pytest
+import json
 from pathlib import Path
 from fastapi import HTTPException
 from common.storage import Library, volume
 from player.model import Document
 from player.service import Service
+
+
+def test_late_usb_checks_uuid_mount_and_identity(tmp_path, monkeypatch):
+    monkeypatch.setenv("PLAYER_USB_LATE", "1")
+    monkeypatch.setenv("PLAYER_USB_UUID", "AABB")
+    parent = tmp_path / "usb"
+    target = parent / "volume"
+    marker = parent / "device.json"
+    target.mkdir(parents=True)
+    dev = target.stat().st_dev
+    with pytest.raises(HTTPException):
+        volume(tmp_path, "usb")
+    marker.write_text(json.dumps(dict(uuid="AABB", dev=dev)))
+    with pytest.raises(HTTPException):
+        volume(tmp_path, "usb")
+    monkeypatch.setattr(Path, "is_mount", lambda self: self == target)
+    assert volume(tmp_path, "usb") == target
+    for data in [dict(uuid="AAAC", dev=dev), dict(uuid="AABB", dev=dev + 1), None]:
+        marker.write_text(json.dumps(data))
+        with pytest.raises(HTTPException):
+            volume(tmp_path, "usb")
+
+
+def test_no_fallback_to_empty_usb_directory(tmp_path, monkeypatch):
+    import io
+    from types import SimpleNamespace
+
+    monkeypatch.setenv("PLAYER_USB_LATE", "1")
+    monkeypatch.setenv("PLAYER_USB_UUID", "AABB")
+    target = tmp_path / "usb" / "volume"
+    target.mkdir(parents=True)
+    lib = Library(SimpleNamespace(home=tmp_path))
+    try:
+        with pytest.raises(HTTPException):
+            lib.upload("song.wav", io.BytesIO(b"data"), "usb")
+        assert not list(target.iterdir())
+    finally:
+        lib.workers.shutdown()
 
 
 def test_transfer(player, tmp_path, monkeypatch):

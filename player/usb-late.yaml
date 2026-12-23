@@ -1,0 +1,18 @@
+x-usb: &usb
+  PLAYER_USB_UUID: ${PLAYER_USB_UUID:?volume UUID}
+  PLAYER_USB_LATE: "1"
+x-bind: &media
+  type: bind
+  source: /run/player-media
+  target: /data/usb
+  bind: {create_host_path: false, propagation: rslave}
+services:
+  engine:
+    environment: *usb
+    volumes:
+      - <<: *media
+        read_only: true
+  control:
+    environment: *usb
+    volumes:
+      - *media

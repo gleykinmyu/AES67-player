@@ -1,10 +1,10 @@
 Package: player-host-agent
 Architecture: all
-Version: 2.0.0~dev1
+Version: 2.0.0~dev2
 Section: admin
 Priority: optional
 Maintainer: AES67 Player developers <maintainers@example.invalid>
-Depends: python3 (>= 3.10), python3-dbus, network-manager (>= 1.30), util-linux, systemd
+Depends: python3 (>= 3.10), python3-dbus, network-manager (>= 1.30), util-linux, systemd, udev, psmisc
 Description: Local host service for the player
  Provides a versioned Unix domain socket for host status and controlled
  NetworkManager transactions.
