@@ -11,6 +11,21 @@
 #endif
 namespace audio {
 using Clock = std::chrono::steady_clock;
+// Re-anchor after every transfer. The position already includes the entire
+// rendered block, including its unwritten suffix. Count only additional time
+// uncovered by the previous queue or the accepted part of the current block.
+struct OutputClock {
+  Clock::time_point previous;
+  int queued = 0;
+  uint64_t advance(Clock::time_point now, int depth, int rendered, bool failed) {
+    using Frames = std::chrono::duration<int64_t, std::ratio<1, 48000>>;
+    auto elapsed = std::chrono::duration_cast<Frames>(now - previous).count();
+    auto gap = elapsed - queued + depth - rendered;
+    previous = now;
+    queued = depth;
+    return failed && gap > 0 ? gap : 0;
+  }
+};
 struct Packet {
   uint8_t bytes[Max * 24];
 };
@@ -143,6 +158,14 @@ public:
           std::this_thread::sleep_for(std::chrono::milliseconds(1));
       }
     });
+  }
+  int queuedFrames() const {
+#ifdef __linux__
+    snd_pcm_sframes_t delay;
+    if (device && snd_pcm_delay(device, &delay) == 0)
+      return std::clamp<snd_pcm_sframes_t>(delay, 0, 1920);
+#endif
+    return 0;
   }
   bool send(const uint8_t *data, bool silence = false) {
 #ifdef __linux__

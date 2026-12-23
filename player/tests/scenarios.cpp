@@ -1,7 +1,51 @@
 #include "runtime.hpp"
+#include "sink.hpp"
 #include <cassert>
 #include <iostream>
 using namespace player;
+static void localDrift() {
+  using namespace std::chrono;
+  for (int seconds : {60, 86400})
+    for (int ppm : {-50, -10, 0, 10, 50}) {
+      auto rt = std::make_unique<Runtime>();
+      Program p;
+      auto music = std::make_shared<Source>();
+      music->samples.resize(4800);
+      music->samples[2880] = .25f;
+      Block block;
+      block.tracks.push_back({1, music, 4800});
+      block.loop = true;
+      block.in = 0;
+      p.blocks.push_back(block);
+      block.speech = true;
+      p.blocks.push_back(block);
+      p.links.push_back({0, 0});
+      p.outputs[0].bypass = true;
+      rt->configure(&p);
+      const uint64_t initial = uint64_t(seconds) * 48000;
+      rt->state.frame = initial;
+      audio::OutputClock clock{};
+      // Advance directly to the last good transfer, with 40 ms queued.
+      auto good = audio::Clock::time_point{} +
+                  microseconds(int64_t(seconds) * (1000000 + ppm));
+      assert(!clock.advance(good, 1920, 240, false));
+      assert(rt->commands.push({initial, 0, 1, Command{0, Play}}));
+      assert(rt->commands.push({initial, 0, 2, Command{1, Play}}));
+      rt->render(240);
+      // 96 accepted, 144 lost. During 100 ms the old queue drains too.
+      auto gap = clock.advance(good + 100ms, 0, 240, true);
+      assert(gap == 4800 - 1920 - 96 - 144);
+      rt->discontinuity(gap);
+      assert(rt->state.frame == initial + 2880);
+      assert(rt->state.voices[0].pos == 2880 && !rt->state.voices[1].playing);
+      rt->render(241);
+      assert(rt->engine.outputs[0].wet[240] == .25f);
+      assert(!clock.advance(good + 105ms, 0, 240, true));
+      assert(!clock.advance(good + 110ms, 240, 240, false));
+      // Recovery accepted the 144-frame suffix after a second stall.
+      assert(clock.advance(good + 210ms, 144, 240, true) == 4800 - 240 - 96);
+    }
+}
 static void groupCommands() {
   auto rt = std::make_unique<Runtime>();
   auto source = std::make_shared<Source>();
@@ -63,6 +107,7 @@ static void groupCommands() {
   }
 }
 int main() {
+  localDrift();
   groupCommands();
   auto source = std::make_shared<Source>();
   source->samples.resize(4800, .125f);

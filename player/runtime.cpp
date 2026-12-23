@@ -766,6 +766,7 @@ int main(int argc, char **argv) {
       c->renderCpu = placeRenderer(renderCpu);
       c->renderNice = renderPriority();
       auto tick = Clock::now();
+      OutputClock outputClock{tick};
       auto previous = tick - 5ms;
       for (;;) {
         auto start = Clock::now();
@@ -794,7 +795,9 @@ int main(int argc, char **argv) {
           tick = Clock::now();
         }
 #endif
+        auto depth = sink.queuedFrames();
         auto done = Clock::now();
+        auto skipped = outputClock.advance(done, depth, sink.frames, !ok);
         auto micros = [](auto duration) -> uint64_t {
           return std::abs(std::chrono::duration_cast<std::chrono::microseconds>(duration).count());
         };
@@ -804,14 +807,9 @@ int main(int argc, char **argv) {
           ++c->missedPeriods;
         previous = start;
         if (!ok) {
-          auto now = Clock::now();
-          auto lag =
-              std::chrono::duration_cast<std::chrono::microseconds>(now - tick)
-                  .count();
-          auto skipped = std::max<int64_t>(0, lag) * 48 / 1000;
           sink.skippedFrames += skipped;
           c->rt.discontinuity(skipped);
-          tick = now;
+          tick = done;
         }
         c->healthy = ok;
         tick += 5ms;
