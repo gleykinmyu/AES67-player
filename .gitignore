@@ -21,3 +21,5 @@ __pycache__/
 *.tar.gz
 *.bundle
 /release/
+/common/ui-vue/node_modules/
+/common/ui2/panel.js

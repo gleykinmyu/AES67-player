@@ -1,3 +1,7 @@
+import { actions, hostDialog } from './Host'
+import { mountShell } from './Shell'
+import { mountMatrix } from './Routing'
+import { createConnection } from './socket'
 import { buildMixer } from './mixer.js?v=console2'
 const pict = [
   'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
@@ -58,14 +62,6 @@ function tool(k, t, fn, cls = '') {
 function heading() {
   return body.firstElementChild
 }
-const $ = (q) => document.querySelector(q),
-  body = $('#body'),
-  dialog = $('dialog'),
-  content = $('#content')
-paths.folder = 'M3 10V5h7l3 3h8v3M2 12h20l-3 8H4Z'
-paths.save = 'M3 3h14l4 4v14H3zM7 3v6h9V3M7 21v-8h10v8'
-$('#open').prepend(glyph('folder'))
-$('#export').prepend(glyph('save'))
 const pages = [
   'Обзор',
   'Плееры',
@@ -77,6 +73,15 @@ const pages = [
   'Диагностика',
   'Настройки',
 ]
+const ui = mountShell(
+  pages.map((name, i) => ({ name, path: pict[i] })),
+  nav,
+)
+const $ = (q) => document.querySelector(q),
+  body = $('#body'),
+  dialog = $('dialog'),
+  content = $('#content')
+let unmountMatrix
 let page = pages[0],
   active,
   doc,
@@ -103,7 +108,8 @@ const audio = new Audio()
 let preview = 0,
   target = 0
 const errors = {
-  REVISION_CONFLICT: 'Редакция изменилась. Локальные правки сохранены в этой вкладке.',
+  REVISION_CONFLICT:
+    'Редакция изменилась. Локальные правки сохранены в этой вкладке.',
   CONFLICT: 'Редакция изменилась. Загрузите данные заново.',
   STALE: 'Состояние изменилось. Повторите просмотр.',
   PROTECTED: 'Плеер защищён',
@@ -115,6 +121,8 @@ const errors = {
   TRANSPORT: 'Нет готовности транспорта',
   RESERVED_ID: 'Номер уже зарезервирован',
   INSTALLATION: 'Шоу от другой установки',
+  IDENTITY_CONFLICT: 'Копия относится к другой установке',
+  MISSING_MEDIA: 'Файл из резервной копии не найден',
   ANALYSIS_REQUIRED: 'Дождитесь анализа файла',
   ROUTES: 'Проверьте маршруты и источники дакинга',
   EXPIRED: 'Предпросмотр устарел',
@@ -248,20 +256,16 @@ const members = (id, d = doc) => d.groups.filter((g) => g.players.includes(id))
 const dirty = () => JSON.stringify(doc) !== JSON.stringify(saved)
 const changed = () => JSON.stringify(doc) !== JSON.stringify(active)
 function notifyChange() {
-  $('#revision').textContent =
-    'В работе № ' +
-    rev +
-    '   /   Черновик ' +
-    version +
-    ' · ' +
-    (dirty() ? 'Не сохранено' : changed() ? 'Ожидает применения' : 'Применён') +
-    (state.revision > rev ? '   ·   Есть новая редакция' : '')
-  $('#changes').hidden = !dirty() && !changed() && !(state.revision > rev)
+  Object.assign(ui.changes, {
+    revision: rev,
+    version,
+    dirty: dirty(),
+    changed: changed(),
+    pending,
+  })
   const refresh = body.querySelector('.refresh')
   if (refresh) refresh.disabled = pending
-  $('#apply').disabled = pending || !changed()
-  $('#save').disabled = pending || !dirty()
-  $('#discard').disabled = pending || !dirty()
+  scheduleDraft()
 }
 function note(t) {
   const a = $('#toast')
@@ -277,7 +281,10 @@ function modal(t, ...xs) {
   if (!dialog.open) dialog.showModal()
 }
 $('#close').onclick = () => dialog.close()
+let unmountHost
 dialog.onclose = () => {
+  unmountHost?.()
+  unmountHost = undefined
   document.body.append($('#toast'))
   content.replaceChildren()
 }
@@ -300,10 +307,17 @@ function createApi() {
       body: data,
       cache: 'no-store',
     })
-    const value = await response.json()
+    const value = await response.json().catch(() => {
+      throw Error('Неверный ответ сервера · HTTP ' + response.status)
+    })
     if (!response.ok) {
       if (response.status === 401) logout()
-      throw Error(errors[value.code] || value.detail || 'Ошибка запроса')
+      throw Error(
+        errors[value.code] ||
+          (typeof value.detail === 'string'
+            ? value.detail
+            : 'Проверьте параметры · HTTP ' + response.status),
+      )
     }
     return value
   }
@@ -316,6 +330,10 @@ function createApi() {
   return { api, post, command }
 }
 function logout() {
+  cancelDraft()
+  unmountMatrix?.()
+  unmountMatrix = undefined
+  ui.snapshot.value = {}
   liveOutput = perPlayer = false
   clearPreview()
   csrf = null
@@ -342,45 +360,10 @@ $('#panic').onclick = async () => {
   await post('stopAll')
   note('Команда остановки отправлена всем плеерам')
 }
-const { listen, disconnect } = createConnection()
-function createConnection() {
-  let ws, retry, expiry
-  function disconnect() {
-    clearTimeout(retry)
-    clearTimeout(expiry)
-    ws?.close()
-    ws = null
-  }
-  function listen() {
-    const socket = (ws = new WebSocket('wss://' + location.host + '/ws/v2'))
-    socket.onopen = () =>
-      socket.send(
-        JSON.stringify({
-          action: 'subscribe',
-          channels: ['meters', 'health', 'player'],
-        }),
-      )
-    socket.onmessage = (e) => {
-      if (ws !== socket) return
-      state = JSON.parse(e.data)
-      clearTimeout(expiry)
-      expiry = setTimeout(() => {
-        state = { error: 'STALE' }
-        meters()
-      }, 3000)
-      meters()
-    }
-    socket.onclose = (e) => {
-      if (ws !== socket) return
-      clearTimeout(expiry)
-      state = { error: 'WSS' }
-      meters()
-      if (e.code === 4401 || e.code === 4403) return logout()
-      retry = setTimeout(listen, 1500)
-    }
-  }
-  return { listen, disconnect }
-}
+const { listen, disconnect } = createConnection((snapshot) => {
+  state = snapshot
+  meters()
+}, logout)
 const statusName = (s) =>
   ({
     playing: 'Играет',
@@ -459,48 +442,11 @@ function metricLabel(key, value) {
 }
 function meters() {
   plot(state)
-  const s = state,
-    local = s.ptp === 'disabled',
-    ok = !!s.engine
+  ui.snapshot.value = state
+  const s = state
   const set = (a, t) => {
     if (a && a.textContent !== t) a.textContent = t
   }
-  function lamp(id, t, c) {
-    const a = $('#' + id)
-    set(a, t)
-    if (a.className !== c) a.className = c
-  }
-  lamp(
-    'engine',
-    !ok
-      ? s.error === 'STALE'
-        ? 'Данные устарели'
-        : 'Нет связи'
-      : s.degraded || s.xruns || s.drops
-        ? 'Движок · проверить'
-        : 'Движок',
-    !ok ? 'bad' : s.degraded || s.xruns || s.drops ? 'warn' : 'good',
-  )
-  lamp(
-    'rtp',
-    local
-      ? 'AES67 выкл.'
-      : s.rtp === true
-        ? 'AES67 · RTP'
-        : s.rtp === false
-          ? 'AES67 · сбой'
-          : 'AES67 · нет данных',
-    s.rtp === true ? 'good' : s.rtp === false ? 'bad' : 'idle',
-  )
-  lamp(
-    'ptp',
-    local
-      ? 'PTP выкл.'
-      : s.ptp === 'locked'
-        ? 'PTP · синхр.'
-        : 'PTP · нет синхр.',
-    local ? 'idle' : s.ptp === 'locked' ? 'good' : 'warn',
-  )
   for (const a of document.querySelectorAll('[data-voice]')) {
     const v = s.players?.[a.dataset.voice]
     syncGain(a, v)
@@ -572,16 +518,29 @@ function meters() {
   for (const a of document.querySelectorAll('[data-mute]'))
     a.classList.toggle('warn', !!s.players?.[a.dataset.mute]?.mute)
   if ($('#transport')) updateTransport()
-  if (s.revision > rev) $('#changes').hidden = false
-  if (s.revision > rev)
-    set(
-      $('#revision'),
-      'Доступна редакция № ' + s.revision + ' · обновите данные',
-    )
 }
-const { adopt, reload, edit, mutate, idFor } = createDraftEditor()
+const { adopt, reload, edit, mutate, idFor, scheduleDraft, cancelDraft } =
+  createDraftEditor()
 function createDraftEditor() {
+  let timer, lastAttempt
+  function cancelDraft() {
+    clearTimeout(timer)
+    lastAttempt = undefined
+  }
+  function scheduleDraft() {
+    clearTimeout(timer)
+    if (!csrf || pending || !dirty()) return
+    const data = JSON.stringify(doc)
+    if (data === lastAttempt) return
+    timer = setTimeout(() => {
+      if (pending || !csrf || !dirty()) return
+      if (dialog.open || body.querySelector('.inlineRoute .fields'))
+        return scheduleDraft()
+      persist(false, true).catch((e) => note(e.message))
+    }, 2500)
+  }
   function adopt(d) {
+    cancelDraft()
     saved = structuredClone(d.document)
     doc = d.document
     version = d.version
@@ -590,11 +549,14 @@ function createDraftEditor() {
     nextSaved = structuredClone(next)
   }
   async function reload() {
+    const session = csrf
+    cancelDraft()
     const [d, a, f] = await Promise.all([
       api('draft'),
       api('installation'),
       api('files'),
     ])
+    if (!csrf || csrf !== session) return
     adopt(d)
     active = a
     files = f
@@ -602,16 +564,24 @@ function createDraftEditor() {
     $('#identity').textContent = a.installationId
     render()
   }
-  async function persist(apply) {
+  async function persist(apply, auto = false) {
     if (pending) return
     pending = true
     notifyChange()
     const submitted = JSON.stringify(doc)
+    lastAttempt = submitted
+    const session = csrf
     function acknowledge(response) {
+      if (!csrf || session !== csrf) throw Error('Сеанс завершён')
       const later = JSON.stringify(doc) !== submitted
       const local = doc
       const ids = next
       adopt(response)
+      if (auto) {
+        // Keep references held by open controls. The server may add defaults.
+        saved = JSON.parse(submitted)
+        doc = local
+      }
       if (later) {
         doc = local
         next = ids
@@ -620,21 +590,36 @@ function createDraftEditor() {
     try {
       if (dirty())
         acknowledge(
-          await api('draft?revision=' + rev + '&version=' + version, 'PUT', doc),
+          await api(
+            'draft?revision=' + rev + '&version=' + version,
+            'PUT',
+            doc,
+          ),
         )
       if (apply) {
         acknowledge(await post('apply?revision=' + rev + '&version=' + version))
         active = structuredClone(saved)
       }
-      note(apply ? 'Редакция применена' : 'Черновик сохранён')
+      if (!auto) note(apply ? 'Редакция применена' : 'Черновик сохранён')
     } finally {
       pending = false
-      render()
+      if (csrf && session === csrf) {
+        if (auto) notifyChange()
+        else render()
+      }
     }
   }
   $('#save').onclick = () => persist(false)
   $('#apply').onclick = () => persist(true)
+  $('#restore').onclick = () => {
+    if (pending || !confirm('Вернуть черновик к активной редакции?')) return
+    doc = structuredClone(active)
+    next = structuredClone(nextSaved)
+    render()
+    return persist(false)
+  }
   $('#discard').onclick = () => {
+    cancelDraft()
     doc = structuredClone(saved)
     next = structuredClone(nextSaved)
     render()
@@ -654,7 +639,7 @@ function createDraftEditor() {
     next[kind] = id < 65535 ? id + 1 : null
     return id
   }
-  return { adopt, reload, edit, mutate, idFor }
+  return { adopt, reload, edit, mutate, idFor, scheduleDraft, cancelDraft }
 }
 function nav(name) {
   body.querySelectorAll('audio').forEach((a) => a.pause())
@@ -668,18 +653,11 @@ function nav(name) {
   render()
   window.scrollTo(0, 0)
 }
-for (const id of ['engine', 'rtp', 'ptp'])
-  $('#' + id).onclick = () => nav('Диагностика')
 function render() {
   if (!doc) return
-  $('nav').replaceChildren(
-    ...pages.map((t) => {
-      const b = btn(t, () => nav(t))
-      b.prepend(glyph(pages.indexOf(t)))
-      if (t === page) b.setAttribute('aria-current', 'page')
-      return b
-    }),
-  )
+  ui.current.value = page
+  unmountMatrix?.()
+  unmountMatrix = undefined
   body.querySelectorAll('audio').forEach((a) => a.pause())
   body.replaceChildren(
     line(
@@ -786,6 +764,21 @@ function overview() {
     ),
   )
   const group = box('line batch', count, batch, muteAll)
+  if (scope.length) {
+    const affected = active.groups.filter(
+      (g) => !scope.includes(g.id) && g.players.some((id) => ids.includes(id)),
+    )
+    if (affected.length)
+      group.append(
+        el(
+          'small',
+          'warn',
+          'Общие плееры также изменятся в группах «' +
+            affected.map((g) => g.name).join('», «') +
+            '»',
+        ),
+      )
+  }
   group.querySelectorAll('button').forEach((b) => (b.disabled = !ids.length))
   heading().insertBefore(scopeBar(active), heading().lastChild)
   body.append(group)
@@ -1339,6 +1332,23 @@ function players() {
       editor.hidden = !editor.hidden
     })
     toggle.dataset.editTrack = t.id
+    row.draggable = true
+    row.dataset.trackId = t.id
+    row.ondragstart = (e) => {
+      e.dataTransfer.effectAllowed = 'move'
+      e.dataTransfer.setData('application/x-player-track', String(t.id))
+    }
+    row.ondragover = (e) => {
+      if (e.dataTransfer.types.includes('application/x-player-track'))
+        e.preventDefault()
+    }
+    row.ondrop = (e) => {
+      e.preventDefault()
+      const id = Number(e.dataTransfer.getData('application/x-player-track'))
+      const from = p.tracks.findIndex((track) => track.id === id)
+      if (from >= 0 && from !== i)
+        edit(() => p.tracks.splice(i, 0, ...p.tracks.splice(from, 1)))
+    }
     row.append(toggle)
     const editor = stack(
       level(t.gainDb, (v) => {
@@ -1464,9 +1474,11 @@ function createAudition() {
         if (!res.ok || !wave.isConnected) return
         const bytes = await res.arrayBuffer()
         if (!wave.isConnected) return
-        const buffer = await new OfflineAudioContext(1, 1, 8000).decodeAudioData(
-          bytes,
-        )
+        const buffer = await new OfflineAudioContext(
+          1,
+          1,
+          8000,
+        ).decodeAudioData(bytes)
         if (!wave.isConnected) return
         const data = buffer.getChannelData(0)
         samples = Array.from({ length: 180 }, (_, i) => {
@@ -1479,7 +1491,8 @@ function createAudition() {
             peak = Math.max(peak, Math.abs(data[j]))
           return 21 * peak
         })
-        if (waveCache.size >= 16) waveCache.delete(waveCache.keys().next().value)
+        if (waveCache.size >= 16)
+          waveCache.delete(waveCache.keys().next().value)
         waveCache.set(file.file, samples)
         wave.hidden = false
         progress.hidden = true
@@ -1760,7 +1773,9 @@ function messages() {
     preview = mid
     await audio.play()
   }
-  const stopPlayer = tool('stop', 'Остановить плеер', () => command(target, 'stop'))
+  const stopPlayer = tool('stop', 'Остановить плеер', () =>
+    command(target, 'stop'),
+  )
   const center = card(
     line(badge('#' + m.id), title(m.name)),
     transport,
@@ -1817,13 +1832,12 @@ function messages() {
   const controls = center.children[2]
   controls.append(bar, small(perPlayer ? 'В эфире' : 'Только в браузере'))
   if (perPlayer)
-    controls
-      .querySelectorAll('button')
-      .forEach((b) => {
-        b.disabled = b === stopPlayer
+    controls.querySelectorAll('button').forEach((b) => {
+      b.disabled =
+        b === stopPlayer
           ? !active.players.some((p) => p.id === target)
           : !current || changed()
-      })
+    })
   const ports = doc.routes.filter((r) => r.player === target && !r.mute)
   center.append(
     line(
@@ -2146,25 +2160,16 @@ function createRouting() {
     if (!compact) {
       heading().insertBefore(
         small(
-          'Плееры · ' + doc.players.length + '   Выходы · ' + doc.outputs.length,
+          'Плееры · ' +
+            doc.players.length +
+            '   Выходы · ' +
+            doc.outputs.length,
         ),
         heading().lastChild,
       )
       body.append(scopeBar(doc))
     }
-    const table = el('table'),
-      h = el('tr')
-    h.append(el('th', '', 'Источник'))
-    doc.outputs.forEach((o, i) =>
-      h.append(
-        el(
-          'th',
-          '',
-          'CH' + (i + 1) + (o.name === 'CH' + (i + 1) ? '' : '\n' + o.name),
-        ),
-      ),
-    )
-    table.append(h)
+    const table = box('scroll routingGrid')
     const rules = box('stack rules')
     const affected = new Set()
     const inline = box('stack inlineRoute')
@@ -2176,76 +2181,58 @@ function createRouting() {
     const selected = voices.some((p) => p.id === selectedRoute?.player)
       ? selectedRoute
       : currentRoute
-    function choose(p, n) {
-      selectedRoute = { player: p.id, output: n }
-      for (const b of table.querySelectorAll('[data-cell]'))
-        b.classList.toggle('chosen', b.dataset.cell === p.id + ':' + n)
-      routeEditor(p, n, inline)
-      inline.scrollIntoView({ block: 'nearest' })
-    }
-    for (const p of voices) {
-      const row = el('tr')
-      const source = el('th', p.role === 'music' ? 'music' : 'speech', p.name)
-      source.prepend(glyph(p.role === 'music' ? 'note' : 'mic'))
-      source.title = label(p)
-      row.append(source)
-      doc.outputs.forEach((o, i) => {
-        const r = routeFor(p.id, i + 1),
-          cell = el('td')
-        const b = btn(
-          !r ? '+' : r.mute ? 'Mute' : r.gainDb + ' дБ',
-          () => choose(p, i + 1),
-          r ? 'routed' : '',
-        )
-        if (r && r.effect !== 'OFF') {
-          b.className = 'duck'
+    const { choose, unmount } = mountMatrix(
+      table,
+      voices,
+      doc.outputs,
+      doc.routes,
+      selected,
+      (p, n) => {
+        selectedRoute = { player: p.id, output: n }
+        routeEditor(p, n, inline)
+        inline.scrollIntoView({ block: 'nearest' })
+      },
+    )
+    unmountMatrix = unmount
+    if (!compact) {
+      for (const p of voices) {
+        doc.outputs.forEach((o, i) => {
+          const r = routeFor(p.id, i + 1)
+          if (!r || r.effect === 'OFF') return
           const amount = r.effect === 'DUCK' ? r.depthDb + ' дБ' : 'Mute',
             src = triggers(r)
-          b.append(el('div', '', '↓ ' + amount))
-          const live = el('strong', 'warn')
-          live.dataset.duck = p.id + ':' + (i + 1)
-          b.append(live)
-          if (!compact) {
-            for (const x of src) affected.add(x.id)
-            const port = btn(
-              'CH' + (i + 1) + ' · ' + amount,
-              () => choose(p, i + 1),
-              'depth',
-            )
-            port.title =
-              'Настроить ' +
-              p.name +
-              ' → ' +
-              o.name +
-              ' · ' +
-              r.attackMs +
-              ' / ' +
-              r.holdMs +
-              ' / ' +
-              r.releaseMs +
-              ' мс'
-            rules.append(
-              box(
-                'rule',
-                line(
-                  glyph('mic'),
-                  text(src.map((x) => x.name).join(' + ') || 'Нет источников'),
-                ),
-                small('→'),
-                el('strong', 'good', p.name),
-                line(port),
+          for (const x of src) affected.add(x.id)
+          const port = btn(
+            'CH' + (i + 1) + ' · ' + amount,
+            () => choose(p, i + 1),
+            'depth',
+          )
+          port.title =
+            'Настроить ' +
+            p.name +
+            ' → ' +
+            o.name +
+            ' · ' +
+            r.attackMs +
+            ' / ' +
+            r.holdMs +
+            ' / ' +
+            r.releaseMs +
+            ' мс'
+          rules.append(
+            box(
+              'rule',
+              line(
+                glyph('mic'),
+                text(src.map((x) => x.name).join(' + ') || 'Нет источников'),
               ),
-            )
-          }
-        }
-        b.dataset.cell = p.id + ':' + (i + 1)
-        b.ariaLabel = label(p) + ' → ' + o.name + ' · ' + b.textContent
-        cell.append(b)
-        row.append(cell)
-      })
-      table.append(row)
-    }
-    if (!compact) {
+              small('→'),
+              el('strong', 'good', p.name),
+              line(port),
+            ),
+          )
+        })
+      }
       for (const p of voices) {
         if (p.role === 'messages' && !affected.has(p.id))
           rules.append(
@@ -2257,7 +2244,8 @@ function createRouting() {
             ),
           )
       }
-      if (!rules.children.length) rules.append(small('Приглушение не настроено'))
+      if (!rules.children.length)
+        rules.append(small('Приглушение не настроено'))
       else
         rules.prepend(
           box(
@@ -2268,7 +2256,6 @@ function createRouting() {
             small('Выход и глубина'),
           ),
         )
-      body.children[1].before(card(title('Кто кого приглушает'), rules))
     }
     const tableCard = card(
       compact &&
@@ -2276,27 +2263,41 @@ function createRouting() {
           title('Маршрутизация'),
           btn('Матрица →', () => nav('Матрица')),
         ),
-      box('scroll', table),
-      !compact &&
-        line(
-          small('дБ — уровень маршрута'),
-          el('small', 'warn', '↓ — глубина приглушения'),
-          small('+ — добавить маршрут'),
+      box(
+        'layout',
+        stack(
+          table,
+          !compact &&
+            line(
+              small('дБ — уровень маршрута'),
+              el('small', 'warn', '↓ — глубина приглушения'),
+              small('+ — добавить маршрут'),
+            ),
         ),
+        stack(
+          inline,
+          !compact && title('Кто кого приглушает'),
+          !compact && rules,
+        ),
+      ),
     )
-    tableCard.className = 'routing' + (compact ? ' compactTable' : '')
-    tableCard.append(inline)
+    tableCard.className =
+      'routing' +
+      (compact ? ' compactTable' : '') +
+      (voices.length <= 5 ? ' narrow' : '')
     body.append(tableCard)
     if (selected) {
       const p = player(selected.player),
         n = selected.output
-      table
-        .querySelector('[data-cell="' + p.id + ':' + n + '"]')
-        ?.classList.add('chosen')
       quickRoute(p, n, inline, () => choose(p, n))
     }
   }
-  return { matrix, resetRoute: () => { selectedRoute = undefined } }
+  return {
+    matrix,
+    resetRoute: () => {
+      selectedRoute = undefined
+    },
+  }
 }
 let liveOutput = false,
   outputIndex = 0
@@ -3119,13 +3120,24 @@ async function brokers() {
   function history() {
     rows.replaceChildren()
     const entries = list[picker?.value || 0]?.journal || []
-    if (!entries.length) rows.append(small('Нет зарегистрированных событий MQTT'))
+    if (!entries.length)
+      rows.append(small('Нет зарегистрированных событий MQTT'))
     for (const entry of [...entries].reverse())
-      rows.append(box('row', small(new Date(entry.time * 1000).toLocaleTimeString()),
-        text(entry.client), small(entry.type)))
+      rows.append(
+        box(
+          'row',
+          small(new Date(entry.time * 1000).toLocaleTimeString()),
+          text(entry.client),
+          small(entry.type),
+        ),
+      )
   }
   const picker = list.length
-    ? select(list.map((b, i) => [i, b.client]), 0, history)
+    ? select(
+        list.map((b, i) => [i, b.client]),
+        0,
+        history,
+      )
     : null
   if (picker) logs.append(picker)
   logs.append(rows)
@@ -3383,11 +3395,14 @@ async function settings() {
         link('Скачать JSON', '/api/v2/backup'),
         btn('Редактор JSON', () => {
           const area = el('textarea')
+          let restoring = false
           const backup = el('input')
           backup.type = 'file'
           backup.accept = '.json,application/json'
           backup.onchange = async () => {
             const file = backup.files[0]
+            area.value = ''
+            restoring = true
             if (!file) return
             if (file.size > 8 * 1024 * 1024) return note('Слишком большой файл')
             try {
@@ -3418,12 +3433,17 @@ async function settings() {
                 !confirm('Заменить текущий черновик документом из редактора?')
               )
                 return
+              let parsed
+              try {
+                parsed = JSON.parse(area.value)
+              } catch {
+                return note('Проверьте формат JSON')
+              }
+              const params = '?revision=' + rev + '&version=' + version
               adopt(
-                await api(
-                  'draft?revision=' + rev + '&version=' + version,
-                  'PUT',
-                  JSON.parse(area.value),
-                ),
+                await (restoring
+                  ? post('backup/restore' + params, parsed)
+                  : api('draft' + params, 'PUT', parsed)),
               )
               dialog.close()
               render()
@@ -3547,69 +3567,100 @@ async function settings() {
     }),
   )
   try {
-    const deviceState = await api('device')
+    const host = await api('device')
+    if (!device.isConnected) return
+    const adapters = host.audioInterfaces ?? []
+    function openHost(action) {
+      const root = box('stack')
+      modal(action ? actions[action] : 'Аудиоинтерфейс', root)
+      unmountHost = hostDialog(
+        root,
+        post,
+        (message) => {
+          dialog.close()
+          note(message)
+          render()
+        },
+        action,
+        adapters,
+      )
+    }
+    system.append(
+      line(
+        small('Температура процессора'),
+        text(
+          host.temperatureC == null
+            ? 'Нет данных'
+            : host.temperatureC.toFixed(1) + ' °C',
+        ),
+      ),
+    )
     device.append(
       box(
         'grid',
-        ...deviceState.interfaces.map((name) =>
-          card(line(glyph(6), title(name))),
-        ),
+        ...host.interfaces.map((name) => {
+          const link = host.links?.[name]
+          const speed =
+            link?.speedMbps > 0 ? ' · ' + link.speedMbps + ' Мбит/с' : ''
+          return card(
+            line(glyph(6), title(name)),
+            small(
+              link?.carrier == null
+                ? 'Нет данных'
+                : link.carrier
+                  ? 'Есть связь' + speed
+                  : 'Нет связи',
+            ),
+          )
+        }),
       ),
-      btn('Новый аудио VLAN', () => {
-        const parent = select(
-            deviceState.interfaces.map((i) => [i, i]),
-            '',
-            () => {},
-          ),
-          vid = num(1, () => {}, 1, 4094),
-          ip = input('', () => {}),
-          admin = input('', () => {}, 'password')
-        modal(
-          'Параметры VLAN',
-          field('Интерфейс', parent),
-          field('VLAN ID', vid),
-          field('Адрес с маской или пусто для DHCP', ip),
-          btn('Предпросмотр', async () => {
-            const profile = {
-              parent: parent.value,
-              vid: +vid.value,
-              address: ip.value,
-            }
-            const plan = await post('network/plan', profile)
-            modal(
-              'Проверка сетевого профиля',
-              small(plan.command.join(' ')),
-              field('Пароль администратора', admin),
-              btn('Применить на 60 секунд', async () => {
-                const response = await post('network/stage', {
-                  profile,
-                  credentials: { password: admin.value },
-                })
-                modal(
-                  'Автовозврат через 60 секунд',
-                  btn('Подтвердить', async () => {
-                    await post(
-                      'network/confirm?name=' +
-                        encodeURIComponent(response.pending),
-                    )
-                    dialog.close()
-                    render()
-                  }),
-                )
-              }),
-            )
-          }),
-        )
-      }),
     )
+    if (host.pending)
+      device.append(small('Сетевой профиль ожидает подтверждения'))
+    else if (adapters.length)
+      device.append(btn('Новый аудиопрофиль', () => openHost(null)))
+    else device.append(small('Изменение сети отключено на устройстве'))
+    storage.append(title('USB'))
+    if (!host.usb?.length)
+      storage.append(small(host.usb ? 'Нет накопителей' : 'Нет данных'))
+    for (const disk of host.usb ?? []) {
+      storage.append(
+        line(
+          text(disk.name),
+          small((disk.size / 1073741824).toFixed(2) + ' ГиБ'),
+          small(disk.uuid || 'Нет UUID'),
+          small(
+            disk.mountpoints?.some(Boolean) ? 'Подключён' : 'Не смонтирован',
+          ),
+        ),
+      )
+    }
+    for (const action of host.actions ?? []) {
+      if (!Object.hasOwn(actions, action)) continue
+      const trigger = btn(actions[action], () => openHost(action), 'remove')
+      trigger.disabled = host.pending
+      const section = action === 'eject-usb' ? storage : service
+      section.append(trigger)
+    }
   } catch {
     device.append(small('Host Agent недоступен. Управление сетью отключено.'))
   }
 }
-const pageViews = [overview, players, messages, matrix, outputs, library, brokers, diagnostics, settings]
+const pageViews = [
+  overview,
+  players,
+  messages,
+  matrix,
+  outputs,
+  library,
+  brokers,
+  diagnostics,
+  settings,
+]
 async function enter(session) {
   csrf = session.csrf
   await reload()
+  if (!csrf || session.csrf !== csrf) return
   $('#login').hidden = true
   $('main').hidden = false
   listen()

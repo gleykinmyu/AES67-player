@@ -962,9 +962,92 @@ input[type='range']:disabled {
 .routing {
   padding: 12px;
 }
-.routing th svg {
-  margin-right: 7px;
-  vertical-align: middle;
+.routingGrid {
+  max-height: clamp(260px, 62vh, 620px);
+  container-type: inline-size;
+  scroll-padding: 120px 0 0 124px;
+}
+.routingGrid th:first-child {
+  min-width: 112px;
+  width: 122px;
+  max-width: 145px;
+}
+.routingGrid tbody tr th:first-child {
+  top: auto;
+  z-index: 2;
+}
+.routingGrid th {
+  font-variant-numeric: tabular-nums;
+}
+.routingGrid th small {
+  display: block;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.routingGrid tbody small {
+  max-width: 112px;
+}
+.routingGrid thead span {
+  display: inline-block;
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+  white-space: nowrap;
+  overflow: hidden;
+  max-height: 80px;
+  text-overflow: ellipsis;
+}
+.routingGrid th.music small {
+  color: var(--mint);
+}
+.routingGrid th.messages small {
+  color: var(--ice);
+}
+.routingGrid tr:is(:hover, :focus-within) th[scope='row'],
+.routingGrid th.highlight {
+  background: #30504d;
+}
+.routingGrid td.highlight button,
+.routingGrid tr:is(:hover, :focus-within) button {
+  border-color: #527674;
+}
+.routingGrid td button:is(:hover, :focus-visible, .chosen) {
+  border-color: var(--mint);
+}
+.routingGrid td, .routingGrid th:not(:first-child) {
+  min-width: clamp(83px, (100cqi - 143px) / 2, 112px);
+}
+.routing .layout {
+  display: grid;
+  gap: 18px;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+}
+.routing .layout > .stack {
+  gap: 12px;
+}
+@media (min-width: 1060px) {
+  .routing.narrow .layout {
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  }
+  .routing.narrow .inlineRoute {
+    border-top: none;
+    padding-top: 0;
+  }
+}
+@media (max-width: 480px) {
+  #body[data-page='Матрица'] .heading small {
+    display: none;
+  }
+}
+[draggable='true'] {
+  cursor: grab;
+}
+.routingGrid td button {
+  height: 100%;
+}
+.routingGrid td {
+  height: 1px;
 }
 .speech svg {
   color: var(--ice);
@@ -1374,4 +1457,10 @@ td button.chosen {
     display: grid;
     grid-template-columns: 1fr 1fr;
   }
+}
+
+.hostFields {
+  margin: 0;
+  padding: 0;
+  border: 0;
 }

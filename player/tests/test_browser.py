@@ -4,6 +4,7 @@ import pytest
 
 
 def test_ui(tmp_path, monkeypatch, player):
+    monkeypatch.setenv("PLAYER_V2", "0")
     run_ui(tmp_path, monkeypatch, player)
 
 
@@ -586,7 +587,9 @@ def exercise_v2(page, click, expect, artifacts, errors):
     page.wait_for_function("document.querySelector('dialog textarea').value.length > 0")
     assert json.loads(page.locator("dialog textarea").input_value()) == config
     page.once("dialog", lambda d: d.accept())
-    click("Проверить и сохранить черновик")
+    with page.expect_response("**/api/v2/backup/restore?*") as restored:
+        click("Проверить и сохранить черновик")
+    assert restored.value.ok
     expect(page.locator("dialog")).not_to_be_visible()
     expect(page.locator("#revision")).to_contain_text("№ 3")
     assert not errors, errors
@@ -870,3 +873,148 @@ def exercise_console(page, click, expect, artifacts, errors):
     assert sent == []
     click("Плеер")
     expect(page.get_by_role("button", name="Остановить плеер", exact=True)).to_be_enabled()
+
+
+def test_matrix_and_recovery_v2(tmp_path, monkeypatch, player):
+    from player.tests.test_control_v2 import seed
+
+    seed(tmp_path, player[2])
+    monkeypatch.setenv("PLAYER_V2", "1")
+    run_ui(tmp_path, monkeypatch, player, True, exercise_matrix)
+
+
+def exercise_matrix(page, click, expect, artifacts, errors):
+    page.add_init_script("""window.sockets = [];
+        window.WebSocket = class extends WebSocket {
+            constructor(...args) {
+                super(...args)
+                sockets.push(this)
+            }
+        }
+    """)
+    page.reload()
+    expect(page.locator("#engine")).to_have_class("good")
+    click("Настройки")
+    click("Копии и версии")
+    click("Редактор JSON")
+    edit = page.locator("dialog textarea")
+    doc = json.loads(edit.input_value())
+    music = doc["players"][0]
+    doc["players"].extend(
+        dict(music, id=i, name=f"Общий источник с длинным названием {i}")
+        for i in (3, 4, 5, 7, 8, 9, 6)
+    )
+    doc["outputs"][6]["name"] = "Фойе второго этажа"
+    edit.fill(json.dumps(doc))
+    page.once("dialog", lambda d: d.accept())
+    click("Проверить и сохранить черновик")
+    expect(page.locator("dialog")).not_to_be_visible()
+    page.set_viewport_size({"width": 390, "height": 635})
+    for tab in ("Матрица", "Плееры"):
+        click(tab)
+        grid = page.locator(".routingGrid")
+        expect(grid.locator("thead th[scope=col]")).to_have_count(10)
+        expect(grid.locator("tbody th[scope=row]")).to_have_count(8)
+        expect(grid.locator("thead th").last).to_contain_text("P6")
+        row = grid.locator("tbody tr").nth(6)
+        expect(row.locator("th")).to_contain_text("CH7")
+        cell = row.locator("td button").last
+        expect(cell).to_have_attribute("data-cell", "6:7")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        grid.scroll_into_view_if_needed()
+        grid.evaluate("el => el.scrollTo(el.scrollWidth,el.scrollHeight)")
+        page.wait_for_function("""() => {
+          const grid = document.querySelector('.routingGrid')
+          const box = grid.getBoundingClientRect()
+          const header = grid.querySelector('thead th:last-child').getBoundingClientRect()
+          const row = grid.querySelector('tbody tr:last-child th').getBoundingClientRect()
+          const corner = grid.querySelector('thead th:first-child')
+          return corner.contains(document.elementFromPoint(box.left + 15, box.top + 20)) &&
+            grid.scrollTop > 0 && grid.scrollLeft > 0 &&
+            Math.abs(box.top - header.top) <= 1 && Math.abs(box.left - row.left) <= 1 &&
+            row.bottom <= box.bottom + 1 && header.right <= box.right + 1
+        }""")
+        page.screenshot(path=artifacts / f"routes-{tab}-390.png")
+        cell.click()
+        expect(page.locator(".inlineRoute h2")).to_contain_text("P6")
+        expect(page.locator(".inlineRoute h2")).to_contain_text("CH7")
+        if tab == "Матрица":
+            page.locator(".inlineRoute input.db").fill("-8")
+            page.locator(".inlineRoute input.db").press("Tab")
+            with page.expect_response(
+                lambda r: "/api/v2/draft?" in r.url and r.request.method == "PUT"
+            ) as saved:
+                click("Готово")
+            assert saved.value.ok
+            submitted = saved.value.request.post_data_json
+            assert [(r["player"], r["output"], r["gainDb"]) for r in submitted["routes"]] == [
+                (1, 1, 0), (2, 2, 0), (6, 7, -8)
+            ]
+            expect(page.locator("#save")).to_be_disabled()
+            assert (page.request.get(page.url + "api/v2/state").json()["revision"]) == 1
+            page.reload()
+            expect(page.locator("#engine")).to_have_class("good")
+        else:
+            expect(page.locator(".inlineRoute input.db")).to_have_value("-8")
+            click("Отмена")
+            expect(cell).to_have_text("-8 дБ")
+    sent = []
+    page.on("request", lambda r: sent.append(r.url) if "/command" in r.url else None)
+    page.evaluate("sockets.at(-1).close()")
+    expect(page.locator("#engine")).to_have_text("Нет связи")
+    expect(page.locator("#engine")).to_have_class("good")
+    assert page.evaluate("sockets.length") == 2
+    assert not sent
+    page.once("dialog", lambda d: d.accept())
+    click("Вернуть активную")
+    expect(page.locator("#changes")).to_be_hidden()
+    click("Матрица")
+    expect(page.locator(".routingGrid tbody td")).to_have_count(16)
+    assert not errors, errors
+
+
+def test_host_controls_v2(tmp_path, monkeypatch, player):
+    from player.tests.test_control_v2 import seed
+
+    seed(tmp_path, player[2])
+    monkeypatch.setenv("PLAYER_V2", "1")
+    run_ui(tmp_path, monkeypatch, player, True, exercise_host)
+
+
+def exercise_host(page, click, expect, artifacts, errors):
+    # Browser contract only. No command can reach the host or a real interface.
+    page.route("**/api/v2/device", lambda r: r.fulfill(json=dict(
+        interfaces=["eth1"], audioInterfaces=["eth1"], temperatureC=40.1,
+        usb=[dict(name="sdb", mountpoints=[None], uuid=None, size=4096)],
+        actions=["poweroff", "other"], pending=False,
+    )))
+    page.route("**/api/v2/device/action?*", lambda r: r.fulfill(json={"accepted": True}))
+    page.route("**/api/v2/network/*", lambda r: r.fulfill(json=dict(
+        command=["eth1", "DHCP"], timeout=60, pending="check", expiresIn=60, ok=True,
+    )))
+    click("Настройки")
+    click("Устройство")
+    expect(page.locator("#body")).to_contain_text("40.1 °C")
+    click("Хранение")
+    expect(page.locator("#body")).to_contain_text("Не смонтирован")
+    click("Сеть")
+    click("Новый аудиопрофиль")
+    page.locator("dialog select").nth(1).select_option("untagged")
+    with page.expect_request("**/network/plan") as plan:
+        click("Предпросмотр")
+    assert "vid" not in plan.value.post_data_json
+    page.locator("dialog input[type=password]").fill("test")
+    click("Применить на 60 секунд")
+    with page.expect_request("**/network/rollback?name=check"):
+        click("Отменить профиль")
+    expect(page.locator("dialog")).not_to_be_visible()
+    click("Обслуживание")
+    click("Выключить устройство")
+    expect(page.locator("dialog")).to_contain_text("прерывание звука")
+    page.locator("dialog input[type=password]").fill("test")
+    page.once("dialog", lambda d: d.accept())
+    with page.expect_request("**/device/action?action=poweroff&confirm=true") as request:
+        page.locator("dialog button.danger").click()
+    assert request.value.post_data_json == {"password": "test"}
+    expect(page.locator("dialog")).not_to_be_visible()
+    assert not errors, errors
