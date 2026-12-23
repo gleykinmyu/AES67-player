@@ -1,4 +1,5 @@
 #include "audio.hpp"
+#include "sink.hpp"
 #include <cassert>
 #include <fstream>
 int main() {
@@ -19,4 +20,13 @@ int main() {
   e.buses[0].data.fill(NAN);
   e.mix(240);
   assert(std::isfinite(e.outputs[1].post.peak));
+#ifdef __linux__
+  // A failed write must invalidate the capture even when the FIFO isn't full.
+  audio::Sink full("file:/dev/full", 240);
+  for (int n = 0; !full.drops && n < 100; ++n) {
+    full.send(e.pcm.data());
+    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+  }
+  assert(full.drops && !full.send(e.pcm.data()));
+#endif
 }

@@ -16,6 +16,7 @@ struct Packet {
 class Sink {
   Queue<Packet> fifo{128};
   std::atomic<bool> done = false;
+  std::atomic<bool> writeFailed = false;
   std::ofstream file;
   std::thread writer;
 #ifdef __linux__
@@ -37,6 +38,10 @@ public:
         throw std::runtime_error("ALSA open");
       snd_pcm_hw_params_t *p;
       snd_pcm_hw_params_alloca(&p);
+      snd_pcm_access_t access;
+      snd_pcm_format_t format;
+      unsigned channels, rate;
+      snd_pcm_uframes_t period, buffer;
       if (snd_pcm_hw_params_any(device, p) < 0 ||
           snd_pcm_hw_params_set_access(device, p,
                                        SND_PCM_ACCESS_RW_INTERLEAVED) < 0 ||
@@ -45,8 +50,19 @@ public:
           snd_pcm_hw_params_set_rate(device, p, 48000, 0) < 0 ||
           snd_pcm_hw_params_set_period_size(device, p, 48, 0) < 0 ||
           snd_pcm_hw_params_set_buffer_size(device, p, 1920) < 0 ||
-          snd_pcm_hw_params(device, p) < 0)
+          snd_pcm_hw_params(device, p) < 0 ||
+          snd_pcm_hw_params_current(device, p) < 0 ||
+          snd_pcm_hw_params_get_access(p, &access) < 0 ||
+          access != SND_PCM_ACCESS_RW_INTERLEAVED ||
+          snd_pcm_hw_params_get_format(p, &format) < 0 ||
+          format != SND_PCM_FORMAT_S24_3LE ||
+          snd_pcm_hw_params_get_channels(p, &channels) < 0 || channels != 8 ||
+          snd_pcm_hw_params_get_rate(p, &rate, nullptr) < 0 || rate != 48000 ||
+          snd_pcm_hw_params_get_period_size(p, &period, nullptr) < 0 || period != 48 ||
+          snd_pcm_hw_params_get_buffer_size(p, &buffer) < 0 || buffer != 1920) {
+        snd_pcm_close(device);
         throw std::runtime_error("ALSA format");
+      }
       live = true;
       return;
 #else
@@ -61,9 +77,12 @@ public:
     writer = std::thread([this] {
       Packet p;
       while (!done || fifo.size()) {
-        if (fifo.pop(p))
-          file.write((char *)p.bytes, frames * 24);
-        else
+        if (fifo.pop(p)) {
+          if (!file.write((char *)p.bytes, frames * 24)) {
+            writeFailed = true;
+            return;
+          }
+        } else
           std::this_thread::sleep_for(std::chrono::milliseconds(1));
       }
     });
@@ -91,7 +110,7 @@ public:
     if (writer.joinable()) {
       Packet packet;
       std::memcpy(packet.bytes, data, 24 * frames);
-      if (!fifo.push(packet)) {
+      if (writeFailed || !fifo.push(packet)) {
         ++drops;
         return false;
       }
