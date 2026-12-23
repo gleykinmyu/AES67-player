@@ -109,26 +109,26 @@ export function mountShell(links: Link[], navigate: (page: string) => void) {
         ? 'Не сохранено'
         : changed
           ? 'Ожидает применения'
-          : 'Применён'
+          : available && available !== revision ? 'Другая редакция' : 'Применён'
       return h(
         'div',
         {
           id: 'changes',
           class: 'line',
-          hidden: !dirty && !changed && available <= revision,
+          hidden: !dirty && !changed && (!available || available === revision),
         },
         [
           h(
             'span',
             { id: 'revision', class: 'grow' },
-            'В работе № ' +
+            'Основа черновика № ' +
               revision +
               ' / Черновик ' +
               version +
               ' · ' +
               state +
-              (available > revision
-                ? ' · Доступна редакция № ' + available + ' · обновите данные'
+              (available && available !== revision
+                ? ' · Эфир № ' + available + ' · обновите данные'
                 : ''),
           ),
           h(
@@ -190,8 +190,11 @@ export function mountShell(links: Link[], navigate: (page: string) => void) {
             'Сохранить как…',
           ]),
         ]),
-        h(Transport),
-        h('button', { class: 'danger', id: 'panic' }, '■ Стоп всё'),
+        h('div', { class: 'emergency' }, [
+          h(Transport),
+          h('small', { id: 'outputMode' }),
+          h('button', { class: 'danger', id: 'panic' }, '■ Стоп всё'),
+        ]),
         h('button', { id: 'exit' }, 'Выйти'),
       ]),
       h(Navigation, { links, current: current.value, onSelect: navigate }),

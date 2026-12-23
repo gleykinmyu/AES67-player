@@ -149,7 +149,7 @@ export function buildMixer(
     setPressed(bank.children[0], i < 4)
     setPressed(bank.children[1], i >= 4)
     q('.id').textContent = 'CH' + (i + 1)
-    q('.name').textContent = channels[i].name
+    q('.name').textContent = channels[i].name === 'CH' + (i + 1) ? '' : channels[i].name
     showCeiling()
     inspect(items[i].reading)
   }
@@ -209,6 +209,17 @@ export function buildMixer(
     showCeiling()
     inspect(items[picked].reading)
   }
+  if (live && navigator.maxTouchPoints > 0) {
+    const lock = document.createElement('button')
+    lock.textContent = 'Разблокировать фейдеры'
+    lock.onclick = () => {
+      const unlocked = root.classList.toggle('touchUnlocked')
+      lock.textContent = unlocked ? 'Заблокировать фейдеры' : 'Разблокировать фейдеры'
+    }
+    root.classList.remove('touchUnlocked')
+    root.classList.add('touchScreen')
+    root.querySelector('.app').prepend(lock)
+  }
   for (const [i, channel] of channels.entries()) {
     const strip = document.createElement('article')
     strip.className = 'strip'
@@ -228,10 +239,10 @@ export function buildMixer(
       hold = find('hold'),
       red = find('gr .fill')
     const caption = document.createElement('span')
-    caption.textContent = channel.name
+    caption.textContent = channel.name === id ? '' : channel.name
     head.append(caption)
     head.title = channel.name
-    const label = id + ' ' + channel.name
+    const label = caption.textContent ? id + ' ' + channel.name : id
     head.ariaLabel = 'Выбрать ' + label
     fader.ariaLabel = 'Уровень ' + label
     mute.ariaLabel = 'Заглушить ' + label
@@ -297,6 +308,8 @@ export function buildMixer(
       timer = undefined
       if (root.isConnected) return commit('gainDb', value)
     }
+    // Touch users explicitly unlock the live bank before moving a fader.
+    if (live) fader.classList.add('touchGuard')
     fader.oninput = () => {
       if (i !== picked) selectChannel(i)
       drag = true

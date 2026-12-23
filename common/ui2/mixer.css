@@ -624,3 +624,8 @@
 #body[data-page='Аудио'] .heading small:nth-child(3) {
   margin-left: auto;
 }
+#aes67-outputs.touchScreen:not(.touchUnlocked) .touchGuard {
+  pointer-events: none;
+  touch-action: pan-y;
+  opacity: .75;
+}

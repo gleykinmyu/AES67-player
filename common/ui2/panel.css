@@ -1464,3 +1464,34 @@ td button.chosen {
   padding: 0;
   border: 0;
 }
+
+.emergency {display: contents}
+#outputMode {display: none}
+#appliedRoutes, #slotOrigin, dialog {overflow-wrap:anywhere}
+@media (max-width: 1150px) {
+  nav button { flex-direction: column; gap: 2px; padding-inline: 3px; white-space: nowrap }
+  header.line { display: contents }
+  header > svg, header .ident { display: inline-block; vertical-align: middle }
+  header .actions { display: inline-flex; width: auto; margin: 6px 0 }
+  .emergency {
+    display: flex;
+    align-items: center;
+    position: sticky;
+    top: 0;
+    z-index: 12;
+    gap: 6px;
+    padding: 5px 0;
+    background: #101a1c;
+  }
+  .emergency .lamps {order: 0; width: auto; flex: 1}
+  #panic { white-space: nowrap }
+  #outputMode:not(:empty) { display: block; color: var(--mint) }
+  #changes { position: static }
+  html { scroll-padding-top: 70px }
+}
+@media (max-width: 620px) {
+  .emergency .lamps button:not(#engine) { display:none }
+  .emergency .lamps button { padding-inline: 3px; min-width: 0 }
+  .emergency .lamps { min-width: 0 }
+  #panic { padding-inline: 6px }
+}

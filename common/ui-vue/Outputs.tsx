@@ -146,6 +146,7 @@ export function outputs(
     root,
     'Outputs',
     () => [
+      h(Teleport, { to: '#outputMode' }, live ? 'Эфир' : 'Черновик'),
       h(Teleport, { to: heading }, [
         <small>{channels.length} выходов · 48 кГц</small>,
         <small>
