@@ -10,7 +10,7 @@ import {
 } from './Forms'
 import type { Installation } from './Draft'
 
-type Broker = {
+export type Broker = {
   client: string
   host: string
   port: number

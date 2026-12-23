@@ -1,3 +1,8 @@
+import { outputs as showOutputs } from './Outputs'
+import { settings as showSettings } from './Settings'
+import { mqttPreview } from './MqttPreview'
+import { library as showLibrary } from './Library'
+import { messages as showMessages } from './Messages'
 import { overview as showOverview } from './Overview'
 import { diagnostics as showDiagnostics } from './Diagnostics'
 import { mountPlayer } from './PlayerCard'
@@ -103,9 +108,6 @@ let pid = 0,
   mid = 0,
   scope = [],
   intersection = false,
-  filter = '',
-  category = '',
-  favorite = false,
   selected = new Set(),
   assign = new Set(),
   perPlayer = false
@@ -685,8 +687,7 @@ function overview() {
     if (msg && t) {
       target = pid
       mid = t.id
-      category = filter = assignmentFilter = ''
-      favorite = false
+      messageFilters = { query: '', kind: '', category: '' }
       perPlayer = false
       nav('Сообщения')
     } else {
@@ -708,17 +709,6 @@ function overview() {
     state: (id) => state.players?.[id],
     label: (p, t) => trackLabel(p, t, draft.active),
   })
-}
-function nameField(obj, key = 'name') {
-  const n = input(obj[key], (v) => {
-    if (v.trim()) mutate(() => (obj[key] = v.trim()))
-    else n.value = obj[key]
-  })
-  n.maxLength = 128
-  n.oninput = () => {
-    if (n.value.trim()) mutate(() => (obj[key] = n.value.trim()))
-  }
-  return n
 }
 function showEditor(title, mount) {
   const root = box('stack')
@@ -864,10 +854,7 @@ function players() {
   })
   matrix(true)
 }
-function messageName() {
-  return draft.doc.messages.find((m) => m.id === mid)
-}
-let assignmentFilter = ''
+let messageFilters = { query: '', kind: '', category: '' }
 // Decode only short previews on demand. Do not transfer media when browsing the library.
 const { audition, clearPreview } = createAudition()
 function createAudition() {
@@ -1009,218 +996,16 @@ function createAudition() {
   return { audition, clearPreview: () => waveCache.clear() }
 }
 function messages() {
-  const pList = draft.doc.players.filter((p) => p.role === 'messages')
-  if (!pList.some((p) => p.id === target)) target = pList[0]?.id
-  const cats = [
-    ...new Set(draft.doc.messages.map((m) => m.category).filter(Boolean)),
-  ]
-  const search = input(filter, () => {}, 'search')
-  search.placeholder = 'Название, ID или файл'
-  const m = messageName()
-  const create = btn(
-    '+ Сообщение',
-    () => {
-      mid = idFor('messages')
-      draft.doc.messages.push({
-        id: mid,
-        name: 'Сообщение ' + mid,
-        category: null,
-        favorite: false,
-      })
-      filter = category = assignmentFilter = ''
-      favorite = false
-      render()
-      $('.messageName').closest('details').open = true
-      $('.messageName').select()
-    },
-    'primary',
-  )
-  heading().children[0].after(small('Реестр · ' + draft.doc.messages.length))
-  heading().append(create)
-  if (!m) {
-    if (draft.doc.messages.length) {
-      mid = draft.doc.messages[0].id
-      return render()
-    }
-    body.append(card(small('Реестр пуст. Добавьте сообщение.')))
-    return
-  }
-  const table = el('table', 'registry'),
-    head = el('tr')
-  head.append(el('th', '', 'ID · Название'))
-  const records = pList.map((p) => {
-    const th = el('th', '', label(p))
-    th.append(
-      el(
-        'small',
-        '',
-        draft.doc.routes
-          .filter((r) => r.player === p.id && !r.mute)
-          .map((r) => 'CH' + r.output)
-          .join(' · ') || 'Нет выходов',
-      ),
-    )
-    head.append(th)
-    return new Map(p.tracks.map((t) => [t.id, t]))
-  })
-  const draw = () => {
-    table.replaceChildren(head)
-    for (const x of draft.doc.messages) {
-      const ts = records.map((index) => index.get(x.id))
-      if ((favorite && !x.favorite) || (category && x.category !== category))
-        continue
-      if (assignmentFilter === 'empty' && ts.some(Boolean)) continue
-      if (assignmentFilter === 'lost' && !ts.some((t) => t && !fileOf(t)))
-        continue
-      if (
-        ![x.name, x.id, ...ts.map((t) => fileOf(t)?.name)]
-          .join(' ')
-          .toLowerCase()
-          .includes(filter.toLowerCase())
-      )
-        continue
-      const row = el('tr'),
-        th = el('th')
-      const choose = (p) => {
-        audio.pause()
-        preview = 0
-        perPlayer = false
-        mid = x.id
-        if (p) target = p.id
-        render()
-      }
-      const star = btn(
-        x.favorite ? '★' : '☆',
-        () => edit(() => (x.favorite = !x.favorite)),
-        'star',
-      )
-      star.title = x.favorite ? 'Убрать из избранного' : 'В избранное'
-      th.append(
-        line(
-          star,
-          btn(x.name, () => choose(), 'bare'),
-          small('#' + x.id + ' · ' + (x.category || 'Без категории')),
-        ),
-      )
-      row.append(th)
-      pList.forEach((p, i) => {
-        const t = ts[i],
-          f = fileOf(t)
-        const cell = el('td')
-        const b = btn(
-          t ? f?.name || 'Нет файла' : '+',
-          () => choose(p),
-          t ? (f ? 'routed' : 'duck') : '',
-        )
-        b.classList.toggle('chosen', p.id === target && x.id === mid)
-        b.ariaLabel = x.name + ' → ' + label(p)
-        if (t)
-          b.append(
-            el(
-              'small',
-              '',
-              (f?.analysis?.frames
-                ? clock(f.analysis.frames / 48000) + ' · '
-                : '') +
-                t.gainDb +
-                ' дБ',
-            ),
-          )
-        cell.append(b)
-        row.append(cell)
-      })
-      table.append(row)
-    }
-  }
-  const filters = box(
-    'line filters',
-    search,
-    ...[
-      ['', 'Все'],
-      ['fav', '☆ Избранные'],
-      ['empty', 'Без назначений'],
-      ['lost', 'Нет файла'],
-    ].map(([key, t]) =>
-      btn(
-        t,
-        () => {
-          assignmentFilter = key
-          favorite = key === 'fav'
-          render()
-        },
-        assignmentFilter === key ? 'on' : '',
-      ),
-    ),
-  )
-  const categories = box(
-    'line filters',
-    ...['', ...cats].map((c) =>
-      btn(
-        c || 'Все категории',
-        () => {
-          category = c
-          render()
-        },
-        category === c ? 'on' : '',
-      ),
-    ),
-  )
-  search.oninput = () => {
-    filter = search.value
-    draw()
-  }
-  draw()
-  const list = box('scroll', table)
-  const left = card(filters, categories, list)
-  requestAnimationFrame(() => {
-    if (!list.isConnected) return
-    const cell = list.querySelector('.chosen')
-    if (cell) {
-      const rect = cell.getBoundingClientRect(),
-        bounds = list.getBoundingClientRect()
-      list.scrollTop += Math.max(0, rect.bottom - bounds.bottom + 8)
-      list.scrollLeft += Math.max(0, rect.right - bounds.right + 6)
-    }
-  })
-  const current = player(target),
-    track = current?.tracks.find((t) => t.id === mid)
-  const transport = line(
-    btn(
-      'Браузер',
-      () => {
-        perPlayer = false
-        audio.pause()
-        render()
-      },
-      !perPlayer ? 'on' : '',
-    ),
-    btn(
-      'Плеер',
-      () => {
-        perPlayer = true
-        audio.pause()
-        render()
-      },
-      perPlayer ? 'on' : '',
-    ),
-    select(
-      pList.map((p) => [p.id, label(p)]),
-      target,
-      (v) => {
-        target = +v
-        audio.pause()
-        render()
-      },
-    ),
-  )
+  const players = draft.doc.players.filter((p) => p.role === 'messages')
+  if (!players.some((p) => p.id === target)) target = players[0]?.id || 0
+  if (!draft.doc.messages.some((m) => m.id === mid))
+    mid = draft.doc.messages[0]?.id || 0
   audio.pause()
   audio.ontimeupdate = audio.onplaying = audio.onloadedmetadata = null
   audio.removeAttribute('src')
   audio.load()
   preview = 0
-  const bar = el('progress')
-  bar.max = 1
-  bar.id = 'transport'
+  const track = player(target)?.tracks.find((t) => t.id === mid)
   const play = async () => {
     if (!track) return note('Сначала назначьте файл')
     if (perPlayer) {
@@ -1232,167 +1017,60 @@ function messages() {
     preview = mid
     await audio.play()
   }
-  const stopPlayer = tool('stop', 'Остановить плеер', () =>
-    command(target, 'stop'),
-  )
-  const center = card(
-    line(badge('#' + m.id), title(m.name)),
-    transport,
-    small(fileOf(track)?.name || 'Нет назначения'),
-    line(
-      tool('play', 'Запустить сообщение в эфире', play, 'primary'),
-      tool('pause', 'Пауза в эфире', () => command(target, 'pause')),
-      btn('Продолжить', () => command(target, 'resume')),
-      stopPlayer,
-    ),
-    bar,
-  )
-  const assignment = select(
-    [
-      ['', 'Выберите файл'],
-      ...files.map((f, i) => [i, f.name + ' · ' + f.storage]),
-    ],
-    files.indexOf(fileOf(track)) < 0 ? '' : files.indexOf(fileOf(track)),
-    (v) => {
-      if (v === '' || !current) {
+
+  unmountPage = showMessages(
+    pageRoot(),
+    heading(),
+    draft.doc,
+    draft.active,
+    mid,
+    target,
+    perPlayer,
+    messageFilters,
+    [...assign],
+    {
+      note,
+      command,
+      paths,
+      files,
+      label,
+      fileOf,
+      clock,
+      changed,
+      notify: notifyChange,
+      addFile,
+      edit,
+      play,
+      showEditor,
+      close: () => dialog.close(),
+      library: () => nav('Файлы'),
+      choose(id, p, live) {
+        mid = id
+        target = p
+        perPlayer = live
         render()
-        return
-      }
-      const f = files[+v]
-      edit(() => {
-        if (track) Object.assign(track, { file: f.file, storage: f.storage })
-        else addFile(current, f, mid)
-      })
+      },
+      assign: (ids) => (assign = new Set(ids)),
+      audition(f) {
+        const bar = el('progress')
+        bar.id = 'transport'
+        return audition(audio, f, play, bar)
+      },
+      create() {
+        mid = idFor('messages')
+        draft.doc.messages.push({
+          id: mid,
+          name: 'Сообщение ' + mid,
+          category: null,
+          favorite: false,
+        })
+        messageFilters = { query: '', kind: '', category: '' }
+        render()
+        $('.messageName').closest('details').open = true
+        $('.messageName').select()
+      },
     },
   )
-  assignment.disabled = !current
-  const editor = box(
-    'fields',
-    field('Файл в плеере', assignment),
-    track &&
-      field(
-        'Уровень записи',
-        level(track.gainDb, (v) => {
-          mutate(() => (track.gainDb = v))
-          draw()
-        }),
-      ),
-    track &&
-      btn(
-        'Снять назначение',
-        () =>
-          edit(() => current.tracks.splice(current.tracks.indexOf(track), 1)),
-        'remove',
-      ),
-  )
-  center.className = 'messageEditor'
-  center.children[0].append(transport)
-  center.children[1].replaceWith(editor)
-  const controls = center.children[2]
-  controls.append(bar, small(perPlayer ? 'В эфире' : 'Только в браузере'))
-  if (perPlayer)
-    controls.querySelectorAll('button').forEach((b) => {
-      b.disabled =
-        b === stopPlayer
-          ? !draft.active.players.some((p) => p.id === target)
-          : !current || changed()
-    })
-  const ports = draft.doc.routes.filter((r) => r.player === target && !r.mute)
-  center.append(
-    line(
-      small('Выходы'),
-      ...ports.map((r) =>
-        badge('CH' + r.output + ' · ' + draft.doc.outputs[r.output - 1].name),
-      ),
-      !ports.length && small('Нет активных маршрутов'),
-    ),
-  )
-  if (!perPlayer) {
-    controls.replaceWith(audition(audio, fileOf(track), play, bar))
-    center.append(
-      small('Прослушивание только в браузере · без передачи в AES67'),
-    )
-  }
-  const name = nameField(m)
-  name.className = 'wide messageName'
-  const categoryInput = input(m.category, (v) =>
-    edit(() => (m.category = v.trim() || null)),
-  )
-  categoryInput.maxLength = 128
-  const meta = box(
-    'fields',
-    field('Название во всех шоу', name),
-    field('Категория', categoryInput),
-    flag('Избранное', m.favorite, (v) => edit(() => (m.favorite = v))),
-    btn(
-      'Удалить из реестра',
-      () => {
-        if (pList.some((p) => p.tracks.some((t) => t.id === mid)))
-          return note('Сначала уберите назначения')
-        if (confirm('Удалить сообщение?'))
-          edit(
-            () =>
-              (draft.doc.messages = draft.doc.messages.filter((x) => x !== m)),
-          )
-      },
-      'remove',
-    ),
-  )
-  const file = select(
-    [
-      ['', 'Выберите файл'],
-      ...files.map((f, i) => [i, f.name + ' · ' + f.storage]),
-    ],
-    '',
-    () => {},
-  )
-  const right = card(
-    title('Назначить файл'),
-    file,
-    checks(
-      pList.map((p) => [p.id, label(p)]),
-      [...assign],
-      (id, v) => (v ? assign.add(id) : assign.delete(id)),
-    ),
-    btn(
-      'Проверить назначения',
-      () => {
-        const f = files[file.value],
-          chosen = pList.filter((p) => assign.has(p.id))
-        if (!f || !chosen.length) return note('Выберите файл и плееры')
-        const replace = new Set()
-        modal(
-          'Назначение · ' + f.name,
-          ...chosen.map((p) =>
-            p.tracks.some((t) => t.id === mid)
-              ? flag('Заменить · ' + label(p), false, (v) =>
-                  v ? replace.add(p.id) : replace.delete(p.id),
-                )
-              : text('Добавить · ' + label(p)),
-          ),
-          btn(
-            'Внести в черновик',
-            () => {
-              for (const p of chosen)
-                if (!p.tracks.some((t) => t.id === mid) || replace.has(p.id))
-                  addFile(p, f, mid)
-              dialog.close()
-              render()
-            },
-            'primary',
-          ),
-        )
-      },
-      'primary',
-    ),
-    btn('Медиатека', () => nav('Файлы')),
-  )
-  const more = el('details')
-  more.append(el('summary', '', 'Назначить нескольким'), right)
-  const editName = el('details')
-  editName.append(el('summary', '', 'Инспектор сообщения'), meta)
-  center.append(line(editName, more))
-  body.append(left, center)
 }
 function updateTransport() {
   const v = state.players?.[target],
@@ -1654,99 +1332,28 @@ function syncGain(card, row) {
   }
 }
 function outputs() {
-  const root = box('mixer')
-  root.id = 'aes67-outputs'
-  const mode = (t, v) =>
-    btn(
-      t,
-      () => {
+  unmountPage = showOutputs(
+    pageRoot(),
+    heading(),
+    draft.doc.outputs,
+    draft.active.outputs,
+    liveOutput,
+    outputIndex,
+    {
+      mixer: buildMixer,
+      select: (i) => (outputIndex = i),
+      mode: (v) => {
         liveOutput = v
         render()
       },
-      liveOutput === v ? 'on' : '',
-    )
-  heading().children[0].after(
-    small('8 выходов · 48 кГц'),
-    small(
-      liveOutput
-        ? 'Фейдер и Mute сразу меняют звук. Лимитер изменится после применения.'
-        : 'Правки в черновике. Индикаторы показывают эфир.',
-    ),
-  )
-  heading().append(
-    mode('Эфир', true),
-    mode('Настройки', false),
-    btn('Стоп тест', () => post('generator/stop'), 'remove'),
-  )
-  body.append(root)
-  root.update = buildMixer(root, {
-    channels: draft.doc.outputs,
-    active: draft.active.outputs,
-    live: liveOutput,
-    index: outputIndex,
-    select: (i) => (outputIndex = i),
-    change: (i, key, v) => mutate(() => (draft.doc.outputs[i][key] = v)),
-    command: (i, key, value) => command(null, key, { output: i + 1, value }),
-    edit: (i) => {
-      const o = draft.doc.outputs[i]
-      const name = input(o.name, () => {})
-      name.maxLength = 128
-      modal(
-        'Выход CH' + (i + 1),
-        field('Название', name),
-        btn(
-          'Готово',
-          () => {
-            if (!name.value.trim()) return note('Введите имя выхода')
-            dialog.close()
-            edit(() => (o.name = name.value.trim()))
-          },
-          'primary',
-        ),
-      )
+      notify: notifyChange,
+      render,
+      api,
+      note,
+      command,
+      showEditor,
+      close: () => dialog.close(),
     },
-    test: (i) => testTone(i + 1),
-  })
-}
-function testTone(ch) {
-  const hz = num(400, () => {}, 20, 20000),
-    seconds = num(2, () => {}, 1, 60),
-    gain = num(-36, () => {}, -80, -12)
-  const kind = select(
-    [
-      [0, 'Синус'],
-      [1, 'Белый шум'],
-      [2, 'Розовый шум'],
-    ],
-    0,
-    (v) => (hz.disabled = v !== '0'),
-  )
-  modal(
-    'Проверка CH' + ch,
-    small('Сигнал пойдёт на реальный выход.'),
-    field('Сигнал', kind),
-    field('Частота, Гц', hz),
-    field('Длительность, с', seconds),
-    field('Уровень, дБ', gain),
-    btn(
-      'Подать тон',
-      async () => {
-        await post(
-          'generator?confirm=true&channel=' +
-            ch +
-            '&kind=' +
-            kind.value +
-            '&hz=' +
-            hz.value +
-            '&seconds=' +
-            seconds.value +
-            '&gainDb=' +
-            gain.value,
-        )
-        dialog.close()
-      },
-      'danger',
-    ),
   )
 }
 function link(t, url) {
@@ -1891,292 +1498,29 @@ async function refreshFiles() {
   files = await api('files')
   if (page === 'Файлы') render()
 }
-let fileStorage = '',
-  fileUse = '',
-  fileKey = '',
-  fileSort = 'name'
+const fileFilters = { storage: '', use: '', sort: 'name', key: '' }
 function library() {
-  const list = box('scroll'),
-    search = input('', () => {}, 'search'),
-    storage = select(
-      [
-        ['media', 'Диск'],
-        ['usb', 'USB'],
-        ['ram', 'RAM'],
-      ],
-      'media',
-      () => {},
-    )
-  const choose = input('', () => {}, 'file')
-  choose.multiple = true
-  choose.accept = 'audio/*'
-  choose.hidden = true
-  choose.onchange = async () => {
-    for (const file of choose.files) {
-      const data = new FormData()
-      data.append('file', file)
-      await post('files?storage=' + storage.value, data)
-    }
-    await refreshFiles()
-    note('Файлы загружены')
-  }
-  const monitor = el('audio')
-  monitor.controls = false
-  monitor.preload = 'none'
-  const info = card()
-  const side = card(title('Медиатека'))
-  const summary = small('')
-  const uses = box('line filters')
-  const format = select(
-    [
-      ['', 'Все форматы'],
-      ...[
-        ...new Set(files.map((f) => f.name.split('.').pop().toLowerCase())),
-      ].map((k) => [k, k.toUpperCase()]),
-    ],
-    '',
-    () => draw(),
-  )
-  for (const [k, name] of [
-    ['', 'Все файлы'],
-    ['media', 'Внутренний диск'],
-    ['usb', 'USB'],
-    ['ram', 'RAM'],
-  ]) {
-    const b = btn(
-      name + ' · ' + files.filter((f) => !k || k === f.storage).length,
-      () => {
-        fileStorage = k
-        draw()
-      },
-      '',
-    )
-    b.dataset.storage = k
-    side.append(b)
-  }
-  for (const [k, t] of [
-    ['', 'Все'],
-    ['used', 'Используются'],
-    ['free', 'Без связей'],
-  ]) {
-    const b = btn(t, () => {
-      fileUse = k
-      draw()
-    })
-    b.dataset.use = k
-    uses.append(b)
-  }
-  side.append(field('Загрузить или копировать на', storage))
-  api('storage').then((items) => {
-    for (const v of items) {
-      const b = side.querySelector('[data-storage="' + v.storage + '"]')
-      if (b)
-        b.after(
-          small(
-            v.available
-              ? (v.free / 1073741824).toFixed(2) + ' ГиБ свободно'
-              : 'Недоступно',
-          ),
-        )
-    }
-  })
-  const sort = select(
-    [
-      ['name', 'По имени'],
-      ['size', 'По размеру'],
-      ['length', 'По времени'],
-    ],
-    fileSort,
-    (v) => {
-      fileSort = v
-      draw()
+  unmountPage = showLibrary(
+    pageRoot(),
+    heading(),
+    files,
+    draft.doc.players,
+    selected,
+    fileFilters,
+    {
+      api,
+      note,
+      refresh: refreshFiles,
+      nav,
+      audition,
+      showEditor,
+      close: () => dialog.close(),
+      label,
+      addFile,
+      mediaURL,
+      clock,
+      playIcon: paths.play,
     },
-  )
-  const activeFile = (f) => fileKey === f.storage + f.file
-
-  function draw() {
-    for (const b of side.querySelectorAll('[data-storage]'))
-      b.classList.toggle('on', b.dataset.storage === fileStorage)
-    for (const b of uses.children)
-      b.classList.toggle('on', b.dataset.use === fileUse)
-    const filtered = files.filter(
-      (f) =>
-        (!fileStorage || fileStorage === f.storage) &&
-        (!fileUse || (fileUse === 'used') === !!f.used.length) &&
-        (!format.value || f.name.toLowerCase().endsWith('.' + format.value)) &&
-        [f.name, ...f.used]
-          .join(' ')
-          .toLowerCase()
-          .includes(search.value.toLowerCase()),
-    )
-    filtered.sort((a, b) =>
-      fileSort === 'name'
-        ? a.name.localeCompare(b.name, 'ru')
-        : fileSort === 'size'
-          ? b.size - a.size
-          : (b.analysis.frames || 0) - (a.analysis.frames || 0),
-    )
-    summary.textContent =
-      'Найдено ' +
-      filtered.length +
-      ' из ' +
-      files.length +
-      ' · Выбрано ' +
-      selected.size
-    if (!filtered.some(activeFile)) {
-      monitor.pause()
-      fileKey = filtered.length ? filtered[0].storage + filtered[0].file : ''
-    }
-    list.replaceChildren(
-      box(
-        'fileRow',
-        small(''),
-        small(''),
-        small('Файл'),
-        small('Время'),
-        small('LUFS'),
-        small('Размер'),
-        small('Плееры'),
-      ),
-    )
-    info.hidden = !filtered.length
-    for (const f of filtered) {
-      const base = 'files/' + f.file + '/',
-        key = '?storage=' + f.storage
-      const action = (name, extra = '') => post(base + name + key + extra)
-      const check = flag('', selected.has(f.storage + f.file), (v) =>
-        v
-          ? selected.add(f.storage + f.file)
-          : selected.delete(f.storage + f.file),
-      )
-      const activate = () => {
-        if (activeFile(f)) return
-        monitor.pause()
-        fileKey = f.storage + f.file
-        draw()
-      }
-      const tick = check.firstChild
-      tick.ariaLabel = 'Выбрать ' + f.name
-      tick.addEventListener('change', () => {
-        summary.textContent =
-          'Найдено ' +
-          filtered.length +
-          ' из ' +
-          files.length +
-          ' · Выбрано ' +
-          selected.size
-      })
-      const size = (f.size / 1048576).toFixed(2) + ' МиБ'
-      const row = box(
-        'fileRow' + (activeFile(f) ? ' selected' : ''),
-        check,
-        tool(
-          'play',
-          'Прослушать ' + f.name,
-          () => {
-            activate()
-            audio.pause()
-            return monitor.play()
-          },
-          'mini round',
-        ),
-        btn(f.name, activate, 'bare'),
-        small(f.analysis.frames ? clock(f.analysis.frames / 48000) : 'Анализ…'),
-        small(f.analysis.lufs?.toFixed(1) ?? '—'),
-        small(size),
-        small(f.used.join(', ') || '—'),
-      )
-      list.append(row)
-      if (!activeFile(f)) continue
-      if (!monitor.src.endsWith(mediaURL(f))) monitor.src = mediaURL(f)
-      info.replaceChildren(
-        line(
-          title(f.name),
-          btn('Переименовать', () => {
-            const n = input(f.name, () => {})
-            modal(
-              'Переименовать',
-              n,
-              btn(
-                'Сохранить',
-                async () => {
-                  await action('rename', '&name=' + encodeURIComponent(n.value))
-                  dialog.close()
-                  await refreshFiles()
-                },
-                'primary',
-              ),
-            )
-          }),
-          link('Скачать', mediaURL(f)),
-          btn('Копировать', async () => {
-            if (f.storage === storage.value)
-              return note('Выберите другой носитель')
-            await action('copy', '&target=' + storage.value)
-            await refreshFiles()
-          }),
-          btn('Анализ', async () => {
-            await action('analyse')
-            note('Анализ запущен')
-          }),
-          btn(
-            'Удалить',
-            async () => {
-              if (confirm('Удалить ' + f.name + '?')) {
-                await action('delete')
-                await refreshFiles()
-              }
-            },
-            'remove',
-          ),
-        ),
-        small([f.storage, size, ...f.used].join(' · ')),
-        monitor,
-        audition(monitor, f, () => monitor.play()),
-        small('Прослушивание в браузере · без передачи в AES67'),
-      )
-    }
-  }
-  search.placeholder = 'Имя файла или плеера'
-  search.oninput = draw
-  draw()
-  heading().append(
-    choose,
-    btn('+ Загрузить', () => choose.click(), 'primary'),
-    btn('Назначить выбранные', () => {
-      const picked = files.filter((f) => selected.has(f.storage + f.file))
-      if (!picked.length) return note('Отметьте файлы')
-      const ids = new Set(),
-        ps = draft.doc.players.filter((p) => p.role === 'music')
-      modal(
-        'Добавить в плейлисты',
-        small('Файлов · ' + picked.length),
-        checks(
-          ps.map((p) => [p.id, label(p)]),
-          [],
-          (i, v) => (v ? ids.add(i) : ids.delete(i)),
-        ),
-        btn(
-          'Добавить',
-          () => {
-            for (const id of ids) for (const f of picked) addFile(player(id), f)
-            selected.clear()
-            dialog.close()
-            nav('Плееры')
-          },
-          'primary',
-        ),
-      )
-    }),
-    btn('Назначить сообщения', () => nav('Сообщения')),
-  )
-  body.append(
-    box(
-      'split library',
-      side,
-      card(box('line filters', search, format, sort), uses, list, summary),
-    ),
-    info,
   )
 }
 function sectionTabs(items, initial = 0, vertical = false) {
@@ -2195,261 +1539,6 @@ function sectionTabs(items, initial = 0, vertical = false) {
   })
   select(initial)
   return bar
-}
-function mqttPreview(list) {
-  const rows = box('stack mqttRows')
-  const brokers = list.length
-    ? list
-    : [{ prefix: 'aes67', client: 'Без подключения' }]
-  const connection = select(
-    brokers.map((b, i) => [i, b.client]),
-    0,
-    draw,
-  )
-  let kind = 'player'
-  const typeBar = box(
-    'line tabs',
-    ...[
-      ['player', 'Плеер', 1],
-      ['group', 'Группа', 'common'],
-      ['output', 'Выход', 4],
-    ].map(([id, name, icon]) => {
-      const tab = btn(name, () => {
-        kind = id
-        draw(true)
-      })
-      tab.dataset.kind = id
-      tab.prepend(glyph(icon))
-      return tab
-    }),
-  )
-  const address = el('select'),
-    action = el('select'),
-    extra = box('line')
-  const topic = el('code'),
-    payload = el('code'),
-    topics = box('stack')
-  const copy = (x) =>
-    btn(
-      'Копировать',
-      async () => {
-        await navigator.clipboard.writeText(x.textContent)
-        note('Скопировано')
-      },
-      'compact',
-    )
-  function draw(reset = false) {
-    const b = brokers[connection.value],
-      base = b.prefix + '/' + draft.active.installationId + '/v2/'
-    const out = kind === 'output',
-      group = kind === 'group'
-    for (const tab of typeBar.children) {
-      tab.classList.toggle('on', tab.dataset.kind === kind)
-      tab.setAttribute('aria-pressed', tab.dataset.kind === kind)
-    }
-    if (reset) {
-      const entries = out
-        ? draft.active.outputs.map((o, i) => [i + 1, o.name])
-        : (group ? draft.active.groups : draft.active.players).map((p) => [
-            p.id,
-            p.name,
-          ])
-      address.replaceChildren(
-        ...entries.map(([id, name]) => new Option(id + ' · ' + name, id)),
-      )
-      const ops = [
-        ['gainDb', 'Уровень'],
-        ['mute', 'Отключить звук'],
-      ]
-      if (!out)
-        ops.unshift(
-          ['play', 'Пуск'],
-          ['track', 'Запустить сообщение'],
-          ['pause', 'Пауза'],
-          ['resume', 'Продолжить'],
-          ['stop', 'Стоп'],
-        )
-      action.replaceChildren(...ops.map(([k, n]) => new Option(n, k)))
-    }
-    const id = Number(address.value),
-      op = action.value
-    const ps = out
-      ? []
-      : group
-        ? draft.active.players.filter((p) =>
-            draft.active.groups
-              .find((g) => g.id === id)
-              ?.players.includes(p.id),
-          )
-        : draft.active.players.filter((p) => p.id === id)
-    topic.textContent = id
-      ? base + kind + '/' + id + '/cmd/' + (op === 'track' ? 'play' : op)
-      : 'Нет адресатов'
-    const message = select(
-      draft.active.messages.map((m) => [m.id, m.name]),
-      '',
-      update,
-    )
-    const gain = num(-12, update, -80, out ? 0 : 12, 0.1)
-    const mute = select(
-      [
-        ['1', 'Заглушить'],
-        ['0', 'Включить звук'],
-      ],
-      '1',
-      update,
-    )
-    function update() {
-      const tid = Number(message.value)
-      payload.textContent =
-        op === 'gainDb'
-          ? gain.value
-          : op === 'track'
-            ? tid
-              ? JSON.stringify({ track: tid })
-              : 'Нет сообщений'
-            : op === 'mute'
-              ? mute.value
-              : '1'
-      const destination = address.selectedOptions[0]?.text || 'Нет адресатов'
-      rows.replaceChildren(
-        title((group ? 'Состав группы · ' : 'Адресат · ') + destination),
-      )
-      if (out)
-        rows.append(
-          small(
-            b.players
-              ? 'Нет доступа к выходам'
-              : !b.commands
-                ? 'Команды отключены'
-                : 'Управление выходом разрешено',
-          ),
-        )
-      if (
-        group &&
-        (!ps.length ||
-          ps.length > 16 ||
-          ps.some(
-            (p) =>
-              !p.tracks.length ||
-              (b.players && !b.players.includes(p.id)) ||
-              (op === 'track' && !p.tracks.some((t) => t.id === tid)),
-          ))
-      )
-        rows.append(
-          el(
-            'strong',
-            'warn',
-            'Команда будет отклонена для всей группы. Проверьте состав, права и назначения.',
-          ),
-        )
-      if (ps.length)
-        rows.append(
-          box(
-            'row columns',
-            small('Плеер'),
-            small('Записи'),
-            small('Выходы'),
-            small('Проверка'),
-          ),
-        )
-      topics.replaceChildren(title('Ожидаемое состояние'))
-      for (const p of ps) {
-        const t = p.tracks.find((t) => t.id === tid)
-        const allowed = !b.players || b.players.includes(p.id)
-        const outputs = draft.active.routes
-          .filter((r) => r.player === p.id && !r.mute)
-          .map((r) => 'CH' + r.output)
-        rows.append(
-          box(
-            'row',
-            text(label(p)),
-            text(
-              op === 'track'
-                ? fileOf(t)?.name || 'Нет назначения'
-                : p.tracks.length + ' записей',
-            ),
-            text(outputs.join(' · ') || 'Нет выхода'),
-            small(
-              !allowed
-                ? 'Нет доступа'
-                : !b.commands
-                  ? 'Команды отключены'
-                  : !p.tracks.length
-                    ? 'Плеер пуст'
-                    : op === 'track' && !t
-                      ? 'Нет трека · команда отклоняется'
-                      : 'В составе',
-            ),
-          ),
-        )
-        const root = base + 'player/' + p.id + '/state/'
-        const field = op === 'mute' || op === 'gainDb' ? op : 'status'
-        topics.append(
-          line(
-            badge('OUT'),
-            el('code', '', root + field),
-            small(
-              b.states && allowed
-                ? 'Публикация включена'
-                : 'Публикация отключена',
-            ),
-          ),
-        )
-        if (op === 'track')
-          topics.append(
-            line(
-              badge('OUT'),
-              el('code', '', root + 'track'),
-              small('ID ' + tid),
-            ),
-          )
-      }
-      if (!ps.length)
-        topics.append(
-          small('Состояние плеера для этого адресата не публикуется.'),
-        )
-    }
-    extra.replaceChildren(
-      op === 'track'
-        ? message
-        : op === 'gainDb'
-          ? gain
-          : op === 'mute'
-            ? mute
-            : small('QoS 1 · Retain выкл.'),
-    )
-    update()
-  }
-  address.onchange = action.onchange = () => draw()
-  draw(true)
-  return stack(
-    line(
-      small('Подключение'),
-      connection,
-      small('Предпросмотр без отправки в MQTT'),
-    ),
-    card(
-      line(title('Проверка команды'), typeBar),
-      box(
-        'fields',
-        field('Адресат', address),
-        field('Действие', action),
-        field('Параметры', extra),
-      ),
-      box(
-        'row',
-        small('Топик'),
-        topic,
-        copy(topic),
-        small('Payload'),
-        payload,
-        copy(payload),
-      ),
-    ),
-    card(rows),
-    card(topics),
-  )
 }
 async function brokers() {
   const grid = box('grid')
@@ -2474,8 +1563,17 @@ async function brokers() {
   }
   if (!message.isConnected) return
   message.remove()
-  const preview = mqttPreview(list)
+  const preview = box('stack')
   body.append(preview, tools, grid, logs)
+  unmountPage = mqttPreview(
+    preview,
+    draft.active,
+    list,
+    { player: pict[1], group: paths.common, output: pict[4] },
+    note,
+    label,
+    fileOf,
+  )
   heading().append(
     sectionTabs([
       ['Команды', [preview]],
@@ -2516,285 +1614,47 @@ function diagnostics() {
     note,
   )
 }
-async function settings() {
-  const storage = card(title('Хранилища')),
-    sessions = card(title('Сеансы')),
-    tokens = card(title('Доступ к API')),
-    device = card(title('Сетевые интерфейсы'))
-  const old = input('', () => {}, 'password'),
-    pass = input('', () => {}, 'password')
-  body.append(
-    box(
-      'grid',
-      device,
-      storage,
-      card(
-        title('Администратор'),
-        field('Действующий пароль', old),
-        field('Новый пароль · от 12 символов', pass),
-        btn('Сменить пароль', async () => {
-          await post('auth/password', {
-            old: { password: old.value },
-            new: { password: pass.value },
-          })
-          logout()
-        }),
-      ),
-      sessions,
-      tokens,
-      card(
-        title('Конфигурация'),
-        small(
-          'JSON активной установки. Файлы, системные параметры и пароли не включены.',
-        ),
-        link('Скачать JSON', '/api/v2/backup'),
-        btn('Редактор JSON', () => {
-          const area = el('textarea')
-          let restoring = false
-          const backup = el('input')
-          backup.type = 'file'
-          backup.accept = '.json,application/json'
-          backup.onchange = async () => {
-            const file = backup.files[0]
-            area.value = ''
-            restoring = true
-            if (!file) return
-            if (file.size > 8 * 1024 * 1024) return note('Слишком большой файл')
-            try {
-              const restored = JSON.parse(await file.text())
-              if (
-                restored.schemaVersion !== 2 ||
-                restored.installationId !== draft.doc.installationId ||
-                !Array.isArray(restored.groups) ||
-                !Array.isArray(restored.outputs)
-              )
-                return note('Нужна копия конфигурации этой установки')
-              area.value = JSON.stringify(restored, null, 2)
-            } catch {
-              note('Проверьте формат JSON')
-            }
-          }
-          area.rows = 16
-          area.value = JSON.stringify(draft.doc, null, 2)
-          modal(
-            'Документ установки',
-            field('Открыть резервную копию', backup),
-            small(
-              'Проверьте данные перед заменой черновика. Звук изменится только после применения.',
-            ),
-            area,
-            btn('Проверить и сохранить черновик', async () => {
-              if (
-                !confirm('Заменить текущий черновик документом из редактора?')
-              )
-                return
-              let parsed
-              try {
-                parsed = JSON.parse(area.value)
-              } catch {
-                return note('Проверьте формат JSON')
-              }
-              await replace(parsed, restoring)
+function settings() {
+  unmountPage = showSettings(
+    pageRoot(),
+    pict,
+    draft.active,
+    draft.doc,
+    draft.rev,
+    draft.version,
+    {
+      api,
+      note,
+      nav,
+      logout,
+      replace,
+      close: () => dialog.close(),
+      render,
+      showEditor,
+      label,
+      showToken(secret) {
+        const a = input(secret, () => {})
+        a.readOnly = true
+        modal('Скопируйте токен', a)
+        a.select()
+      },
+      openHost(action, adapters) {
+        showEditor(action ? actions[action] : 'Аудиоинтерфейс', (root) =>
+          hostDialog(
+            root,
+            post,
+            (message) => {
               dialog.close()
+              note(message)
               render()
-            }),
-          )
-        }),
-      ),
-    ),
-  )
-  const group = body.lastChild
-  const [network, disks, admin, logins, keys, backup] = group.children
-  const system = card(
-    title('Устройство'),
-    line(small('Установка'), text(draft.active.installationId)),
-    line(small('Рабочая редакция'), text(String(draft.rev))),
-    line(small('Черновик'), text(String(draft.version))),
-  )
-  const audioInfo = card(
-    title('AES67 и PTP'),
-    small('Текущее состояние передатчика'),
-    ...['ptp', 'rtp', 'packetRate', 'gmChanges'].map((k, i) => {
-      const v = small('—')
-      v.dataset.metric = k
-      return box(
-        'row',
-        text(
-          [
-            'Синхронизация',
-            'Передача RTP',
-            'Пакетов в секунду',
-            'Смены ведущих часов',
-          ][i],
-        ),
-        v,
-      )
-    }),
-    btn('Диагностика', () => nav('Диагностика')),
-  )
-  const service = card(
-    title('Обслуживание'),
-    btn('Открыть диагностику', () => nav('Диагностика')),
-    link('Экспорт ZIP', '/api/v2/diagnostics/export'),
-  )
-  group.className = 'stack'
-  group.append(system, audioInfo, service)
-  const menu = sectionTabs(
-    [
-      ['Устройство', [system], 0],
-      ['Сеть', [network], 6],
-      ['AES67 и PTP', [audioInfo], 4],
-      ['Хранение', [disks], 5],
-      ['Доступ и API', [admin, logins, keys], 1],
-      ['Копии и версии', [backup], 3],
-      ['Обслуживание', [service], 8],
-    ],
-    1,
-    true,
-  )
-  menu.setAttribute('aria-label', 'Параметры')
-  body.append(box('split preferences', menu, group))
-  for (const v of await api('storage'))
-    storage.append(
-      line(
-        text(v.storage),
-        small(
-          v.available
-            ? (v.free / 1073741824).toFixed(2) + ' ГиБ свободно'
-            : 'Недоступно',
-        ),
-      ),
-    )
-  for (const s of await api('auth/sessions'))
-    sessions.append(
-      line(
-        text(s.ip),
-        s.current
-          ? small('Этот сеанс')
-          : btn('Завершить', async () => {
-              await api('auth/sessions/' + s.id, 'DELETE')
-              render()
-            }),
-      ),
-    )
-  for (const t of await api('auth/tokens'))
-    tokens.append(
-      line(
-        text(t.name),
-        btn('Отозвать', async () => {
-          await api('auth/tokens/' + t.id, 'DELETE')
-          render()
-        }),
-      ),
-    )
-  tokens.append(
-    btn('Создать токен', () => {
-      const ids = new Set(),
-        name = input('', () => {})
-      let control = false
-      modal(
-        'Доступ к плеерам',
-        field('Название', name),
-        flag('Управление', false, (v) => (control = v)),
-        checks(
-          draft.active.players.map((p) => [p.id, label(p)]),
-          [],
-          (i, v) => (v ? ids.add(i) : ids.delete(i)),
-        ),
-        btn('Создать на сутки', async () => {
-          const data = await post('auth/tokens', {
-            name: name.value,
-            players: [...ids],
-            control,
-          })
-          const a = input(data.secret, () => {})
-          a.readOnly = true
-          modal('Скопируйте токен', a)
-          a.select()
-          render()
-        }),
-      )
-    }),
-  )
-  try {
-    const host = await api('device')
-    if (!device.isConnected) return
-    const adapters = host.audioInterfaces ?? []
-    function openHost(action) {
-      const root = box('stack')
-      modal(action ? actions[action] : 'Аудиоинтерфейс', root)
-      unmountDialog = hostDialog(
-        root,
-        post,
-        (message) => {
-          dialog.close()
-          note(message)
-          render()
-        },
-        action,
-        adapters,
-      )
-    }
-    system.append(
-      line(
-        small('Температура процессора'),
-        text(
-          host.temperatureC == null
-            ? 'Нет данных'
-            : host.temperatureC.toFixed(1) + ' °C',
-        ),
-      ),
-    )
-    device.append(
-      box(
-        'grid',
-        ...host.interfaces.map((name) => {
-          const link = host.links?.[name]
-          const speed =
-            link?.speedMbps > 0 ? ' · ' + link.speedMbps + ' Мбит/с' : ''
-          return card(
-            line(glyph(6), title(name)),
-            small(
-              link?.carrier == null
-                ? 'Нет данных'
-                : link.carrier
-                  ? 'Есть связь' + speed
-                  : 'Нет связи',
-            ),
-          )
-        }),
-      ),
-    )
-    if (host.pending)
-      device.append(small('Сетевой профиль ожидает подтверждения'))
-    else if (adapters.length)
-      device.append(btn('Новый аудиопрофиль', () => openHost(null)))
-    else device.append(small('Изменение сети отключено на устройстве'))
-    storage.append(title('USB'))
-    if (!host.usb?.length)
-      storage.append(small(host.usb ? 'Нет накопителей' : 'Нет данных'))
-    for (const disk of host.usb ?? []) {
-      storage.append(
-        line(
-          text(disk.name),
-          small((disk.size / 1073741824).toFixed(2) + ' ГиБ'),
-          small(disk.uuid || 'Нет UUID'),
-          small(
-            disk.mountpoints?.some(Boolean) ? 'Подключён' : 'Не смонтирован',
+            },
+            action,
+            adapters,
           ),
-        ),
-      )
-    }
-    for (const action of host.actions ?? []) {
-      if (!Object.hasOwn(actions, action)) continue
-      const trigger = btn(actions[action], () => openHost(action), 'remove')
-      trigger.disabled = host.pending
-      const section = action === 'eject-usb' ? storage : service
-      section.append(trigger)
-    }
-  } catch {
-    device.append(small('Host Agent недоступен. Управление сетью отключено.'))
-  }
+        )
+      },
+    },
+  )
 }
 const pageViews = [
   overview,

@@ -49,7 +49,13 @@ export type Installation = {
   groups: Group[]
   messages: Message[]
   routes: Route[]
-  outputs: { name: string }[]
+  outputs: {
+    name: string
+    gainDb: number
+    mute: boolean
+    bypass: boolean
+    ceiling: number
+  }[]
 }
 type Kind = 'players' | 'groups' | 'messages'
 type Ids = Record<Kind, number | null>

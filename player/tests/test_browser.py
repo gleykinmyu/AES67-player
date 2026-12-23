@@ -713,6 +713,7 @@ def exercise_console(page, click, expect, artifacts, errors):
     fields.nth(1).select_option("mute")
     fields.nth(2).select_option("0")
     expect(page.locator("code").first).to_contain_text("/output/8/cmd/mute")
+    expect(page.locator("code").nth(2)).to_contain_text("/output/8/state/mute")
     expect(page.locator("code").nth(1)).to_have_text("0")
     click("Плееры")
     page.locator(".roster button").nth(2).click()
