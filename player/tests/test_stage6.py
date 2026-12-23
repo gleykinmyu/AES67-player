@@ -148,6 +148,7 @@ def test_timing_window(player):
     s = call("status")
     window = s["timing"]
     assert window["samples"] >= 10
+    assert window["renderCpu"] >= -1 and window["renderOverruns"] >= 0
     for key in ("renderUs", "wakeUs", "sinkUs", "periodErrorUs"):
         assert sum(window[key]["bins"]) == window["samples"]
         assert window[key]["max"] >= 0

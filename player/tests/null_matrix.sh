@@ -54,6 +54,8 @@ while time.monotonic() - start < 60:
     count += 1
     time.sleep(.1)
 call("stopAll")
-print(dict(checks=count, workers=workers, peakRenderUs=peak, peakWakeUs=wake, frames=last))
+print(dict(checks=count, workers=workers, peakRenderUs=peak, peakWakeUs=wake, frames=last,
+           renderCpu=s['timing'].get('renderCpu', -1)))
 assert peak <= 5000 and workers >= 16
+assert s["timing"].get("renderOverruns", 0) == 0
 PY

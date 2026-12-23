@@ -64,7 +64,7 @@ def inspect(names):
 class Guard:
     def __init__(self, names, home, containers):
         self.names, self.home, self.containers = names, home, containers
-        self.identity = self.last = None
+        self.identity = self.last = self.overruns = None
 
     def __call__(self, sample):
         errors = []
@@ -79,6 +79,13 @@ class Guard:
             self.identity = identity
         if self.identity != identity:
             errors.append("identityChanged")
+        count = (sample.get("timing") or {}).get("renderOverruns")
+        if type(count) is not int or count < 0:
+            errors.append("coverageGap")
+        elif self.overruns is None:
+            self.overruns = count
+        elif self.overruns != count:
+            errors.append("renderOverruns")
         now = time.monotonic()
         if now - sample["sampleTime"] > 4 or (
             self.last is not None and now - self.last > 15

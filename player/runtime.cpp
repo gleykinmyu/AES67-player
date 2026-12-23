@@ -4,9 +4,42 @@
 #include <iostream>
 #include <mutex>
 #include <random>
+#ifdef __linux__
+#include <sched.h>
+#endif
 using namespace player;
 using namespace audio;
 using namespace std::chrono_literals;
+
+// Split only this process's existing CPU mask, before creating any decoders.
+// All workers inherit the smaller set. No scheduler or host settings change.
+static int splitWorkers() {
+#ifdef __linux__
+  cpu_set_t mask;
+  if (sched_getaffinity(0, sizeof mask, &mask) || CPU_COUNT(&mask) < 4)
+    return -1;
+  for (int i = CPU_SETSIZE - 1; i >= 0; --i) {
+    if (!CPU_ISSET(i, &mask))
+      continue;
+    CPU_CLR(i, &mask);
+    return sched_setaffinity(0, sizeof mask, &mask) == 0 ? i : -1;
+  }
+#endif
+  return -1;
+}
+static int placeRenderer(int cpu) {
+#ifdef __linux__
+  if (cpu >= 0) {
+    cpu_set_t mask;
+    CPU_ZERO(&mask);
+    CPU_SET(cpu, &mask);
+    if (!sched_setaffinity(0, sizeof mask, &mask))
+      return cpu;
+  }
+#endif
+  return -1;
+}
+
 struct Controller {
   Runtime rt;
   std::unique_ptr<Program> active;
@@ -17,10 +50,14 @@ struct Controller {
   using Timing = std::array<uint64_t, 4>;
   audio::Queue<Timing> periods{2048};
   std::atomic<uint64_t> missedPeriods = 0;
+  std::atomic<int> renderCpu = -1;
+  uint64_t renderOverruns = 0;
   std::deque<Timing> window;
   J timing() const {
     constexpr std::array<uint64_t, 7> limits{50, 100, 250, 500, 1000, 2500, 5000};
     J report = {{"samples", window.size()}, {"upperUs", limits},
+                {"renderCpu", renderCpu.load()},
+                {"renderOverruns", renderOverruns},
                 {"lost", missedPeriods.load()}};
     int index = 0;
     for (auto name : {"wakeUs", "renderUs", "sinkUs", "periodErrorUs"}) {
@@ -64,6 +101,8 @@ struct Controller {
   void drain() {
     Timing sample;
     while (periods.pop(sample)) {
+      if (sample[1] > 5000)
+        ++renderOverruns;
       if (window.size() == 2000) window.pop_front();
       window.push_back(sample);
     }
@@ -675,6 +714,7 @@ struct Controller {
 };
 int main(int argc, char **argv) {
   try {
+    const int renderCpu = splitWorkers();
     Server server, stop(true);
     auto c = std::make_unique<Controller>();
     Sink sink(argc > 1 ? argv[1] : "null", 240);
@@ -691,6 +731,7 @@ int main(int argc, char **argv) {
       });
     }
     std::thread render([&]() {
+      c->renderCpu = placeRenderer(renderCpu);
       auto tick = Clock::now();
       auto previous = tick - 5ms;
       for (;;) {

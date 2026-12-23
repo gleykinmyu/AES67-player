@@ -8,7 +8,7 @@ COUNTERS = ("xruns", "drops", "gaps", "timestamps", "streamChanges",
 
 
 def check(lines, hours, *, qualification=False):
-    first = prev = None
+    first = prev = initial_overruns = None
     bad, review = set(), set()
     for number, line in enumerate(lines, 1):
         if not line.endswith("\n"):
@@ -37,6 +37,12 @@ def check(lines, hours, *, qualification=False):
                     review.add("missing render time")
                 elif render["max"] > 5000 or timing.get("lost") != 0:
                     bad.add("render")
+                elif type(timing.get("renderOverruns")) is not int or timing["renderOverruns"] < 0:
+                    review.add("missing cumulative render count")
+                elif initial_overruns is None:
+                    initial_overruns = timing["renderOverruns"]
+                elif timing["renderOverruns"] != initial_overruns:
+                    bad.add("render overrun count changed")
             for k in (*COUNTERS, "elapsed", "samples", "packets", "frame", "wraps", "time"):
                 if type(row.get(k)) is not int or row[k] < 0:
                     review.add(f"invalid {k}")

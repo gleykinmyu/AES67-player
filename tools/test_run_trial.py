@@ -38,7 +38,7 @@ class Clock:
             sampleTime=self.now,
             continuousErrors=0,
             captureDrops=0,
-            timing={"renderUs": {"max": 80}, "lost": 0},
+            timing={"renderUs": {"max": 80}, "lost": 0, "renderOverruns": 0},
             frame=1 + 48000 * self.now,
             packets=1 + 1000 * self.now,
             wraps=self.now * 48000 // 2**32,
@@ -79,6 +79,15 @@ class Qualification(unittest.TestCase):
             self.assertEqual(report["result"], "PASS")
             self.assertEqual(report["check"]["elapsed"], hours * 3600)
             self.assertEqual(report["check"]["packetsDelta"], hours * 3600000)
+
+    def test_overrun_outside_sliding_window_blocks_transition(self):
+        def sample(*args):
+            row = self.clock.sample(*args)
+            row["timing"]["renderOverruns"] = int(self.clock.now >= 20)
+            return row
+
+        self.assertEqual(self.run_fake(sample), 1)
+        self.assertFalse((self.folder / "72h.jsonl").exists())
 
     def test_monitor_failure_blocks_transition(self):
         def sample(*args):
