@@ -123,6 +123,9 @@ case "${1:-help}" in
   docker image inspect "local/player-runtime:$PLAYER_VERSION" "local/player-control:$PLAYER_VERSION" >/dev/null
   docker run --rm --pull never --network none --cap-drop ALL --user "$PLAYER_UID:$PLAYER_GID" \
     --entrypoint sha256sum "local/player-control:$PLAYER_VERSION" -c player/ui2.sha256
+  docker run -i --rm --pull never --network none --cap-drop ALL --user "$PLAYER_UID:$PLAYER_GID" \
+    --read-only --tmpfs /tmp:size=4m,mode=1777 --security-opt no-new-privileges \
+    --entrypoint python "local/player-control:$PLAYER_VERSION" -B - < player/check_analyser.py
   mkdir -p "$base"/{data/media,cert}
   chown "$PLAYER_UID:$PLAYER_GID" "$base"/{data,data/media,cert}
   prepare_certificate

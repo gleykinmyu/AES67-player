@@ -6,6 +6,38 @@ import pytest
 from player import update
 
 
+def test_image_checks_native_analyser(monkeypatch):
+    """The pre-switch check must run before accepting even a valid UI."""
+    from pathlib import Path
+    import wave
+
+    manifest = Path("player/ui2.sha256").read_text()
+    monkeypatch.setenv("ANALYSE", "/bin/analyse")
+    result = dict(frames=48000, lufs=-23, peak=0.1, truePeak=0.101, lra=0)
+    calls = []
+
+    def analyse(args, timeout):
+        assert args[0] == "/bin/analyse" and args[2] == "mix" and timeout == 10
+        with wave.open(str(args[1])) as f:
+            assert f.getframerate() == f.getnframes() == 48000
+        calls.append(args[1])
+        return json.dumps(result).encode()
+
+    def container(*args):
+        assert "--read-only" in args and "--tmpfs" in args
+        assert args[args.index("--network") + 1] == "none"
+        exec(args[-1], {"__name__": "__main__"})
+        return manifest.strip()
+
+    monkeypatch.setattr(update, "output", container)
+    monkeypatch.setattr(subprocess, "check_output", analyse)
+    assert update.image_manifest("test") == manifest
+    assert len(calls) == 1 and not calls[0].exists()
+    result["truePeak"] = 0
+    with pytest.raises(ValueError, match="ANALYSER_REFERENCE"):
+        update.image_manifest("test")
+
+
 def test_pack_and_refuse_bad_inputs(tmp_path, monkeypatch):
     work = tmp_path / "stage"
     work.mkdir()

@@ -219,6 +219,8 @@ def image_manifest(image_id):
         "--network",
         "none",
         "--read-only",
+        "--tmpfs",
+        "/tmp:size=4m,mode=1777",
         "--rm",
         "--cap-drop",
         "ALL",
@@ -233,7 +235,8 @@ def image_manifest(image_id):
     return (
         output(
             *cmd,
-            "from pathlib import Path;import hashlib;p=Path('player/ui2.sha256');rows=p.read_text().splitlines();assert len(rows)==5 and all(hashlib.sha256(Path(r.split()[1]).read_bytes()).hexdigest()==r.split()[0] for r in rows);print(p.read_text())",
+            Path(__file__).with_name("check_analyser.py").read_text(encoding="utf8")
+            + "\nfrom pathlib import Path;import hashlib;p=Path('player/ui2.sha256');rows=p.read_text().splitlines();assert len(rows)==5 and all(hashlib.sha256(Path(r.split()[1]).read_bytes()).hexdigest()==r.split()[0] for r in rows);print(p.read_text())",
         )
         + "\n"
     )
