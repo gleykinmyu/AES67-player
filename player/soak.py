@@ -25,6 +25,24 @@ def program_metrics(state, player, outputs):
     return dict(programActive=playing, signal=signal, programErrors=errors)
 
 
+def timing_anomalies(window):
+    """Only relative deltas. Never export raw identifiers or packet headers."""
+    result = []
+    for left, right in zip(window, window[1:]):
+        seq = (right[0] - left[0] + 32768) % 65536 - 32768
+        delta = (right[1] - left[1] + 2**31) % 2**32 - 2**31
+        if seq != 1 or delta != 48:
+            result.append(
+                dict(
+                    seqStep=seq,
+                    sampleStep=delta,
+                    errorSamples=delta - 48 * seq,
+                    elapsedUs=right[2] - left[2],
+                )
+            )
+    return result
+
+
 def sample(player=None, outputs=()):
     s = call("status")
     m = json.loads(Path("/run/player-telemetry/status.json").read_bytes())
@@ -39,6 +57,7 @@ def sample(player=None, outputs=()):
         observer=m.get("observer"),
         sampleTime=time.monotonic(),
         continuousErrors=m.get("continuousErrors"),
+        incidentSteps=timing_anomalies(m.get("incident", [])),
         captureDrops=m.get("captureDrops"),
         timing=s.get("timing"),
         frame=s["frame"],
@@ -147,6 +166,7 @@ def run(log, seconds, *, player=None, outputs=(), guard=None):
                     k: v
                     for k, v in cur.items()
                     if k not in ("engine", "observer", "sampleTime")
+                    and (k != "incidentSteps" or v)
                 },
             )
             if guard is not None:

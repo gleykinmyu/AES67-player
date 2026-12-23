@@ -100,3 +100,26 @@ def test_music_coverage():
         "timingLost",
         "render",
     ]
+
+
+def test_delayed_pair_and_reordered_headers():
+    from player.soak import timing_anomalies
+
+    # Synthetic counters with the measured intervals of the pilot incident.
+    c = Counters()
+    for i, (offset, us) in enumerate([(0, 0), (96, 2076), (96, 2092), (144, 2812)]):
+        data = bytearray(54)
+        data[14] = 0x45
+        struct.pack_into(
+            "!BBHII", data, 42, 128, 98, (65535+i) % 65536, (offset-48) % 2**32, 1
+        )
+        c.packet(data, us)
+    assert c.continuous == c.timestamps == 2 and c.gaps == 0
+    assert timing_anomalies(c.incident) == [
+        dict(seqStep=1, sampleStep=96, errorSamples=48, elapsedUs=2076),
+        dict(seqStep=1, sampleStep=0, errorSamples=-48, elapsedUs=16),
+    ]
+    rows = timing_anomalies([(1, 48, 0), (3, 144, 1), (2, 96, 2), (2, 96, 3)])
+    assert [x["seqStep"] for x in rows] == [2, -1, 0]
+    assert all(x["errorSamples"] == 0 for x in rows)
+    assert timing_anomalies([(65535, 2**32 - 48, 1), (0, 0, 2)]) == []
