@@ -1,4 +1,6 @@
 import os, tempfile, hashlib, json, subprocess, shutil, uuid, re, threading
+import errno
+import sqlite3
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 from fastapi import HTTPException
@@ -108,13 +110,33 @@ class Library:
 
     def upload(self, name, fp, storage, expected=None):
         safe_name(name)
+        need(storage in ("ram", "media", "usb"))
+        monitor = getattr(self.s, "monitor", None)
+        issue = "STORAGE_WRITE_" + storage.upper()
+        try:
+            result = self._upload(name, fp, storage, expected)
+        except (OSError, sqlite3.Error) as error:
+            if monitor is not None:
+                monitor.flag(issue, True)
+            if (
+                getattr(error, "errno", None)
+                in (errno.ENOSPC, getattr(errno, "EDQUOT", -1))
+                or getattr(error, "sqlite_errorcode", None) == sqlite3.SQLITE_FULL
+            ):
+                raise HTTPException(507, "Недостаточно места на накопителе") from error
+            raise HTTPException(503, "Ошибка записи в хранилище") from error
+        if monitor is not None:
+            monitor.flag(issue, False)
+        return result
+
+    def _upload(self, name, fp, storage, expected):
         directory = volume(self.root, storage)
         sha = hashlib.sha256()
         size = 0
-        with tempfile.NamedTemporaryFile(dir=directory, delete=False) as f:
-            path = Path(f.name)
+        path = None
         try:
-            with path.open("wb") as f:
+            with tempfile.NamedTemporaryFile(dir=directory, delete=False) as f:
+                path = Path(f.name)
                 while piece := fp.read(1024 * 1024):
                     size += len(piece)
                     need(size <= 2**31)
@@ -122,6 +144,7 @@ class Library:
                     sha.update(piece)
                 f.flush()
                 os.fsync(f.fileno())
+                identity = os.fstat(f.fileno())
             need(size)
             result = subprocess.run(
                 [
@@ -151,30 +174,50 @@ class Library:
             )
             digest = sha.hexdigest()
             need(expected is None or digest == expected)
-            dest = location(self.root, digest, storage)
             with self.s.lock:
-                if dest.exists():
+                dest = location(self.root, digest, storage)
+                need(os.path.samestat(path.lstat(), identity))
+                present = dest.exists()
+                if present:
+                    need(dest.is_file())
                     with dest.open("rb") as old:
                         need(hashlib.file_digest(old, "sha256").hexdigest() == digest)
-                else:
-                    path.replace(dest)
-                self.s.db.execute(
-                    "insert or ignore into files values(?,?,?,?)",
-                    (digest, storage, name, size),
-                )
+                    path.unlink()
+                    path = None
+                published = False
+                try:
+                    # Reserve the DB write before publishing a new object. Undo
+                    # only this upload's inode if the final commit fails.
+                    with self.s.db:
+                        self.s.db.execute("BEGIN IMMEDIATE")
+                        self.s.db.execute(
+                            "insert or ignore into files values(?,?,?,?)",
+                            (digest, storage, name, size),
+                        )
+                        if not present:
+                            path.replace(dest)
+                            path = None
+                            published = True
+                except Exception:
+                    if published and os.path.samestat(dest.lstat(), identity):
+                        dest.unlink()
+                    raise
             return dict(
                 file=digest,
                 name=name,
                 storage=storage,
                 info=info,
-                job=self.analyse(digest, storage, "mix"),
+                job=self._analyse(digest, storage, "mix", dest),
             )
         finally:
-            path.unlink(missing_ok=True)
+            if path is not None:
+                path.unlink(missing_ok=True)
 
     def analyse(self, key, storage, mode):
         need(mode in ("mix", "equal", "left", "right"))
-        path = location(self.root, key, storage)
+        return self._analyse(key, storage, mode, location(self.root, key, storage))
+
+    def _analyse(self, key, storage, mode, path):
         job = uuid.uuid4().hex
         self.jobs[job] = {"status": "queued", "file": key, "storage": storage}
 
@@ -223,7 +266,10 @@ class Library:
             except Exception:
                 self.jobs[job]["status"] = "failed"
 
-        self.workers.submit(run)
+        try:
+            self.workers.submit(run)
+        except RuntimeError:
+            self.jobs[job]["status"] = "failed"
         return job
 
     def change(self, key, storage, action, name, target):
@@ -243,7 +289,7 @@ class Library:
                     raise HTTPException(409, "Файл используется")
                 state = self.s.state()
                 if any(
-                    b.get("previousMedia") == storage + "/" + key
+                    b.get("previousMedia") == path.relative_to(self.root).as_posix()
                     for b in state.get("blocks", state.get("players", {})).values()
                 ):
                     raise HTTPException(409, "Дождитесь завершения старой версии трека")

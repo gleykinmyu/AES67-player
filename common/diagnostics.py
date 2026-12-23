@@ -1,7 +1,6 @@
 from collections import deque
 import sqlite3, time, threading, json, io, zipfile, csv, shutil
 from datetime import datetime, timezone
-from pathlib import Path
 
 
 def now():
@@ -14,67 +13,136 @@ class Monitor:
         self.lock = threading.RLock()
         self.events = deque(maxlen=10000)
         self.metrics = deque(maxlen=61)
-        self.db = sqlite3.connect(
-            root / "events.db", check_same_thread=False, isolation_level=None
-        )
-        self.db.executescript("""
-   CREATE TABLE IF NOT EXISTS issues(code TEXT PRIMARY KEY,severity TEXT,first TEXT,last TEXT,count INTEGER,active INTEGER,ack INTEGER,resolved TEXT);
-   CREATE TABLE IF NOT EXISTS events(time TEXT,code TEXT,status TEXT);
-   PRAGMA max_page_count=12000;
-  """)
         self.last = -1e9
         self.after = 0
         self.before = []
         self.stop = threading.Event()
         self.done = False
+        self.db = None
+        self._issues = {}
+        self._dirty = set()
+        self._pending = deque(maxlen=self.events.maxlen)
+        self._incident_pending = False
+        self._flush()
+
+    def _open(self):
+        db = sqlite3.connect(
+            self.root / "events.db",
+            timeout=0.05,
+            check_same_thread=False,
+            isolation_level=None,
+        )
+        try:
+            db.executescript("""
+                BEGIN IMMEDIATE;
+                CREATE TABLE IF NOT EXISTS issues(code TEXT PRIMARY KEY,severity TEXT,first TEXT,last TEXT,count INTEGER,active INTEGER,ack INTEGER,resolved TEXT);
+                CREATE TABLE IF NOT EXISTS events(time TEXT,code TEXT,status TEXT);
+                COMMIT;
+                PRAGMA max_page_count=12000;
+            """)
+            cursor = db.execute("select * from issues")
+            columns = [c[0] for c in cursor.description]
+            for row in cursor:
+                self._issues.setdefault(row[0], dict(zip(columns, row)))
+        except Exception:
+            db.close()
+            raise
+        self.db = db
+
+    def _append(self, code, status):
+        row = (now(), code, status)
+        self.events.append(row)
+        self._pending.append(row)
+
+    def _change(self, code, active, severity):
+        prior = self._issues.get(code)
+        if bool(prior and prior["active"]) == bool(active):
+            return False
+        ts = now()
+        if active:
+            self._issues[code] = dict(
+                code=code,
+                severity=severity,
+                first=prior["first"] if prior else ts,
+                last=ts,
+                count=prior["count"] + 1 if prior else 1,
+                active=1,
+                ack=0,
+                resolved=None,
+            )
+        else:
+            prior.update(active=0, resolved=ts)
+        self._dirty.add(code)
+        self._append(code, "active" if active else "resolved")
+        return True
+
+    def _flush(self):
+        # A logging failure must never change the result of an already-applied command.
+        try:
+            if self.db is None:
+                self._open()
+            if not self._pending:
+                return
+            issue = self._issues.get("DIAGNOSTICS_WRITE")
+            recovery = now() if issue and issue["active"] else None
+            with self.db:
+                self.db.execute("BEGIN IMMEDIATE")
+                self.db.executemany(
+                    """insert or replace into issues values(
+                    :code,:severity,:first,:last,:count,:active,:ack,:resolved)""",
+                    [self._issues[k] for k in self._dirty],
+                )
+                self.db.executemany("insert into events values(?,?,?)", self._pending)
+                if recovery:
+                    self.db.execute(
+                        "update issues set active=0,resolved=? where code='DIAGNOSTICS_WRITE'",
+                        (recovery,),
+                    )
+                    self.db.execute(
+                        "insert into events values(?,'DIAGNOSTICS_WRITE','resolved')",
+                        (recovery,),
+                    )
+                self.db.execute(
+                    "delete from events where rowid in (select rowid from events order by rowid desc limit -1 offset 100000) or julianday(time)<julianday('now','-30 days')"
+                )
+            self._pending.clear()
+            self._dirty.clear()
+            if recovery:
+                issue.update(active=0, resolved=recovery)
+                self.events.append((recovery, "DIAGNOSTICS_WRITE", "resolved"))
+        except (sqlite3.Error, OSError):
+            self._change("DIAGNOSTICS_WRITE", True, "error")
 
     def record(self, code, status):
         with self.lock:
-            row = (now(), code, status)
-            self.events.append(row)
-            self.db.execute("insert into events values(?,?,?)", row)
-            self.db.execute(
-                "delete from events where rowid in (select rowid from events order by rowid desc limit -1 offset 100000) or julianday(time)<julianday('now','-30 days')"
-            )
+            self._append(code, status)
+            self._flush()
 
     def flag(self, code, active, severity="error"):
         with self.lock:
-            prior = self.db.execute(
-                "select active from issues where code=?", (code,)
-            ).fetchone()
-            if not active and (not prior or not prior[0]):
+            if not self._change(code, active, severity):
                 return
-            ts = now()
-            if active:
-                if prior and prior[0]:
-                    return
-                self.db.execute(
-                    """insert into issues values(?,?,?,?,1,1,0,null) on conflict(code) do update set last=excluded.last,count=count+1,active=1,ack=0,resolved=null""",
-                    (code, severity, ts, ts),
-                )
-                if time.monotonic() - self.last > 90:
-                    self.before = list(self.metrics)
-                    self.after = 15
-                    self.last = time.monotonic()
-            else:
-                self.db.execute(
-                    "update issues set active=0,resolved=? where code=?", (ts, code)
-                )
-            self.record(code, "active" if active else "resolved")
+            if active and time.monotonic() - self.last > 90:
+                self.before = list(self.metrics)
+                self.after = 15
+                self.last = time.monotonic()
+            self._flush()
 
     def ack(self, code):
         with self.lock:
-            if self.db.execute(
-                "update issues set ack=1 where code=? and ack=0", (code,)
-            ).rowcount:
+            issue = self._issues.get(code)
+            if issue and not issue["ack"]:
+                issue["ack"] = 1
+                self._dirty.add(code)
                 self.record(code, "ack")
 
     def summary(self):
         with self.lock:
-            cursor = self.db.execute("select * from issues order by last desc")
-            issues = [
-                dict(zip([c[0] for c in cursor.description], row)) for row in cursor
-            ]
+            issues = sorted(
+                (dict(i) for i in self._issues.values()),
+                key=lambda i: i["last"],
+                reverse=True,
+            )
             flags = [i["severity"] for i in issues if i["active"]]
             severity = next(
                 (s for s in ["critical", "error", "warning"] if s in flags),
@@ -91,7 +159,12 @@ class Monitor:
     def sample(self, service, brokers=()):
         with self.lock:
             previous = self.metrics[-1] if self.metrics else {}
-        data = {"time": now(), "free": shutil.disk_usage(self.root).free}
+        try:
+            free = shutil.disk_usage(self.root).free
+        except OSError:
+            free = None
+        data = {"time": now(), "free": free}
+        self.flag("STORAGE_STATUS", free is None)
         try:
             state = service.state()
             data.update(
@@ -144,16 +217,25 @@ class Monitor:
         except Exception:
             self.flag("ENGINE", True, "critical")
         self.flag("MQTT", any(not b.online or b.error for b in brokers), "warning")
-        self.flag("SPACE", data["free"] < 128 * 1024**2, "warning")
+        if free is not None:
+            self.flag("SPACE", free < 128 * 1024**2, "warning")
         with self.lock:
             self.metrics.append(data)
             if self.after:
                 self.before.append(data)
                 self.after -= 1
-                if not self.after:
-                    p = self.root / "incident.tmp"
+                self._incident_pending = not self.after
+            if self._incident_pending:
+                p = self.root / "incident.tmp"
+                try:
                     p.write_text(json.dumps(self.before))
                     p.replace(self.root / "incident.json")
+                    self._incident_pending = False
+                except OSError:
+                    self._change("DIAGNOSTICS_INCIDENT", True, "error")
+                else:
+                    self._change("DIAGNOSTICS_INCIDENT", False, "error")
+            self._flush()
 
     def loop(self, service, brokers):
         while not self.stop.is_set():
@@ -170,7 +252,19 @@ class Monitor:
                 out = io.StringIO()
                 w = csv.writer(out)
                 w.writerow(["time", "code", "status"])
-                w.writerows(self.db.execute("select * from events order by rowid"))
+                if self.db is None:
+                    w.writerows(self.events)
+                else:
+                    try:
+                        rows = self.db.execute(
+                            "select * from events order by rowid"
+                        ).fetchall()
+                    except sqlite3.Error:
+                        self._change("DIAGNOSTICS_WRITE", True, "error")
+                        w.writerows(self.events)
+                    else:
+                        w.writerows(rows)
+                        w.writerows(self._pending)
                 z.writestr("events.csv", out.getvalue())
                 z.writestr("health.json", json.dumps(self.summary()))
                 z.writestr("metrics.json", json.dumps(list(self.metrics)))

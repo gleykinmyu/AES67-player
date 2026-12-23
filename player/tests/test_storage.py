@@ -1,7 +1,13 @@
 import pytest
 import json
+import errno
+import hashlib
+import io
+import sqlite3
+from types import SimpleNamespace
 from pathlib import Path
 from fastapi import HTTPException
+from common.diagnostics import Monitor
 from common.storage import Library, volume
 from player.model import Document
 from player.service import Service
@@ -29,9 +35,6 @@ def test_late_usb_checks_uuid_mount_and_identity(tmp_path, monkeypatch):
 
 
 def test_no_fallback_to_empty_usb_directory(tmp_path, monkeypatch):
-    import io
-    from types import SimpleNamespace
-
     monkeypatch.setenv("PLAYER_USB_LATE", "1")
     monkeypatch.setenv("PLAYER_USB_UUID", "AABB")
     target = tmp_path / "usb" / "volume"
@@ -43,6 +46,129 @@ def test_no_fallback_to_empty_usb_directory(tmp_path, monkeypatch):
         assert not list(target.iterdir())
     finally:
         lib.workers.shutdown()
+
+
+@pytest.fixture
+def library(tmp_path, monkeypatch):
+    s = Service(tmp_path)
+    s.monitor = Monitor(tmp_path)
+    lib = Library(s)
+    lib.workers.shutdown()
+    monkeypatch.setattr(
+        "common.storage.subprocess.run",
+        lambda *a, **kw: SimpleNamespace(
+            returncode=0, stdout=b'{"streams":[{"channels":1}]}'
+        ),
+    )
+    try:
+        yield lib
+    finally:
+        s.monitor.db.close()
+        s.db.close()
+
+
+@pytest.mark.parametrize("failure", ["fsync", "sqlite_full", "rename"])
+def test_failed_upload_leaves_no_orphans(library, tmp_path, monkeypatch, failure):
+    db = library.s.db
+    with monkeypatch.context() as patch:
+
+        def no_space(*args):
+            raise OSError(errno.ENOSPC, "no space")
+
+        if failure == "fsync":
+            patch.setattr("common.storage.os.fsync", no_space)
+        elif failure == "rename":
+            patch.setattr(Path, "replace", no_space)
+        else:
+            db.executescript("""
+                CREATE TABLE padding(data BLOB);
+                CREATE TRIGGER allocate BEFORE INSERT ON files BEGIN
+                INSERT INTO padding VALUES (zeroblob(131072));
+                END;
+            """)
+            pages = db.execute("pragma page_count").fetchone()[0]
+            db.execute(f"pragma max_page_count={pages}")
+        with pytest.raises(HTTPException) as exc:
+            library.upload("song.wav", io.BytesIO(b"music"), "media")
+        assert exc.value.status_code == 507
+    assert not db.in_transaction
+    assert not list((tmp_path / "media").iterdir())
+    assert not db.execute("select * from files").fetchall()
+    assert not library.jobs
+    issue = library.s.monitor.summary()["issues"][0]
+    assert issue["code"] == "STORAGE_WRITE_MEDIA" and issue["active"]
+    db.execute("pragma max_page_count=12000")
+    result = library.upload("song.wav", io.BytesIO(b"music"), "media")
+    assert (tmp_path / "media" / result["file"]).read_bytes() == b"music"
+    assert db.execute("select hash from files").fetchall() == [(result["file"],)]
+    assert library.jobs[result["job"]]["status"] == "failed"
+    assert library.s.monitor.summary()["issues"][0]["resolved"]
+
+
+@pytest.mark.parametrize("existing", [True, False])
+def test_commit_failure_rolls_back_only_new_file(library, tmp_path, existing):
+    db = library.s.db
+    folder = tmp_path / "media"
+    folder.mkdir(exist_ok=True)
+    data = b"existing"
+    dest = folder / hashlib.sha256(data).hexdigest()
+    if existing:
+        dest.write_bytes(data)
+        identity = dest.stat()
+    seen = []
+
+    def deny_commit(action, op, *args):
+        if action == sqlite3.SQLITE_TRANSACTION and op == "COMMIT":
+            seen.append(dest.read_bytes())
+            return sqlite3.SQLITE_DENY
+        return sqlite3.SQLITE_OK
+
+    db.set_authorizer(deny_commit)
+    with pytest.raises(HTTPException) as exc:
+        library.upload("music.wav", io.BytesIO(data), "media")
+    db.set_authorizer(None)
+    assert seen == [data]
+    assert exc.value.status_code == 503
+    assert not db.in_transaction
+    assert not db.execute("select * from files").fetchall()
+    if existing:
+        assert list(folder.iterdir()) == [dest] and dest.read_bytes() == data
+        assert dest.stat().st_ino == identity.st_ino
+    else:
+        assert not list(folder.iterdir())
+
+
+def test_upload_does_not_overwrite_different_bytes(library, tmp_path):
+    folder = tmp_path / "media"
+    folder.mkdir(exist_ok=True)
+    dest = folder / hashlib.sha256(b"expected").hexdigest()
+    dest.write_bytes(b"old")
+    with pytest.raises(HTTPException) as exc:
+        library.upload("song.wav", io.BytesIO(b"expected"), "media")
+    assert exc.value.status_code == 422
+    assert list(folder.iterdir()) == [dest] and dest.read_bytes() == b"old"
+    assert not library.s.db.execute("select * from files").fetchall()
+
+
+def test_late_usb_preserves_track_still_playing(library, tmp_path, monkeypatch):
+    monkeypatch.setenv("PLAYER_USB_LATE", "1")
+    monkeypatch.setenv("PLAYER_USB_UUID", "AABB")
+    folder = tmp_path / "usb" / "volume"
+    folder.mkdir(parents=True)
+    (folder.parent / "device.json").write_text(
+        json.dumps(dict(uuid="AABB", dev=folder.stat().st_dev))
+    )
+    monkeypatch.setattr(Path, "is_mount", lambda self: self == folder)
+    key = library.upload("song.wav", io.BytesIO(b"music"), "usb")["file"]
+    monkeypatch.setattr(
+        library.s,
+        "state",
+        lambda: {"players": {"1": {"previousMedia": "usb/volume/" + key}}},
+    )
+    with pytest.raises(HTTPException) as exc:
+        library.change(key, "usb", "delete", "", "")
+    assert exc.value.status_code == 409
+    assert (folder / key).read_bytes() == b"music"
 
 
 def test_transfer(player, tmp_path, monkeypatch):
