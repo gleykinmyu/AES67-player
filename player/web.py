@@ -281,7 +281,7 @@ def create(v2=True):
 
     @private.get("/jobs")
     def jobs():
-        return library.jobs.copy()
+        return library.jobs
 
     @private.get("/backup")
     def backup():
@@ -322,7 +322,7 @@ def create(v2=True):
                     ) or any(
                         job.get("storage") == "usb"
                         and job["status"] in ("queued", "running")
-                        for job in library.jobs.copy().values()
+                        for job in library.jobs.values()
                     ):
                         raise Error("USB_BUSY", 409)
             monitor.record("HOST_REQUEST", action)
@@ -399,7 +399,7 @@ def create(v2=True):
                     if v2:
                         cursor = data["engine"], data["seq"]
                     if "jobs" in channels:
-                        data["jobs"] = library.jobs.copy()
+                        data["jobs"] = library.jobs
                 except Error as e:
                     data = {"error": e.code}
                 if not auth.valid(sid):

@@ -1,6 +1,8 @@
 import os, tempfile, hashlib, json, subprocess, shutil, uuid, re, threading
 import errno
 import sqlite3
+import time
+from collections import deque
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 from fastapi import HTTPException
@@ -74,8 +76,38 @@ class Library:
     def __init__(self, service):
         self.s = service
         self.root = service.home
-        self.jobs = {}
+        self._jobs = {}
+        self._finished = deque()
+        self._jobs_lock = threading.Lock()
         self.workers = ThreadPoolExecutor(2)
+
+    def _prune(self, now):
+        while self._finished and (
+            len(self._finished) > 100 or self._finished[0][0] <= now - 86400
+        ):
+            _, job = self._finished.popleft()
+            del self._jobs[job]
+
+    @property
+    def jobs(self):
+        # Replace rows on transition, so a slow WS sender retains a stable snapshot.
+        with self._jobs_lock:
+            self._prune(time.monotonic())
+            return self._jobs.copy()
+
+    def update_job(self, job, status, **fields):
+        with self._jobs_lock:
+            if status == "queued" and len(self._jobs) - len(self._finished) >= 128:
+                status = "failed"
+                fields["code"] = "QUEUE_FULL"
+            self._jobs[job] = dict(self._jobs.get(job, {}), status=status, **fields)
+            if status in ("completed", "failed"):
+                now = time.monotonic()
+                self._finished.append((now, job))
+                self._prune(now)
+        if status == "failed" and hasattr(self.s, "monitor"):
+            self.s.monitor.record("JOB_FAILED", fields.get("code", "ANALYSIS"))
+        return status != "failed"
 
     def list(self):
         with self.s.lock:
@@ -219,11 +251,12 @@ class Library:
 
     def _analyse(self, key, storage, mode, path):
         job = uuid.uuid4().hex
-        self.jobs[job] = {"status": "queued", "file": key, "storage": storage}
+        if not self.update_job(job, "queued", file=key, storage=storage):
+            return job
 
         def run():
             try:
-                self.jobs[job]["status"] = "running"
+                self.update_job(job, "running")
                 if os.getenv("ANALYSE"):
                     data = json.loads(
                         subprocess.check_output(
@@ -262,14 +295,14 @@ class Library:
                         "insert or replace into analysis values(?,?,?)",
                         (key, mode, json.dumps(data)),
                     )
-                self.jobs[job].update(status="completed", result=data)
+                self.update_job(job, "completed", result=data)
             except Exception:
-                self.jobs[job]["status"] = "failed"
+                self.update_job(job, "failed")
 
         try:
             self.workers.submit(run)
         except RuntimeError:
-            self.jobs[job]["status"] = "failed"
+            self.update_job(job, "failed")
         return job
 
     def change(self, key, storage, action, name, target):

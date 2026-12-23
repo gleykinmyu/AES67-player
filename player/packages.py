@@ -18,20 +18,26 @@ def enqueue(service, library, fp, version, as_name):
             check(staging.tell() + len(piece) <= MAX_BYTES + 2**23, "LIMIT")
             staging.write(piece)
         staging.seek(0)
-        entry = library.jobs[job] = dict(kind="import", status="queued")
+        if not library.update_job(job, "queued", kind="import"):
+            staging.close()
+            return dict(job=job)
 
         def worker():
             with staging:
-                entry["status"] = "running"
+                library.update_job(job, "running")
                 try:
                     result = import_package(
                         service, library, staging, version, True, as_name
                     )
-                    entry.update(status="completed", version=result["version"])
+                    library.update_job(job, "completed", version=result["version"])
                 except Exception as exc:
-                    entry.update(status="failed", code=getattr(exc, "code", "PACKAGE"))
+                    library.update_job(job, "failed", code=getattr(exc, "code", "PACKAGE"))
 
-        library.workers.submit(worker)
+        try:
+            library.workers.submit(worker)
+        except RuntimeError:
+            library.update_job(job, "failed", code="PACKAGE")
+            raise
     except BaseException:
         staging.close()
         raise
