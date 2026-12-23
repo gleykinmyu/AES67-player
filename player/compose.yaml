@@ -33,7 +33,7 @@ services:
     image: local/player-control:${PLAYER_VERSION:-dev}
     build: {context: .., dockerfile: player/Dockerfile, target: control}
     environment:
-      PLAYER_V2: ${PLAYER_V2:-0}
+      PLAYER_V2: "1"
       PLAYER_ORIGIN: ${PLAYER_ORIGIN:-https://localhost:8443}
       PLAYER_TOKENS: "${PLAYER_TOKENS:-0}"
       PLAYER_IDLE: "${PLAYER_IDLE:-3600}"

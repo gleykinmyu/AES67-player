@@ -8,13 +8,12 @@ from pathlib import Path
 import time
 from typing import Literal
 from pydantic import Field, ValidationError
-from common.storage import location
+from common.storage import Catalog, location
 from player import store_v2 as store
 from player.ipc import Error, call
 from player.model import Id
 from player.model_v2 import Installation, Record
 from fastapi import HTTPException
-from player.service import Service
 
 
 class Selection(Record):
@@ -54,12 +53,11 @@ def ensure(condition, code="CONFLICT", status=409):
         raise Error(code, status)
 
 
-class Control:
-    metadata = Service.metadata
-
+class Control(Catalog):
     def __init__(self, home):
         self.home = home
         self.lock = threading.RLock()
+        store.initialize(home)
         self.db = sqlite3.connect(
             home / "library.db", isolation_level=None, check_same_thread=False
         )

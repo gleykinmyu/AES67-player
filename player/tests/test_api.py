@@ -9,7 +9,7 @@ def test_admin(player, tmp_path, monkeypatch):
     monkeypatch.setenv("PLAYER_PASSWORD", password)
     monkeypatch.setenv("PLAYER_TOKENS", "1")
     origin = "https://localhost:8443"
-    app = create()
+    app = create(False)
     with TestClient(app, base_url=origin, headers={"origin": origin}) as c:
 
         def get(url):
@@ -176,7 +176,7 @@ def test_idle_socket(player, tmp_path, monkeypatch):
     monkeypatch.setenv("PLAYER_PASSWORD", password)
     monkeypatch.setenv("PLAYER_IDLE", "1")
     origin = "https://localhost:8443"
-    with TestClient(create(), base_url=origin, headers={"origin": origin}) as c:
+    with TestClient(create(False), base_url=origin, headers={"origin": origin}) as c:
         assert (
             c.post("/api/v1/auth/login", json=dict(password=password)).status_code
             == 200
@@ -199,7 +199,7 @@ def test_installation_reset(player, tmp_path, monkeypatch):
     monkeypatch.setenv("PLAYER_PASSWORD", password)
     origin = "https://localhost:8443"
     with TestClient(
-        create(), base_url=origin + "/api/v1/", headers={"origin": origin}
+        create(False), base_url=origin + "/api/v1/", headers={"origin": origin}
     ) as c:
         login = c.post("auth/login", json=dict(password=password))
         c.headers["x-csrf"] = login.json()["csrf"]

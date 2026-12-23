@@ -146,3 +146,37 @@ def test_empty_and_conflicts(source):
         assert store.migrate(db, 0, 9) == {}
         assert not store.read(db, "active")[1].groups
         assert store.high_water(db)["players"] == 0
+
+
+def test_empty_installation_survives_restart(tmp_path):
+    from player.control_v2 import Control
+
+    first = Control(tmp_path)
+    with closing(first.db):
+        assert not first.doc.players and not first.doc.groups and not first.doc.messages
+        assert len(first.doc.outputs) == 8
+        assert first.draft()["nextId"] == dict(players=1, groups=1, messages=1)
+        identity = first.node, first.doc.installationId
+        doc = first.doc.model_copy(deep=True)
+        doc.outputs[0].name = "Проверка"
+        store.save_draft(first.db, 1, 0, doc)
+    second = Control(tmp_path)
+    with closing(second.db):
+        assert (second.node, second.doc.installationId) == identity
+        assert second.draft()["document"]["outputs"][0]["name"] == "Проверка"
+        assert second.doc.outputs[0].name == "CH1"
+
+
+def test_no_silent_replacement(source, tmp_path):
+    from player.control_v2 import Control
+    from player.ipc import Error
+
+    before = source.read_bytes()
+    with pytest.raises(Error, match="MIGRATION_REQUIRED"):
+        Control(tmp_path)
+    assert source.read_bytes() == before
+    source.rename(tmp_path / "old.db")
+    (tmp_path / "active").write_bytes(b"old")
+    with pytest.raises(ValueError, match="DATABASE_MISSING"):
+        Control(tmp_path)
+    assert not source.exists()

@@ -44,6 +44,14 @@ def location(root, key, storage):
     return p
 
 
+class Catalog:
+    def metadata(self, key, storage, mode):
+        row = self.db.execute(
+            "SELECT body FROM analysis WHERE hash=? AND mode=?", (key, mode)
+        ).fetchone()
+        return json.loads(row[0]) if row else {}
+
+
 class Library:
     def __init__(self, service):
         self.s = service

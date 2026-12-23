@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import sqlite3
+import secrets
 from contextlib import closing, contextmanager
 from pathlib import Path
 
@@ -142,7 +143,55 @@ def _legacy_ids(active, staged):
     return {key: n for n, key in enumerate(ordered, 1)}
 
 
-def _create(db, active, staged, revision, draft, media_root):
+def initialize(home):
+    """Create a silent installation once, without opening a legacy service."""
+    path = home / "library.db"
+    if path.exists():
+        return
+    if any(
+        (home / name).exists()
+        for name in (
+            "active",
+            "previous",
+            "playback",
+            "library.db-wal",
+            "library.db-shm",
+        )
+    ):
+        raise ValueError("DATABASE_MISSING")
+    empty = Document(
+        playerId="player-" + secrets.token_hex(8),
+        nodeId="node-" + secrets.token_hex(8),
+        scenes={},
+        messages={},
+        shows={},
+        active={},
+        routes={},
+    )
+    # SQLite commits all tables together. Publish without replacing a concurrent writer.
+    tmp = home / (".library-" + secrets.token_hex(12))
+    try:
+        with closing(sqlite3.connect(tmp)) as db, writing(db):
+            db.execute(
+                "CREATE TABLE files(hash TEXT,storage TEXT,name TEXT,size INTEGER,PRIMARY KEY(hash,storage))"
+            )
+            db.execute(
+                "CREATE TABLE analysis(hash TEXT,mode TEXT,body TEXT,PRIMARY KEY(hash,mode))"
+            )
+            _create(db, empty, empty, 1, 0, None, fresh=True)
+        tmp.chmod(0o600)
+        try:
+            if os.name == "nt":
+                tmp.rename(path)  # Windows rename refuses an existing destination.
+            else:
+                os.link(tmp, path)
+        except FileExistsError:
+            pass
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _create(db, active, staged, revision, draft, media_root, *, fresh=False):
     mapping = _legacy_ids(active, staged)
     device = Device(schemaVersion=2, nodeId=active.nodeId)
     # Do not use executescript: its implicit commit would split this migration.
@@ -165,7 +214,11 @@ def _create(db, active, staged, revision, draft, media_root):
         ("groups", "scenes", "scene_sequence"),
         ("messages", "messages", "message_sequence"),
     ):
-        old = db.execute(f"SELECT highest FROM {table} WHERE id=1").fetchone()
+        old = (
+            None
+            if fresh
+            else db.execute(f"SELECT highest FROM {table} WHERE id=1").fetchone()
+        )
         marks[kind] = max(
             old[0] if old else 0,
             max(getattr(active, field), default=0),

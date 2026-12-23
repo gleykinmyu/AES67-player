@@ -54,6 +54,7 @@ def run(root, port, check):
         PLAYER_KEY=secrets.token_hex(32),
         PLAYER_ORIGIN=origin,
         PLAYER_DEMO="1",
+        PLAYER_V2="1",
         PLAYER_TOKENS="0",
     )
     analyser = binary.with_name("analyse")
@@ -117,11 +118,11 @@ def run(root, port, check):
         else:
             raise TimeoutError("HTTPS")
         if check:
-            r, _ = request("POST", "/api/v1/auth/login", dict(password=password))
+            r, _ = request("POST", "/api/v2/auth/login", dict(password=password))
             headers = dict(Cookie=r.getheader("set-cookie").split(";")[0])
 
             def status():
-                return json.loads(request("GET", "/api/v1/state", **headers)[1])
+                return json.loads(request("GET", "/api/v2/state", **headers)[1])
 
             first = status()
             time.sleep(0.1)
@@ -159,4 +160,4 @@ if __name__ == "__main__":
         with tempfile.TemporaryDirectory() as folder:
             run(Path(folder), free_port(), True)
     else:
-        run(Path("state/demo").resolve(), options.port, False)
+        run(Path("state/demo-v2").resolve(), options.port, False)

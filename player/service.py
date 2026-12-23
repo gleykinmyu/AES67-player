@@ -1,9 +1,10 @@
+from common.storage import Catalog
 import json, sqlite3, threading, math, time
 from player.model import Document
 from player.ipc import call, Error
 
 
-class Service:
+class Service(Catalog):
     def __init__(self, home):
         self.home = home
         self.lock = threading.RLock()
@@ -106,12 +107,6 @@ class Service:
                 self.db.rollback()
                 raise
             return self.draft()
-
-    def metadata(self, key, storage, mode):
-        row = self.db.execute(
-            "select body from analysis where hash=? and mode=?", (key, mode)
-        ).fetchone()
-        return json.loads(row[0]) if row else {}
 
     def apply(self, version, confirm=False):
         with self.lock:

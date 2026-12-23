@@ -67,7 +67,7 @@ class Snapshots:
 
 def create(v2=None):
     if v2 is None:
-        v2 = os.getenv("PLAYER_V2") == "1"
+        v2 = os.getenv("PLAYER_V2", "1") == "1"
     if v2:
         from player.mqtt_v2 import Broker, Bridge, persist, load
     else:
