@@ -2,7 +2,51 @@
 #include "sink.hpp"
 #include <cassert>
 #include <fstream>
+static void transferErrors() {
+  audio::SinkStats stats;
+  uint8_t pcm[240 * 24]{};
+  auto send = [&](std::initializer_list<int> writes, int waited, int recovered,
+                  bool silence = false) {
+    int offset = 0;
+    auto result = writes.begin();
+    bool ok = stats.transfer(
+        pcm, 240, silence,
+        [&](const uint8_t *data, int n) {
+          assert(result != writes.end());
+          assert(data == pcm + offset * 24 && n == 240 - offset);
+          int k = *result++;
+          offset += std::max(0, k);
+          return k;
+        },
+        [&] { return waited; },
+        [&](int err) {
+          assert(err == -EPIPE || err == -EIO);
+          return recovered;
+        });
+    assert(result == writes.end());
+    return ok;
+  };
+  assert(!send({96, -EAGAIN}, 0, 0));
+  assert(stats.waitTimeouts == 1 && stats.lostFrames == 144 &&
+         stats.writtenFrames == 96 && !stats.xruns);
+  assert(send({96, -EAGAIN, 144}, -EPIPE, 0, true));
+  assert(stats.waitErrors == 1 && stats.recoveries == 1 && stats.xruns == 1);
+  assert(stats.writtenFrames == 336 && stats.lostFrames == 144 &&
+         stats.forcedSilenceFrames == 240);
+  assert(!send({96, 0}, 0, 0));
+  assert(stats.writeErrors == 1 && stats.lostFrames == 288);
+  assert(!send({96, -EIO}, 0, -EIO));
+  assert(stats.recoveryFailures == 1 && stats.xruns == 1 &&
+         stats.writeErrors == 2 && stats.lostFrames == 432);
+  assert(send({96, -EAGAIN, 72, -EPIPE, 72}, 1, 0));
+  assert(stats.xruns == 2 && stats.recoveries == 2 && stats.writeErrors == 3);
+  assert(stats.writtenFrames + stats.lostFrames == 5 * 240);
+  assert(!send({96, -EAGAIN, -EPIPE}, -EPIPE, 0, true));
+  assert(stats.lostFrames == 576 && stats.forcedSilenceFrames == 336);
+}
+
 int main() {
+  transferErrors();
   audio::Engine e(16, 8);
   for (int b = 0; b < 16; b++)
     for (int c = 0; c < 8; c++)

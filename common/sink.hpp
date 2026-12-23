@@ -2,6 +2,7 @@
 #include "audio.hpp"
 #include "queue.hpp"
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <fstream>
 #include <thread>
@@ -13,7 +14,64 @@ using Clock = std::chrono::steady_clock;
 struct Packet {
   uint8_t bytes[Max * 24];
 };
-class Sink {
+struct SinkStats {
+  std::atomic<uint64_t> xruns{}, drops{}, writtenFrames{}, lostFrames{},
+      waitTimeouts{}, waitErrors{}, writeErrors{}, recoveries{},
+      recoveryFailures{}, forcedSilenceFrames{}, skippedFrames{};
+
+  // The device is nonblocking. Retry only the unwritten suffix, and bound
+  // retries even when wait() repeatedly reports readiness without progress.
+  template <typename Write, typename Wait, typename Recover>
+  bool transfer(const uint8_t *data, int frames, bool silence, Write write,
+                Wait wait, Recover recover) {
+    int offset = 0, stalls = 0;
+    bool recovered = false;
+    while (offset < frames) {
+      int result = write(data + offset * 24, frames - offset);
+      if (result > 0) {
+        offset += result;
+        stalls = 0;
+        continue;
+      }
+      if (result == -EAGAIN) {
+        result = wait();
+        if (result > 0 && ++stalls <= 8)
+          continue;
+        if (result >= 0) {
+          if (result == 0)
+            ++waitTimeouts;
+          else
+            ++writeErrors;
+          break;
+        }
+        ++waitErrors;
+      } else {
+        ++writeErrors;
+        if (result == 0)
+          break;
+      }
+      if (result == -EPIPE)
+        ++xruns;
+      if (recovered)
+        break;
+      if (recover(result) < 0) {
+        ++recoveryFailures;
+        break;
+      }
+      ++recoveries;
+      recovered = true;
+    }
+    writtenFrames += offset;
+    if (silence)
+      forcedSilenceFrames += offset;
+    if (offset == frames)
+      return true;
+    lostFrames += frames - offset;
+    return false;
+  }
+};
+
+class Sink : public SinkStats {
   Queue<Packet> fifo{128};
   std::atomic<bool> done = false;
   std::atomic<bool> writeFailed = false;
@@ -24,7 +82,6 @@ class Sink {
 #endif
 public:
   int frames;
-  uint64_t xruns = 0, drops = 0;
   bool live = false;
   Sink(std::string name, int n) : frames(n) {
     if (n <= 0 || n > Max)
@@ -87,34 +144,27 @@ public:
       }
     });
   }
-  bool send(const uint8_t *data) {
+  bool send(const uint8_t *data, bool silence = false) {
 #ifdef __linux__
-    if (device) {
-      for (int i = 0; i < frames;) {
-        int k = snd_pcm_writei(device, data + i * 24, frames - i);
-        if (k == -EAGAIN) {
-          if (snd_pcm_wait(device, 100) <= 0)
-            return false;
-          continue;
-        }
-        if (k < 0) {
-          ++xruns;
-          return snd_pcm_recover(device, k, 1) >= 0;
-        }
-        if (!k)
-          return false;
-        i += k;
-      }
-    }
+    if (device)
+      return transfer(data, frames, silence,
+                      [&](auto p, int n) { return snd_pcm_writei(device, p, n); },
+                      [&] { return snd_pcm_wait(device, 100); },
+                      [&](int err) { return snd_pcm_recover(device, err, 1); });
 #endif
     if (writer.joinable()) {
       Packet packet;
       std::memcpy(packet.bytes, data, 24 * frames);
       if (writeFailed || !fifo.push(packet)) {
         ++drops;
+        lostFrames += frames;
         return false;
       }
     }
+    // For File this is FIFO acceptance, not durable storage.
+    writtenFrames += frames;
+    if (silence)
+      forcedSilenceFrames += frames;
     return true;
   }
   ~Sink() {

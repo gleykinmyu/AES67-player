@@ -98,7 +98,9 @@ struct Controller {
     Clock::time_point time;
   };
   std::deque<Entry> cache;
-  std::atomic<uint64_t> processing = 0, late = 0, xruns = 0, drops = 0;
+  std::atomic<uint64_t> processing = 0, late = 0;
+  const SinkStats &sink;
+  explicit Controller(const SinkStats &stats) : sink(stats) {}
   std::atomic<bool> healthy = true;
   bool live = false, fallback = false;
   std::string source = "internal", uuid;
@@ -492,8 +494,17 @@ struct Controller {
                 {"streamWorkers", Stream::count()},
                 {"renderUs", processing.load()},
                 {"wakeUs", late.load()},
-                {"xruns", xruns.load()},
-                {"drops", drops.load()}};
+                {"xruns", sink.xruns.load()},
+                {"drops", sink.drops.load()},
+                {"writtenFrames", sink.writtenFrames.load()},
+                {"lostFrames", sink.lostFrames.load()},
+                {"waitTimeouts", sink.waitTimeouts.load()},
+                {"waitErrors", sink.waitErrors.load()},
+                {"writeErrors", sink.writeErrors.load()},
+                {"recoveries", sink.recoveries.load()},
+                {"recoveryFailures", sink.recoveryFailures.load()},
+                {"forcedSilenceFrames", sink.forcedSilenceFrames.load()},
+                {"skippedFrames", sink.skippedFrames.load()}};
     if (v2) {
       result["installationId"] = active->installation;
       result["routes"] = J::array();
@@ -737,8 +748,8 @@ int main(int argc, char **argv) {
   try {
     const int renderCpu = splitWorkers();
     Server server, stop(true);
-    auto c = std::make_unique<Controller>();
     Sink sink(argc > 1 ? argv[1] : "null", 240);
+    auto c = std::make_unique<Controller>(sink);
     c->live = sink.live;
     c->restore();
     std::thread monitor;
@@ -767,11 +778,12 @@ int main(int argc, char **argv) {
             0,
             std::chrono::duration_cast<std::chrono::microseconds>(start - tick)
                 .count());
-        if (!c->healthy)
+        bool silence = !c->rt.outputReady;
+        if (silence)
           std::fill_n(c->rt.engine.pcm.data(), 240 * 24, 0);
         auto io = Clock::now();
-        auto before = sink.xruns;
-        bool ok = sink.send(c->rt.engine.pcm.data()) && sink.xruns == before;
+        auto before = sink.xruns.load();
+        bool ok = sink.send(c->rt.engine.pcm.data(), silence) && sink.xruns == before;
 #ifdef TEST_SLOW_PREPARE
         // Removing the test flag can briefly deny stat() on Windows.
         std::error_code flagError;
@@ -796,12 +808,12 @@ int main(int argc, char **argv) {
           auto lag =
               std::chrono::duration_cast<std::chrono::microseconds>(now - tick)
                   .count();
-          c->rt.discontinuity(std::max<int64_t>(0, lag) * 48 / 1000);
+          auto skipped = std::max<int64_t>(0, lag) * 48 / 1000;
+          sink.skippedFrames += skipped;
+          c->rt.discontinuity(skipped);
           tick = now;
         }
         c->healthy = ok;
-        c->xruns = sink.xruns;
-        c->drops = sink.drops;
         tick += 5ms;
         if (!sink.live || !ok)
           std::this_thread::sleep_until(tick);
