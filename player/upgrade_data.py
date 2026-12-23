@@ -60,6 +60,8 @@ def seed_runtime(data):
     control = Control(data)
     control.monitor = Monitor(data)
     try:
+        if control.monitor.db is None:
+            raise ValueError("DIAGNOSTICS_WRITE")
         for _ in range(100):
             try:
                 status = control.state()
@@ -128,7 +130,8 @@ def seed_runtime(data):
             raise ValueError("CHECKPOINT")
         snapshot.inspect(data)
     finally:
-        control.monitor.db.close()
+        if control.monitor.db is not None:
+            control.monitor.db.close()
         control.db.close()
 
 

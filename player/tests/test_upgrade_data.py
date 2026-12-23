@@ -84,3 +84,9 @@ def test_exchange(tmp_path):
     assert (right / "old").exists() and (left / "new").exists()
     upgrade_data.exchange(left, right)
     assert (left / "old").exists() and (right / "new").exists()
+
+
+def test_seed_rejects_inaccessible_journal(tmp_path):
+    (tmp_path / "events.db").mkdir()
+    with pytest.raises(ValueError, match="DIAGNOSTICS_WRITE"):
+        upgrade_data.seed_runtime(tmp_path)

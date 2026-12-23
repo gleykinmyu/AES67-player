@@ -21,7 +21,8 @@ def export(path, v2=False):
             )
         finally:
             app.state.service.db.close()
-            app.state.service.monitor.db.close()
+            if app.state.service.monitor.db is not None:
+                app.state.service.monitor.db.close()
 
 
 if __name__ == "__main__":
