@@ -56,5 +56,58 @@ int main() {
   }
   ready.set_value();
   assert(timedOut);
-  std::this_thread::sleep_for(50ms);
+  auto idle = [] {
+    auto deadline = std::chrono::steady_clock::now() + 2s;
+    while (Stream::count()) {
+      assert(std::chrono::steady_clock::now() < deadline);
+      std::this_thread::sleep_for(2ms);
+    }
+  };
+  idle();
+  // Saturate the pool with unresponsive readers after their prefixes.
+  // Cancellation must not free a slot until its worker actually returns.
+  std::promise<void> unplugged;
+  auto unplug = unplugged.get_future().share();
+  auto freeze = [unplug](const SampleSink &send) {
+    std::vector<float> prefix(24000, .125f);
+    send(prefix.data(), prefix.size());
+    unplug.wait();
+  };
+  std::vector<std::unique_ptr<Stream>> hung;
+  for (int n = 0; n < 64; ++n)
+    hung.push_back(std::make_unique<Stream>(freeze, 2s));
+  assert(Stream::count() == 64);
+  bool refused = false;
+  try {
+    Stream extra(freeze, 2s);
+  } catch (const std::runtime_error &error) {
+    refused = std::string(error.what()) == "STREAM_LIMIT";
+  }
+  assert(refused && Stream::count() == 64);
+  Program p;
+  p.revision = 1;
+  Block voice;
+  voice.in = 0;
+  voice.speech = true;
+  auto cached = std::make_shared<Source>();
+  cached->samples.resize(4800, .125f);
+  voice.tracks = {{1, cached, cached->samples.size()}};
+  p.blocks.push_back(voice);
+  p.links = {{0, 0}};
+  auto rt = std::make_unique<Runtime>();
+  rt->configure(&p);
+  assert(rt->commands.push({0, 1, 1, Command{0, Play}}));
+  rt->render(240);
+  rt->render(240);
+  assert(rt->state.post[0].peak == .125f);
+  ++rt->stopEpoch;
+  rt->render(240);
+  rt->render(240);
+  assert(rt->state.epoch == 1 && !rt->state.post[0].peak);
+  hung.clear();
+  assert(Stream::count() == 64);
+  unplugged.set_value();
+  idle();
+  Stream recovered(freeze, 2s);
+  assert(recovered.samples.size() == 24000);
 }
