@@ -694,9 +694,11 @@ int main(int argc, char **argv) {
         auto before = sink.xruns;
         bool ok = sink.send(c->rt.engine.pcm.data()) && sink.xruns == before;
 #ifdef TEST_SLOW_PREPARE
-        if (fs::exists("stall-output")) {
+        // Removing the test flag can briefly deny stat() on Windows.
+        std::error_code flagError;
+        if (fs::exists("stall-output", flagError)) {
           std::ofstream("output-blocked").put('1');
-          while (fs::exists("stall-output"))
+          while (fs::exists("stall-output", flagError))
             std::this_thread::sleep_for(5ms);
           tick = Clock::now();
         }
