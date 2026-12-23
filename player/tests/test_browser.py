@@ -25,11 +25,11 @@ def test_console_v2(tmp_path, monkeypatch, player):
     run_ui(tmp_path, monkeypatch, player, True, exercise_console)
 
 
-def run_ui(tmp_path, monkeypatch, player, v2=False, exercise=None):
+def run_ui(tmp_path, monkeypatch, player, v2=False, exercise=None, password=None):
     from playwright.sync_api import sync_playwright, expect
     from player.ipc import call
 
-    password = secrets.token_urlsafe(24)
+    password = password or secrets.token_urlsafe(24)
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
@@ -827,7 +827,9 @@ def exercise_console(page, click, expect, artifacts, errors):
     held = []
     page.route("**/api/v2/apply?*", lambda route: held.append(route))
     with page.expect_request("**/api/v2/apply?*"):
-        page.evaluate("document.querySelector('#apply').click(); document.querySelector('#apply').click()")
+        page.evaluate(
+            "document.querySelector('#apply').click(); document.querySelector('#apply').click()"
+        )
     expect(page.locator("#discard")).to_be_disabled()
     expect(page.locator("#panic")).to_be_enabled()
     expect(page.locator(".heading .refresh")).to_be_disabled()
@@ -854,7 +856,10 @@ def exercise_console(page, click, expect, artifacts, errors):
     assert not errors, errors
     click("Сообщения")
     sent = []
-    page.on("request", lambda req: sent.append(req.url) if "/api/v2/command" in req.url else None)
+    page.on(
+        "request",
+        lambda req: sent.append(req.url) if "/api/v2/command" in req.url else None,
+    )
     page.evaluate("""() => {
         window.previewStarts = []
         const play = HTMLMediaElement.prototype.play
@@ -872,7 +877,9 @@ def exercise_console(page, click, expect, artifacts, errors):
     assert page.evaluate("previewStarts") == [0, 0]
     assert sent == []
     click("Плеер")
-    expect(page.get_by_role("button", name="Остановить плеер", exact=True)).to_be_enabled()
+    expect(
+        page.get_by_role("button", name="Остановить плеер", exact=True)
+    ).to_be_enabled()
 
 
 def test_matrix_and_recovery_v2(tmp_path, monkeypatch, player):
@@ -947,9 +954,9 @@ def exercise_matrix(page, click, expect, artifacts, errors):
                 click("Готово")
             assert saved.value.ok
             submitted = saved.value.request.post_data_json
-            assert [(r["player"], r["output"], r["gainDb"]) for r in submitted["routes"]] == [
-                (1, 1, 0), (2, 2, 0), (6, 7, -8)
-            ]
+            assert [
+                (r["player"], r["output"], r["gainDb"]) for r in submitted["routes"]
+            ] == [(1, 1, 0), (2, 2, 0), (6, 7, -8)]
             expect(page.locator("#save")).to_be_disabled()
             assert (page.request.get(page.url + "api/v2/state").json()["revision"]) == 1
             page.reload()
@@ -983,15 +990,34 @@ def test_host_controls_v2(tmp_path, monkeypatch, player):
 
 def exercise_host(page, click, expect, artifacts, errors):
     # Browser contract only. No command can reach the host or a real interface.
-    page.route("**/api/v2/device", lambda r: r.fulfill(json=dict(
-        interfaces=["eth1"], audioInterfaces=["eth1"], temperatureC=40.1,
-        usb=[dict(name="sdb", mountpoints=[None], uuid=None, size=4096)],
-        actions=["poweroff", "other"], pending=False,
-    )))
-    page.route("**/api/v2/device/action?*", lambda r: r.fulfill(json={"accepted": True}))
-    page.route("**/api/v2/network/*", lambda r: r.fulfill(json=dict(
-        command=["eth1", "DHCP"], timeout=60, pending="check", expiresIn=60, ok=True,
-    )))
+    page.route(
+        "**/api/v2/device",
+        lambda r: r.fulfill(
+            json=dict(
+                interfaces=["eth1"],
+                audioInterfaces=["eth1"],
+                temperatureC=40.1,
+                usb=[dict(name="sdb", mountpoints=[None], uuid=None, size=4096)],
+                actions=["poweroff", "other"],
+                pending=False,
+            )
+        ),
+    )
+    page.route(
+        "**/api/v2/device/action?*", lambda r: r.fulfill(json={"accepted": True})
+    )
+    page.route(
+        "**/api/v2/network/*",
+        lambda r: r.fulfill(
+            json=dict(
+                command=["eth1", "DHCP"],
+                timeout=60,
+                pending="check",
+                expiresIn=60,
+                ok=True,
+            )
+        ),
+    )
     click("Настройки")
     click("Устройство")
     expect(page.locator("#body")).to_contain_text("40.1 °C")
@@ -1013,8 +1039,156 @@ def exercise_host(page, click, expect, artifacts, errors):
     expect(page.locator("dialog")).to_contain_text("прерывание звука")
     page.locator("dialog input[type=password]").fill("test")
     page.once("dialog", lambda d: d.accept())
-    with page.expect_request("**/device/action?action=poweroff&confirm=true") as request:
+    with page.expect_request(
+        "**/device/action?action=poweroff&confirm=true"
+    ) as request:
         page.locator("dialog button.danger").click()
     assert request.value.post_data_json == {"password": "test"}
     expect(page.locator("dialog")).not_to_be_visible()
     assert not errors, errors
+
+
+def test_empty_installation_v2(tmp_path, monkeypatch, player):
+    monkeypatch.delenv("PLAYER_V2", raising=False)
+    wav = tmp_path / "Первая.wav"
+    (tmp_path / "media" / player[2]).rename(wav)
+
+    def exercise(page, click, expect, artifacts, errors):
+        expect(page.locator("main")).to_contain_text("Нет плееров")
+        for name in ["Плееры", "Матрица", "Сообщения", "MQTT", "Файлы"]:
+            click(name)
+            assert not errors, errors
+        page.locator("#body [type=file]").set_input_files(wav)
+        expect(page.locator("#toast")).to_have_text("Файлы загружены")
+        click("Плееры")
+        click("+ Плеер")
+        page.locator("dialog input[type=text]").fill("Плейлист")
+        click("Создать")
+        click("+ Треки")
+        page.locator("dialog input[type=checkbox]").check()
+        click("Добавить")
+        expect(page.locator(".editor")).to_contain_text(wav.name)
+        click("+ Плеер")
+        page.locator("dialog input[type=text]").fill("Звонки")
+        page.locator("dialog select").select_option("messages")
+        click("Создать")
+        click("+ Треки")
+        click("+ Сообщение")
+        page.locator(".messageName").fill("Первый")
+        page.locator(".messageEditor .fields select").first.select_option("0")
+        expect(page.locator(".registry td button")).to_contain_text(wav.name)
+        click("Матрица")
+        for player_id in [1, 2]:
+            page.locator(f'[data-cell="{player_id}:3"]').click()
+            click("Готово")
+        with page.expect_response("**/api/v2/apply?*") as response:
+            page.locator("#apply").click()
+        assert response.value.ok
+        expect(page.locator("#revision")).to_contain_text("№ 2")
+        click("Обзор")
+        click("Пуск · Плейлист")
+        expect(page.locator(".deck.live")).to_have_count(1)
+        page.locator("#panic").click()
+        expect(page.locator(".deck.live")).to_have_count(0)
+        page.reload()
+        click("Плееры")
+        expect(page.locator(".roster button")).to_have_count(2)
+        # A rejected PUT must leave the current editor and the local value intact.
+        page.locator(".roster button").first.click()
+        page.locator(".options summary").click()
+        title = page.get_by_label("Название", exact=True).first
+        title.fill("Новая музыка")
+        page.route(
+            "**/api/v2/draft?*",
+            lambda r: r.fulfill(status=507, json={"detail": "Нет места"}),
+        )
+        page.locator("#save").click()
+        expect(page.locator("#toast")).to_contain_text("Нет места")
+        expect(title).to_be_visible()
+        expect(title).to_have_value("Новая музыка")
+        page.unroute("**/api/v2/draft?*")
+        page.locator("#save").click()
+        expect(page.locator("#save")).to_be_disabled()
+        assert not errors, errors
+
+    run_ui(tmp_path, monkeypatch, player, True, exercise)
+
+
+def test_broker_setup_v2(tmp_path, monkeypatch, player):
+    if not shutil.which("mosquitto"):
+        pytest.skip("Mosquitto")
+    from player.tests.test_control_v2 import seed
+    from player.tests.test_mqtt import local_certificate
+    from player.mqtt import mqtt
+
+    seed(tmp_path, player[2])
+    local_certificate(tmp_path)
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    conf = tmp_path / "broker.conf"
+    conf.write_text(
+        f"listener {port} 127.0.0.1\nallow_anonymous true\n"
+        "certfile mqtt-ca.crt\nkeyfile test.key\n"
+    )
+    broker = subprocess.Popen(["mosquitto", "-c", conf.name], cwd=tmp_path)
+    password = secrets.token_urlsafe(24)
+
+    def exercise(page, click, expect, artifacts, errors):
+        click("MQTT")
+        click("Подключения")
+        expect(page.locator("#body")).to_contain_text("Нет подключений")
+        click("+ Подключение")
+        for key, value in [
+            ("client", "local-test"),
+            ("host", "127.0.0.1"),
+            ("port", str(port)),
+            ("username", "local"),
+            ("brokerPassword", "test"),
+            ("admin", "wrong"),
+        ]:
+            page.locator(f"dialog [name={key}]").fill(value)
+        page.get_by_label("Управление", exact=True).check()
+        click("Сохранить")
+        expect(page.locator("dialog [role=alert]")).to_be_visible()
+        expect(page.locator("dialog [name=client]")).to_have_value("local-test")
+        page.locator("dialog [name=admin]").fill(password)
+        click("Сохранить")
+        expect(page.locator("dialog")).not_to_be_visible()
+        click("Подключения")
+        expect(page.locator("#body .grid")).to_contain_text("Подключён", timeout=9000)
+        client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, protocol=mqtt.MQTTv5)
+        client.tls_set(ca_certs=str(tmp_path / "mqtt-ca.crt"))
+        client.connect("127.0.0.1", port)
+        client.loop_start()
+        try:
+            click("Команды")
+            codes = page.locator("#body code")
+            assert codes.first.inner_text() == "aes67/player/v2/player/1/cmd/play"
+            client.publish(
+                codes.first.inner_text(), codes.nth(1).inner_text(), qos=1
+            ).wait_for_publish(2)
+            click("Обзор")
+            expect(page.locator(".deck.live")).to_have_count(1)
+            page.locator("#panic").click()
+            click("MQTT")
+            click("Журнал")
+            expect(page.locator("article:visible")).to_contain_text("accepted")
+            click("Подключения")
+            click("Редактировать")
+            click("Удалить")
+            page.locator("dialog [name=admin]").fill(password)
+            click("Подтвердить удаление")
+            expect(page.locator("dialog")).not_to_be_visible()
+            click("Подключения")
+            expect(page.locator("#body")).to_contain_text("Нет подключений")
+        finally:
+            client.disconnect()
+            client.loop_stop()
+        assert not errors, errors
+
+    try:
+        run_ui(tmp_path, monkeypatch, player, True, exercise, password=password)
+    finally:
+        broker.terminate()
+        broker.wait(timeout=5)

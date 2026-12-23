@@ -1,4 +1,5 @@
-import { createApp, h, onUnmounted, reactive, ref, type VNode } from 'vue'
+import { field, choices, entry } from './Forms'
+import { createApp, h, onUnmounted, reactive, ref } from 'vue'
 
 export const actions: Record<string, string> = {
   'restart-control': 'Перезапустить управление',
@@ -27,38 +28,6 @@ type Api = {
     body: { profile: Profile; credentials: { password: string } },
   ): Promise<{ pending: string; expiresIn: number }>
   (path: string, body?: { password: string }): Promise<unknown>
-}
-
-function field(label: string, node: VNode) {
-  return h('label', [label, node])
-}
-
-function choices(
-  options: Record<string, string>,
-  value: string,
-  update: (v: string) => void,
-) {
-  return h(
-    'select',
-    {
-      value,
-      onChange: (e: Event) => update((e.target as HTMLSelectElement).value),
-    },
-    Object.entries(options).map(([v, name]) => h('option', { value: v }, name)),
-  )
-}
-
-function entry(
-  value: string | number,
-  update: (v: string) => void,
-  props: object = {},
-) {
-  return h('input', {
-    value,
-    required: true,
-    onInput: (e: Event) => update((e.target as HTMLInputElement).value),
-    ...props,
-  })
 }
 
 export function hostDialog(

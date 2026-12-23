@@ -1,3 +1,6 @@
+import { createPlayer, editGroup, editRoute, pickFiles } from './Editors'
+import { brokerDialog, brokerList } from './Brokers'
+import { useDraft } from './Draft'
 import { actions, hostDialog } from './Host'
 import { mountShell } from './Shell'
 import { mountMatrix } from './Routing'
@@ -81,19 +84,12 @@ const $ = (q) => document.querySelector(q),
   body = $('#body'),
   dialog = $('dialog'),
   content = $('#content')
-let unmountMatrix
+let unmountMatrix, unmountRoute, unmountBrokers
 let page = pages[0],
-  active,
-  doc,
-  saved,
-  version,
-  rev,
   csrf,
-  next,
   files = [],
   state = {},
-  toastTimer,
-  pending = false
+  toastTimer
 let pid = 0,
   mid = 0,
   scope = [],
@@ -251,20 +247,19 @@ const fileOf = (t) =>
   files.find((f) => f.file === t?.file && f.storage === t?.storage)
 const mediaURL = (f) => '/api/v2/files/' + f.file + '?storage=' + f.storage
 const label = (p) => 'P' + p.id + ' · ' + p.name
-const player = (id, d = doc) => d.players.find((p) => p.id === id)
-const members = (id, d = doc) => d.groups.filter((g) => g.players.includes(id))
-const dirty = () => JSON.stringify(doc) !== JSON.stringify(saved)
-const changed = () => JSON.stringify(doc) !== JSON.stringify(active)
+const player = (id, d = draft.doc) => d.players.find((p) => p.id === id)
+const members = (id, d = draft.doc) =>
+  d.groups.filter((g) => g.players.includes(id))
 function notifyChange() {
   Object.assign(ui.changes, {
-    revision: rev,
-    version,
+    revision: draft.rev,
+    version: draft.version,
     dirty: dirty(),
     changed: changed(),
-    pending,
+    pending: draft.pending,
   })
   const refresh = body.querySelector('.refresh')
-  if (refresh) refresh.disabled = pending
+  if (refresh) refresh.disabled = draft.pending
   scheduleDraft()
 }
 function note(t) {
@@ -281,10 +276,10 @@ function modal(t, ...xs) {
   if (!dialog.open) dialog.showModal()
 }
 $('#close').onclick = () => dialog.close()
-let unmountHost
+let unmountDialog
 dialog.onclose = () => {
-  unmountHost?.()
-  unmountHost = undefined
+  unmountDialog?.()
+  unmountDialog = undefined
   document.body.append($('#toast'))
   content.replaceChildren()
 }
@@ -323,7 +318,7 @@ function createApi() {
   }
   const post = (path, data) => api(path, 'POST', data)
   async function command(ids, action, extra = {}) {
-    const payload = { revision: rev, action, ...extra }
+    const payload = { revision: draft.rev, action, ...extra }
     if (ids) payload.players = Array.isArray(ids) ? ids : [ids]
     return api('command', 'POST', payload, crypto.randomUUID())
   }
@@ -331,6 +326,10 @@ function createApi() {
 }
 function logout() {
   cancelDraft()
+  unmountBrokers?.()
+  unmountBrokers = undefined
+  unmountRoute?.()
+  unmountRoute = undefined
   unmountMatrix?.()
   unmountMatrix = undefined
   ui.snapshot.value = {}
@@ -462,7 +461,7 @@ function meters() {
       row.classList.toggle('selected', v?.track === +row.dataset.track)
   }
   if ($('#playing')) {
-    const chosen = filtered(active)
+    const chosen = filtered(draft.active)
     set(
       $('#playing'),
       'Играют ' +
@@ -495,13 +494,13 @@ function meters() {
     a.value = db(x)
     if (a.parentElement.classList.contains('out'))
       set(a.nextSibling, x == null ? '—' : x ? Math.round(db(x)) : '−∞')
-    const label = active.outputs[id]?.name
+    const label = draft.active.outputs[id]?.name
     if (kind === 'post') a.ariaLabel = 'CH' + (+id + 1) + ' ' + label
     a.title =
       (kind === 'post' ? label + ' · ' : '') +
       (x == null ? 'Нет данных' : x ? a.value.toFixed(1) + ' дБFS' : '−∞')
   }
-  $('#aes67-outputs')?.update(s.revision === rev ? s.outputs : null)
+  $('#aes67-outputs')?.update(s.revision === draft.rev ? s.outputs : null)
   for (const a of document.querySelectorAll('[data-metric]'))
     set(a, metricLabel(a.dataset.metric, s[a.dataset.metric]))
   for (const a of document.querySelectorAll('[data-duck]')) {
@@ -519,127 +518,42 @@ function meters() {
     a.classList.toggle('warn', !!s.players?.[a.dataset.mute]?.mute)
   if ($('#transport')) updateTransport()
 }
-const { adopt, reload, edit, mutate, idFor, scheduleDraft, cancelDraft } =
-  createDraftEditor()
-function createDraftEditor() {
-  let timer, lastAttempt
-  function cancelDraft() {
-    clearTimeout(timer)
-    lastAttempt = undefined
-  }
-  function scheduleDraft() {
-    clearTimeout(timer)
-    if (!csrf || pending || !dirty()) return
-    const data = JSON.stringify(doc)
-    if (data === lastAttempt) return
-    timer = setTimeout(() => {
-      if (pending || !csrf || !dirty()) return
-      if (dialog.open || body.querySelector('.inlineRoute .fields'))
-        return scheduleDraft()
-      persist(false, true).catch((e) => note(e.message))
-    }, 2500)
-  }
-  function adopt(d) {
-    cancelDraft()
-    saved = structuredClone(d.document)
-    doc = d.document
-    version = d.version
-    rev = d.activeRevision
-    next = d.nextId
-    nextSaved = structuredClone(next)
-  }
-  async function reload() {
-    const session = csrf
-    cancelDraft()
-    const [d, a, f] = await Promise.all([
-      api('draft'),
-      api('installation'),
-      api('files'),
-    ])
-    if (!csrf || csrf !== session) return
-    adopt(d)
-    active = a
-    files = f
-    scope = scope.filter((i) => a.groups.some((g) => g.id === i))
-    $('#identity').textContent = a.installationId
-    render()
-  }
-  async function persist(apply, auto = false) {
-    if (pending) return
-    pending = true
-    notifyChange()
-    const submitted = JSON.stringify(doc)
-    lastAttempt = submitted
-    const session = csrf
-    function acknowledge(response) {
-      if (!csrf || session !== csrf) throw Error('Сеанс завершён')
-      const later = JSON.stringify(doc) !== submitted
-      const local = doc
-      const ids = next
-      adopt(response)
-      if (auto) {
-        // Keep references held by open controls. The server may add defaults.
-        saved = JSON.parse(submitted)
-        doc = local
-      }
-      if (later) {
-        doc = local
-        next = ids
-      }
-    }
-    try {
-      if (dirty())
-        acknowledge(
-          await api(
-            'draft?revision=' + rev + '&version=' + version,
-            'PUT',
-            doc,
-          ),
-        )
-      if (apply) {
-        acknowledge(await post('apply?revision=' + rev + '&version=' + version))
-        active = structuredClone(saved)
-      }
-      if (!auto) note(apply ? 'Редакция применена' : 'Черновик сохранён')
-    } finally {
-      pending = false
-      if (csrf && session === csrf) {
-        if (auto) notifyChange()
-        else render()
-      }
-    }
-  }
-  $('#save').onclick = () => persist(false)
-  $('#apply').onclick = () => persist(true)
-  $('#restore').onclick = () => {
-    if (pending || !confirm('Вернуть черновик к активной редакции?')) return
-    doc = structuredClone(active)
-    next = structuredClone(nextSaved)
-    render()
-    return persist(false)
-  }
-  $('#discard').onclick = () => {
-    cancelDraft()
-    doc = structuredClone(saved)
-    next = structuredClone(nextSaved)
-    render()
-  }
-  let nextSaved
-  function edit(fn) {
-    fn()
-    render()
-  }
-  function mutate(fn) {
-    fn()
-    notifyChange()
-  }
-  function idFor(kind) {
-    const id = next[kind]
-    if (!id) throw Error('Свободные номера закончились')
-    next[kind] = id < 65535 ? id + 1 : null
-    return id
-  }
-  return { adopt, reload, edit, mutate, idFor, scheduleDraft, cancelDraft }
+const {
+  draft,
+  dirty,
+  changed,
+  reload,
+  persist,
+  replace,
+  restore,
+  discard,
+  idFor,
+  scheduleDraft,
+  cancelDraft,
+} = useDraft({
+  api,
+  session: () => csrf,
+  loading(items, installation) {
+    files = items
+    scope = scope.filter((i) => installation.groups.some((g) => g.id === i))
+    $('#identity').textContent = installation.installationId
+  },
+  blocked: () => dialog.open || !!body.querySelector('.inlineRoute .fields'),
+  notify: note,
+  refresh: render,
+  invalidate: notifyChange,
+})
+$('#save').onclick = () => persist(false)
+$('#apply').onclick = () => persist(true)
+$('#restore').onclick = restore
+$('#discard').onclick = discard
+function edit(fn) {
+  fn()
+  render()
+}
+function mutate(fn) {
+  fn()
+  notifyChange()
 }
 function nav(name) {
   body.querySelectorAll('audio').forEach((a) => a.pause())
@@ -654,8 +568,12 @@ function nav(name) {
   window.scrollTo(0, 0)
 }
 function render() {
-  if (!doc) return
+  if (!draft.doc) return
   ui.current.value = page
+  unmountBrokers?.()
+  unmountBrokers = undefined
+  unmountRoute?.()
+  unmountRoute = undefined
   unmountMatrix?.()
   unmountMatrix = undefined
   body.querySelectorAll('audio').forEach((a) => a.pause())
@@ -739,7 +657,7 @@ function trackLabel(p, t, d) {
   )
 }
 function overview() {
-  const shown = filtered(active),
+  const shown = filtered(draft.active),
     ids = shown.map((p) => p.id)
   const music = box('stack decks'),
     speech = box('stack decks')
@@ -765,7 +683,7 @@ function overview() {
   )
   const group = box('line batch', count, batch, muteAll)
   if (scope.length) {
-    const affected = active.groups.filter(
+    const affected = draft.active.groups.filter(
       (g) => !scope.includes(g.id) && g.players.some((id) => ids.includes(id)),
     )
     if (affected.length)
@@ -780,7 +698,7 @@ function overview() {
       )
   }
   group.querySelectorAll('button').forEach((b) => (b.disabled = !ids.length))
-  heading().insertBefore(scopeBar(active), heading().lastChild)
+  heading().insertBefore(scopeBar(draft.active), heading().lastChild)
   body.append(group)
   for (const p of shown) {
     const msg = p.role === 'messages',
@@ -803,7 +721,7 @@ function overview() {
         if (t) body.querySelector('[data-edit-track="' + t.id + '"]')?.click()
       }
     }
-    const channels = active.routes
+    const channels = draft.active.routes
       .filter((r) => r.player === p.id && !r.mute)
       .map((r) => 'CH' + r.output)
     const info = stack(
@@ -812,7 +730,7 @@ function overview() {
         [
           'ID ' + p.id,
           channels.join(' · ') || 'Нет выходов',
-          members(p.id, active)
+          members(p.id, draft.active)
             .map((g) => g.name)
             .join(' / '),
         ]
@@ -878,7 +796,7 @@ function overview() {
     } else timeline.append(stop)
     const rows = box('tracks')
     for (const t of p.tracks) {
-      const name = trackLabel(p, t, active)
+      const name = trackLabel(p, t, draft.active)
       const row = box(
         'row',
         small('#' + t.id),
@@ -962,7 +880,7 @@ function overview() {
         set(summary.firstChild, current ? '#' + current.id : '')
         set(
           summary.children[1],
-          current ? trackLabel(p, current, active) : 'Нет записей',
+          current ? trackLabel(p, current, draft.active) : 'Нет записей',
         )
         set(summary.lastChild, current ? current.gainDb + ' дБ' : '')
       }
@@ -980,7 +898,7 @@ function overview() {
     line(title('Выходы'), small('Пик · дБFS')),
     box(
       'banks',
-      ...active.outputs.map((o, i) =>
+      ...draft.active.outputs.map((o, i) =>
         box(
           'out',
           el('small', '', 'CH' + (i + 1)),
@@ -1009,92 +927,41 @@ function nameField(obj, key = 'name') {
   }
   return n
 }
+function showEditor(title, mount) {
+  const root = box('stack')
+  modal(title, root)
+  unmountDialog = mount(root)
+}
 function groupEditor(g) {
-  const chosen = new Set(g?.players || []),
-    n = input(g?.name || '', () => {})
-  n.maxLength = 128
-  modal(
-    g ? 'Группа G' + g.id : 'Новая группа',
-    field('Название', n),
-    checks(
-      doc.players.map((p) => [p.id, label(p)]),
-      [...chosen],
-      (id, v) => (v ? chosen.add(id) : chosen.delete(id)),
-    ),
-    btn(
-      'Готово',
-      () => {
-        if (!n.value.trim()) return note('Укажите название')
-        const item = g || { id: idFor('groups') }
-        item.name = n.value.trim()
-        item.players = [...chosen]
-        if (!g) doc.groups.push(item)
+  showEditor(g ? 'Группа G' + g.id : 'Новая группа', (root) =>
+    editGroup(
+      root,
+      draft.doc,
+      g,
+      (name, players) => {
+        if (g) Object.assign(g, { name, players })
+        else draft.doc.groups.push({ id: idFor('groups'), name, players })
         dialog.close()
         render()
       },
-      'primary',
+      () => {
+        draft.doc.groups = draft.doc.groups.filter((item) => item !== g)
+        scope = scope.filter((id) => id !== g.id)
+        dialog.close()
+        render()
+      },
     ),
-    g &&
-      btn(
-        'Удалить группу',
-        () => {
-          if (confirm('Убрать группу, сохранив её плееры?')) {
-            doc.groups = doc.groups.filter((x) => x !== g)
-            scope = scope.filter((id) => id !== g.id)
-            dialog.close()
-            render()
-          }
-        },
-        'remove',
-      ),
   )
 }
 function newPlayer(copy) {
-  const n = input(copy ? copy.name + ' · копия' : '', () => {}),
-    role = select(
-      [
-        ['music', 'Музыка'],
-        ['messages', 'Сообщения'],
-      ],
-      copy?.role || 'music',
-      () => {},
-    )
-  n.maxLength = 128
-  modal(
-    copy ? 'Копия плеера' : 'Новый плеер',
-    field('Название', n),
-    !copy && field('Роль', role),
-    btn(
-      'Создать',
-      () => {
-        if (!n.value.trim()) return note('Укажите название')
-        pid = idFor('players')
-        scope = []
-        const p = copy
-          ? structuredClone(copy)
-          : {
-              role: role.value,
-              mode: role.value === 'music' ? 'playlist' : 'single',
-              tracks: [],
-              mute: false,
-              normalize: false,
-              gainDb: 0,
-              loop: false,
-              inMs: 10,
-              outMs: 100,
-            }
-        Object.assign(p, {
-          id: pid,
-          name: n.value.trim(),
-          startup: 'stop',
-          protected: false,
-        })
-        doc.players.push(p)
-        dialog.close()
-        nav('Плееры')
-      },
-      'primary',
-    ),
+  showEditor(copy ? 'Копия плеера' : 'Новый плеер', (root) =>
+    createPlayer(root, copy, (p) => {
+      pid = idFor('players')
+      scope = []
+      draft.doc.players.push({ ...p, id: pid })
+      dialog.close()
+      nav('Плееры')
+    }),
   )
 }
 function addFile(p, f, tid) {
@@ -1119,23 +986,12 @@ function filePicker(p) {
     nav('Сообщения')
     return
   }
-  const picked = new Set()
-  modal(
-    'Добавить треки',
-    checks(
-      files.map((f, i) => [i, f.name + ' · ' + f.storage]),
-      [],
-      (i, v) => (v ? picked.add(i) : picked.delete(i)),
-    ),
-    btn(
-      'Добавить',
-      () => {
-        for (const i of picked) addFile(p, files[i])
-        dialog.close()
-        render()
-      },
-      'primary',
-    ),
+  showEditor('Добавить треки', (root) =>
+    pickFiles(root, files, (ids) => {
+      for (const i of ids) addFile(p, files[i])
+      dialog.close()
+      render()
+    }),
   )
 }
 function players() {
@@ -1143,17 +999,17 @@ function players() {
     line(
       btn('+ Плеер', () => newPlayer(), 'primary'),
       btn('+ Группа', () => groupEditor()),
-      ...doc.groups.map((g) =>
+      ...draft.doc.groups.map((g) =>
         btn('G' + g.id + ' · ' + g.name + ' ✎', () => groupEditor(g)),
       ),
     ),
-    scopeBar(doc),
+    scopeBar(draft.doc),
   )
   const tools = body.children[1]
   heading().append(...Array.from(tools.children).slice(0, 2))
   tools.classList.add('groups')
   body.children[2].append(tools)
-  const list = filtered(doc)
+  const list = filtered(draft.doc)
   if (!list.some((p) => p.id === pid)) pid = list[0]?.id
   const side = card(
     line(
@@ -1212,7 +1068,9 @@ function players() {
         (v) => {
           if (
             p.tracks.length ||
-            doc.routes.some((r) => r.player === pid || r.sources.includes(pid))
+            draft.doc.routes.some(
+              (r) => r.player === pid || r.sources.includes(pid),
+            )
           ) {
             note('Сначала освободите треки и маршруты')
             render()
@@ -1270,10 +1128,10 @@ function players() {
     ),
     title('Группы'),
     checks(
-      doc.groups.map((g) => [g.id, g.name]),
+      draft.doc.groups.map((g) => [g.id, g.name]),
       members(pid).map((g) => g.id),
       (id, v) => {
-        const g = doc.groups.find((x) => x.id === id)
+        const g = draft.doc.groups.find((x) => x.id === id)
         edit(() => (g.players = toggle(g.players, pid, v)))
       },
     ),
@@ -1284,11 +1142,11 @@ function players() {
         () => {
           if (!confirm('Удалить P' + pid + ' с маршрутами и назначениями?'))
             return
-          doc.players = doc.players.filter((x) => x !== p)
-          for (const g of doc.groups)
+          draft.doc.players = draft.doc.players.filter((x) => x !== p)
+          for (const g of draft.doc.groups)
             g.players = g.players.filter((i) => i !== pid)
-          doc.routes = doc.routes.filter((r) => r.player !== pid)
-          for (const r of doc.routes)
+          draft.doc.routes = draft.doc.routes.filter((r) => r.player !== pid)
+          for (const r of draft.doc.routes)
             r.sources = r.sources.filter((i) => i !== pid)
           render()
         },
@@ -1325,7 +1183,7 @@ function players() {
     const row = box(
       'row',
       badge('#' + t.id),
-      text(trackLabel(p, t, doc)),
+      text(trackLabel(p, t, draft.doc)),
       small(t.gainDb + ' дБ'),
     )
     const toggle = tool('pen', 'Параметры трека ' + t.id, () => {
@@ -1408,7 +1266,7 @@ function players() {
   matrix(true)
 }
 function messageName() {
-  return doc.messages.find((m) => m.id === mid)
+  return draft.doc.messages.find((m) => m.id === mid)
 }
 let assignmentFilter = ''
 // Decode only short previews on demand. Do not transfer media when browsing the library.
@@ -1552,9 +1410,11 @@ function createAudition() {
   return { audition, clearPreview: () => waveCache.clear() }
 }
 function messages() {
-  const pList = doc.players.filter((p) => p.role === 'messages')
+  const pList = draft.doc.players.filter((p) => p.role === 'messages')
   if (!pList.some((p) => p.id === target)) target = pList[0]?.id
-  const cats = [...new Set(doc.messages.map((m) => m.category).filter(Boolean))]
+  const cats = [
+    ...new Set(draft.doc.messages.map((m) => m.category).filter(Boolean)),
+  ]
   const search = input(filter, () => {}, 'search')
   search.placeholder = 'Название, ID или файл'
   const m = messageName()
@@ -1562,7 +1422,7 @@ function messages() {
     '+ Сообщение',
     () => {
       mid = idFor('messages')
-      doc.messages.push({
+      draft.doc.messages.push({
         id: mid,
         name: 'Сообщение ' + mid,
         category: null,
@@ -1576,11 +1436,11 @@ function messages() {
     },
     'primary',
   )
-  heading().children[0].after(small('Реестр · ' + doc.messages.length))
+  heading().children[0].after(small('Реестр · ' + draft.doc.messages.length))
   heading().append(create)
   if (!m) {
-    if (doc.messages.length) {
-      mid = doc.messages[0].id
+    if (draft.doc.messages.length) {
+      mid = draft.doc.messages[0].id
       return render()
     }
     body.append(card(small('Реестр пуст. Добавьте сообщение.')))
@@ -1595,7 +1455,7 @@ function messages() {
       el(
         'small',
         '',
-        doc.routes
+        draft.doc.routes
           .filter((r) => r.player === p.id && !r.mute)
           .map((r) => 'CH' + r.output)
           .join(' · ') || 'Нет выходов',
@@ -1606,7 +1466,7 @@ function messages() {
   })
   const draw = () => {
     table.replaceChildren(head)
-    for (const x of doc.messages) {
+    for (const x of draft.doc.messages) {
       const ts = records.map((index) => index.get(x.id))
       if ((favorite && !x.favorite) || (category && x.category !== category))
         continue
@@ -1835,15 +1695,15 @@ function messages() {
     controls.querySelectorAll('button').forEach((b) => {
       b.disabled =
         b === stopPlayer
-          ? !active.players.some((p) => p.id === target)
+          ? !draft.active.players.some((p) => p.id === target)
           : !current || changed()
     })
-  const ports = doc.routes.filter((r) => r.player === target && !r.mute)
+  const ports = draft.doc.routes.filter((r) => r.player === target && !r.mute)
   center.append(
     line(
       small('Выходы'),
       ...ports.map((r) =>
-        badge('CH' + r.output + ' · ' + doc.outputs[r.output - 1].name),
+        badge('CH' + r.output + ' · ' + draft.doc.outputs[r.output - 1].name),
       ),
       !ports.length && small('Нет активных маршрутов'),
     ),
@@ -1871,7 +1731,10 @@ function messages() {
         if (pList.some((p) => p.tracks.some((t) => t.id === mid)))
           return note('Сначала уберите назначения')
         if (confirm('Удалить сообщение?'))
-          edit(() => (doc.messages = doc.messages.filter((x) => x !== m)))
+          edit(
+            () =>
+              (draft.doc.messages = draft.doc.messages.filter((x) => x !== m)),
+          )
       },
       'remove',
     ),
@@ -1949,10 +1812,10 @@ audio.ontimeupdate = updateTransport
 const { matrix, resetRoute } = createRouting()
 function createRouting() {
   function routeFor(id, n) {
-    return doc.routes.find((r) => r.player === id && r.output === n)
+    return draft.doc.routes.find((r) => r.player === id && r.output === n)
   }
   function triggers(r) {
-    return doc.players.filter(
+    return draft.doc.players.filter(
       (p) =>
         p.role === 'messages' &&
         (r.trigger === 'MANUAL'
@@ -1962,136 +1825,11 @@ function createRouting() {
   }
   let selectedRoute
   function routeEditor(p, n, root) {
-    const old = routeFor(p.id, n),
-      r = structuredClone(
-        old || {
-          player: p.id,
-          output: n,
-          gainDb: 0,
-          mute: false,
-          effect: 'OFF',
-          trigger: 'AUTO',
-          depthDb: -20,
-          attackMs: 200,
-          holdMs: 300,
-          releaseMs: 1500,
-          before: true,
-          sources: [],
-        },
-      )
-    function draw() {
-      const options = box(
-        'fields',
-        field(
-          'Маршрут, дБ',
-          level(r.gainDb, (v) => (r.gainDb = v)),
-        ),
-        flag('Mute', r.mute, (v) => (r.mute = v)),
-      )
-      if (p.role === 'music') {
-        options.append(
-          field(
-            'При сообщениях',
-            select(
-              [
-                ['OFF', 'Без приглушения'],
-                ['DUCK', 'Приглушить'],
-                ['MUTE', 'Отключить'],
-              ],
-              r.effect,
-              (v) => {
-                r.effect = v
-                draw()
-              },
-            ),
-          ),
-        )
-        if (r.effect !== 'OFF') {
-          options.append(
-            field(
-              'Источник',
-              select(
-                [
-                  ['AUTO', 'На том же выходе'],
-                  ['MANUAL', 'Выбрать вручную'],
-                ],
-                r.trigger,
-                (v) => {
-                  r.trigger = v
-                  if (v === 'AUTO') r.sources = []
-                  draw()
-                },
-              ),
-            ),
-          )
-          if (r.trigger === 'MANUAL')
-            options.append(
-              checks(
-                doc.players
-                  .filter((x) => x.role === 'messages')
-                  .map((x) => [x.id, label(x)]),
-                r.sources,
-                (i, v) => (r.sources = toggle(r.sources, i, v)),
-              ),
-            )
-          if (r.effect === 'DUCK')
-            options.append(
-              field(
-                'Глубина',
-                level(r.depthDb, (v) => (r.depthDb = v), -80, 0),
-              ),
-            )
-          for (const [key, name] of [
-            ['attackMs', 'Атака'],
-            ['holdMs', 'Удержание'],
-            ['releaseMs', 'Возврат'],
-          ])
-            options.append(
-              field(
-                name + ', мс',
-                num(r[key], (v) => (r[key] = v)),
-              ),
-            )
-          options.append(
-            flag('Приглушить до запуска', r.before, (v) => (r.before = v)),
-          )
-        }
-      }
-      root.replaceChildren(
-        line(
-          title(label(p) + ' → CH' + n + ' · ' + doc.outputs[n - 1].name),
-          small('Редактирование маршрута · подтвердите кнопкой «Готово»'),
-        ),
-        options,
-        line(
-          btn(
-            'Готово',
-            () => {
-              if (old) Object.assign(old, r)
-              else doc.routes.push(r)
-              selectedRoute = undefined
-              render()
-            },
-            'primary',
-          ),
-          btn('Отмена', () => {
-            selectedRoute = undefined
-            render()
-          }),
-          old &&
-            btn(
-              'Убрать маршрут',
-              () => {
-                doc.routes.splice(doc.routes.indexOf(old), 1)
-                selectedRoute = undefined
-                render()
-              },
-              'remove',
-            ),
-        ),
-      )
-    }
-    draw()
+    unmountRoute?.()
+    unmountRoute = editRoute(root, draft.doc, p, n, () => {
+      selectedRoute = undefined
+      render()
+    })
   }
   function quickRoute(p, n, root, expand) {
     const r = routeFor(p.id, n)
@@ -2106,7 +1844,8 @@ function createRouting() {
         btn('Настроить', expand),
         btn(
           'Отключить',
-          () => edit(() => doc.routes.splice(doc.routes.indexOf(r), 1)),
+          () =>
+            edit(() => draft.doc.routes.splice(draft.doc.routes.indexOf(r), 1)),
           'remove',
         ),
       ),
@@ -2161,20 +1900,20 @@ function createRouting() {
       heading().insertBefore(
         small(
           'Плееры · ' +
-            doc.players.length +
+            draft.doc.players.length +
             '   Выходы · ' +
-            doc.outputs.length,
+            draft.doc.outputs.length,
         ),
         heading().lastChild,
       )
-      body.append(scopeBar(doc))
+      body.append(scopeBar(draft.doc))
     }
     const table = box('scroll routingGrid')
     const rules = box('stack rules')
     const affected = new Set()
     const inline = box('stack inlineRoute')
-    const voices = filtered(doc)
-    const currentRoute = doc.routes.find(
+    const voices = filtered(draft.doc)
+    const currentRoute = draft.doc.routes.find(
       (r) =>
         voices.some((p) => p.id === r.player) && (!compact || r.player === pid),
     )
@@ -2184,8 +1923,8 @@ function createRouting() {
     const { choose, unmount } = mountMatrix(
       table,
       voices,
-      doc.outputs,
-      doc.routes,
+      draft.doc.outputs,
+      draft.doc.routes,
       selected,
       (p, n) => {
         selectedRoute = { player: p.id, output: n }
@@ -2196,7 +1935,7 @@ function createRouting() {
     unmountMatrix = unmount
     if (!compact) {
       for (const p of voices) {
-        doc.outputs.forEach((o, i) => {
+        draft.doc.outputs.forEach((o, i) => {
           const r = routeFor(p.id, i + 1)
           if (!r || r.effect === 'OFF') return
           const amount = r.effect === 'DUCK' ? r.depthDb + ' дБ' : 'Mute',
@@ -2342,15 +2081,15 @@ function outputs() {
   )
   body.append(root)
   root.update = buildMixer(root, {
-    channels: doc.outputs,
-    active: active.outputs,
+    channels: draft.doc.outputs,
+    active: draft.active.outputs,
     live: liveOutput,
     index: outputIndex,
     select: (i) => (outputIndex = i),
-    change: (i, key, v) => mutate(() => (doc.outputs[i][key] = v)),
+    change: (i, key, v) => mutate(() => (draft.doc.outputs[i][key] = v)),
     command: (i, key, value) => command(null, key, { output: i + 1, value }),
     edit: (i) => {
-      const o = doc.outputs[i]
+      const o = draft.doc.outputs[i]
       const name = input(o.name, () => {})
       name.maxLength = 128
       modal(
@@ -2374,9 +2113,19 @@ function testTone(ch) {
   const hz = num(400, () => {}, 20, 20000),
     seconds = num(2, () => {}, 1, 60),
     gain = num(-36, () => {}, -80, -12)
+  const kind = select(
+    [
+      [0, 'Синус'],
+      [1, 'Белый шум'],
+      [2, 'Розовый шум'],
+    ],
+    0,
+    (v) => (hz.disabled = v !== '0'),
+  )
   modal(
     'Проверка CH' + ch,
     small('Сигнал пойдёт на реальный выход.'),
+    field('Сигнал', kind),
     field('Частота, Гц', hz),
     field('Длительность, с', seconds),
     field('Уровень, дБ', gain),
@@ -2386,6 +2135,8 @@ function testTone(ch) {
         await post(
           'generator?confirm=true&channel=' +
             ch +
+            '&kind=' +
+            kind.value +
             '&hz=' +
             hz.value +
             '&seconds=' +
@@ -2415,9 +2166,9 @@ function saveJSON(data, name) {
   setTimeout(() => URL.revokeObjectURL(u), 30000)
 }
 $('#export').onclick = () => {
-  const ids = new Set(filtered(active).map((p) => p.id))
+  const ids = new Set(filtered(draft.active).map((p) => p.id))
   const all = checks(
-    active.players.map((p) => [p.id, label(p)]),
+    draft.active.players.map((p) => [p.id, label(p)]),
     [...ids],
     (i, v) => (v ? ids.add(i) : ids.delete(i)),
   )
@@ -2429,12 +2180,14 @@ $('#export').onclick = () => {
       'Содержимое выбранных плееров из активной редакции. Медиа остаются на устройстве.',
     ),
     line(
-      ...active.groups.map((g) =>
+      ...draft.active.groups.map((g) =>
         btn('+ ' + g.name, () => {
           for (const i of g.players) ids.add(i)
           all
             .querySelectorAll('input')
-            .forEach((a, i) => (a.checked = ids.has(active.players[i].id)))
+            .forEach(
+              (a, i) => (a.checked = ids.has(draft.active.players[i].id)),
+            )
         }),
       ),
     ),
@@ -2485,7 +2238,7 @@ $('#pick').onchange = async (e) => {
       v ? ids.add(p.id) : ids.delete(p.id),
     )
     f.querySelector('input').disabled = !!p.reason
-    const before = player(p.id, active),
+    const before = player(p.id, draft.active),
       after = show.players.find((x) => x.id === p.id)
     return card(
       f,
@@ -2795,7 +2548,7 @@ function library() {
       const picked = files.filter((f) => selected.has(f.storage + f.file))
       if (!picked.length) return note('Отметьте файлы')
       const ids = new Set(),
-        ps = doc.players.filter((p) => p.role === 'music')
+        ps = draft.doc.players.filter((p) => p.role === 'music')
       modal(
         'Добавить в плейлисты',
         small('Файлов · ' + picked.length),
@@ -2888,7 +2641,7 @@ function mqttPreview(list) {
     )
   function draw(reset = false) {
     const b = brokers[connection.value],
-      base = b.prefix + '/' + active.installationId + '/v2/'
+      base = b.prefix + '/' + draft.active.installationId + '/v2/'
     const out = kind === 'output',
       group = kind === 'group'
     for (const tab of typeBar.children) {
@@ -2897,8 +2650,11 @@ function mqttPreview(list) {
     }
     if (reset) {
       const entries = out
-        ? active.outputs.map((o, i) => [i + 1, o.name])
-        : (group ? active.groups : active.players).map((p) => [p.id, p.name])
+        ? draft.active.outputs.map((o, i) => [i + 1, o.name])
+        : (group ? draft.active.groups : draft.active.players).map((p) => [
+            p.id,
+            p.name,
+          ])
       address.replaceChildren(
         ...entries.map(([id, name]) => new Option(id + ' · ' + name, id)),
       )
@@ -2921,15 +2677,17 @@ function mqttPreview(list) {
     const ps = out
       ? []
       : group
-        ? active.players.filter((p) =>
-            active.groups.find((g) => g.id === id)?.players.includes(p.id),
+        ? draft.active.players.filter((p) =>
+            draft.active.groups
+              .find((g) => g.id === id)
+              ?.players.includes(p.id),
           )
-        : active.players.filter((p) => p.id === id)
+        : draft.active.players.filter((p) => p.id === id)
     topic.textContent = id
       ? base + kind + '/' + id + '/cmd/' + (op === 'track' ? 'play' : op)
       : 'Нет адресатов'
     const message = select(
-      active.messages.map((m) => [m.id, m.name]),
+      draft.active.messages.map((m) => [m.id, m.name]),
       '',
       update,
     )
@@ -3000,7 +2758,7 @@ function mqttPreview(list) {
       for (const p of ps) {
         const t = p.tracks.find((t) => t.id === tid)
         const allowed = !b.players || b.players.includes(p.id)
-        const outputs = active.routes
+        const outputs = draft.active.routes
           .filter((r) => r.player === p.id && !r.mute)
           .map((r) => 'CH' + r.output)
         rows.append(
@@ -3096,19 +2854,29 @@ function mqttPreview(list) {
 }
 async function brokers() {
   const grid = box('grid')
-  body.append(
-    line(
-      btn('+ Подключение', () => brokerForm(), 'primary'),
-      small('Каждое подключение настраивается независимо.'),
-    ),
-    grid,
-  )
-  const list = await api('mqtt')
-  if (!grid.isConnected) return
-  const preview = mqttPreview(list),
-    logs = card(title('Журнал MQTT')),
-    tools = grid.previousElementSibling
-  body.append(preview, logs)
+  const tools = line(btn('+ Подключение', () => openBroker(), 'primary'))
+  const logs = card()
+  const message = small('Получение списка подключений…')
+  body.append(message)
+  const fetchList = () => api('mqtt')
+  let list
+  try {
+    list = await fetchList()
+  } catch (e) {
+    if (message.isConnected)
+      message.replaceWith(
+        card(
+          title('Подключения MQTT'),
+          text(e.message),
+          btn('Повторить', render),
+        ),
+      )
+    return
+  }
+  if (!message.isConnected) return
+  message.remove()
+  const preview = mqttPreview(list)
+  body.append(preview, tools, grid, logs)
   heading().append(
     sectionTabs([
       ['Команды', [preview]],
@@ -3116,138 +2884,28 @@ async function brokers() {
       ['Журнал', [logs]],
     ]),
   )
-  const rows = box('stack')
-  function history() {
-    rows.replaceChildren()
-    const entries = list[picker?.value || 0]?.journal || []
-    if (!entries.length)
-      rows.append(small('Нет зарегистрированных событий MQTT'))
-    for (const entry of [...entries].reverse())
-      rows.append(
-        box(
-          'row',
-          small(new Date(entry.time * 1000).toLocaleTimeString()),
-          text(entry.client),
-          small(entry.type),
-        ),
-      )
-  }
-  const picker = list.length
-    ? select(
-        list.map((b, i) => [i, b.client]),
-        0,
-        history,
-      )
-    : null
-  if (picker) logs.append(picker)
-  logs.append(rows)
-  history()
-  if (!list.length)
-    grid.append(
-      card(
-        title('Нет подключений'),
-        small('Локальное управление доступно без брокера.'),
-      ),
+  function openBroker(b) {
+    showEditor('Брокер MQTT', (root) =>
+      brokerDialog(root, draft.active, b, async (client, password, config) => {
+        if (!b && list.some((x) => x.client === client))
+          throw Error('Этот Client ID уже используется')
+        await api('mqtt/' + encodeURIComponent(client), 'PUT', {
+          credentials: { password },
+          config,
+        })
+        if (!root.isConnected) return
+        dialog.close()
+        render()
+      }),
     )
-  for (const b of list)
-    grid.append(
-      card(
-        line(
-          title(b.client),
-          el(
-            'b',
-            b.online ? 'good' : 'warn',
-            b.online ? 'Подключён' : b.error || 'Нет связи',
-          ),
-        ),
-        text(b.host + ' · ' + b.port + (b.tls ? ' · TLS' : '')),
-        small(b.prefix + '/' + active.installationId + '/v2/'),
-        small(
-          (b.commands ? 'Управление · ' : '') +
-            (b.states ? 'Состояния · ' : '') +
-            (b.events ? 'События' : ' '),
-        ),
-        btn('Редактировать', () => brokerForm(b)),
-      ),
-    )
-}
-function brokerForm(b) {
-  const cfg = {
-    prefix: 'aes67',
-    port: 8883,
-    username: '',
-    client: '',
-    host: '',
-    tls: true,
-    commands: false,
-    states: true,
-    events: true,
-    wb: false,
-    ha: false,
-    bind: '',
-    players: null,
-    ...b,
   }
-  delete cfg.journal
-  delete cfg.online
-  delete cfg.error
-  const password = input('', () => {}, 'password'),
-    admin = input('', () => {}, 'password')
-  const fields = box('fields')
-  for (const [k, t] of [
-    ['client', 'Client ID'],
-    ['host', 'Адрес'],
-    ['port', 'Порт'],
-    ['username', 'Пользователь'],
-    ['prefix', 'Префикс'],
-    ['bind', 'Локальный IP'],
-  ]) {
-    const n =
-      k === 'port'
-        ? num(cfg[k], (v) => (cfg[k] = v), 1, 65535)
-        : input(cfg[k], (v) => (cfg[k] = v))
-    n.disabled = k === 'client' && !!b
-    fields.append(field(t, n))
-  }
-  const rights = input(cfg.players?.join(',') ?? '*', () => {})
-  for (const [k, t] of [
-    ['tls', 'TLS'],
-    ['commands', 'Управление'],
-    ['states', 'Состояния'],
-    ['events', 'События'],
-    ['wb', 'Wiren Board'],
-    ['ha', 'Home Assistant'],
-  ])
-    fields.append(flag(t, cfg[k], (v) => (cfg[k] = v)))
-  async function submit(remove) {
-    if (!cfg.client) return note('Укажите Client ID')
-    cfg.password = password.value
-    cfg.players =
-      rights.value.trim() === '*' ? null : rights.value.split(',').map(Number)
-    await api('mqtt/' + encodeURIComponent(cfg.client), 'PUT', {
-      credentials: { password: admin.value },
-      config: remove ? null : cfg,
-    })
-    dialog.close()
-    render()
-  }
-  modal(
-    'Брокер MQTT',
-    fields,
-    field('Пароль брокера', password),
-    field('ID плееров через запятую или *', rights),
-    field('Пароль администратора', admin),
-    line(
-      btn('Сохранить', () => submit(false), 'primary'),
-      b &&
-        btn(
-          'Удалить',
-          () => {
-            if (confirm('Отключить брокер?')) return submit(true)
-          },
-          'remove',
-        ),
-    ),
+  unmountBrokers = brokerList(
+    grid,
+    logs,
+    draft.active.installationId,
+    list,
+    openBroker,
+    fetchList,
   )
 }
 async function diagnostics() {
@@ -3409,7 +3067,7 @@ async function settings() {
               const restored = JSON.parse(await file.text())
               if (
                 restored.schemaVersion !== 2 ||
-                restored.installationId !== doc.installationId ||
+                restored.installationId !== draft.doc.installationId ||
                 !Array.isArray(restored.groups) ||
                 !Array.isArray(restored.outputs)
               )
@@ -3420,7 +3078,7 @@ async function settings() {
             }
           }
           area.rows = 16
-          area.value = JSON.stringify(doc, null, 2)
+          area.value = JSON.stringify(draft.doc, null, 2)
           modal(
             'Документ установки',
             field('Открыть резервную копию', backup),
@@ -3439,12 +3097,7 @@ async function settings() {
               } catch {
                 return note('Проверьте формат JSON')
               }
-              const params = '?revision=' + rev + '&version=' + version
-              adopt(
-                await (restoring
-                  ? post('backup/restore' + params, parsed)
-                  : api('draft' + params, 'PUT', parsed)),
-              )
+              await replace(parsed, restoring)
               dialog.close()
               render()
             }),
@@ -3457,9 +3110,9 @@ async function settings() {
   const [network, disks, admin, logins, keys, backup] = group.children
   const system = card(
     title('Устройство'),
-    line(small('Установка'), text(active.installationId)),
-    line(small('Рабочая редакция'), text(String(rev))),
-    line(small('Черновик'), text(String(version))),
+    line(small('Установка'), text(draft.active.installationId)),
+    line(small('Рабочая редакция'), text(String(draft.rev))),
+    line(small('Черновик'), text(String(draft.version))),
   )
   const audioInfo = card(
     title('AES67 и PTP'),
@@ -3547,7 +3200,7 @@ async function settings() {
         field('Название', name),
         flag('Управление', false, (v) => (control = v)),
         checks(
-          active.players.map((p) => [p.id, label(p)]),
+          draft.active.players.map((p) => [p.id, label(p)]),
           [],
           (i, v) => (v ? ids.add(i) : ids.delete(i)),
         ),
@@ -3573,7 +3226,7 @@ async function settings() {
     function openHost(action) {
       const root = box('stack')
       modal(action ? actions[action] : 'Аудиоинтерфейс', root)
-      unmountHost = hostDialog(
+      unmountDialog = hostDialog(
         root,
         post,
         (message) => {
@@ -3673,7 +3326,7 @@ $('#login').onsubmit = async (e) => {
   await enter(await post('auth/login', { password }))
 }
 window.addEventListener('beforeunload', (e) => {
-  if (doc && csrf && dirty()) {
+  if (draft.doc && csrf && dirty()) {
     e.preventDefault()
     e.returnValue = ''
   }
