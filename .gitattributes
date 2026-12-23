@@ -8,3 +8,5 @@
 /player/**/Dockerfile text eol=lf
 /common/ui2/* text eol=lf
 /player/ui2.sha256 text eol=lf
+/deploy/**/*.sh text eol=lf
+/player/tests/*.sh text eol=lf

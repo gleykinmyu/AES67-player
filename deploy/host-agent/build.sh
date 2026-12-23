@@ -1,6 +1,8 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/../.."
+# Fixed package epoch for source exports without Git metadata.
+export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-1798012762}"
 output=${1:-state/player-host-agent.deb}
 mkdir -p "$(dirname "$output")"
 root=$(mktemp -d)
