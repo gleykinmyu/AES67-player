@@ -7,7 +7,7 @@ COUNTERS = ("xruns", "drops", "gaps", "timestamps", "streamChanges",
             "masterChanges", "continuousErrors", "captureDrops", "failedSamples")
 
 
-def check(lines, hours):
+def check(lines, hours, *, qualification=False):
     first = prev = None
     bad, review = set(), set()
     for number, line in enumerate(lines, 1):
@@ -18,6 +18,25 @@ def check(lines, hours):
             row = json.loads(line)
             if not isinstance(row, dict):
                 raise ValueError
+            if qualification or row.get("qualification"):
+                if (row.get("qualification") != 1 or row.get("coverage") is not True
+                        or row.get("telemetryFresh") is not True):
+                    review.add("missing qualification coverage")
+                    continue
+                if not all(row.get(k) is True for k in ("music", "assigned")):
+                    review.add("unknown source or route")
+                if type(row.get("revision")) is not int or row["revision"] <= 0:
+                    review.add("missing revision")
+                elif first and row["revision"] != first.get("revision"):
+                    bad.add("revision changed")
+                if row.get("errors") != [] or row.get("programErrors") != []:
+                    review.add("missing clean sample")
+                timing = row.get("timing")
+                render = timing.get("renderUs") if isinstance(timing, dict) else None
+                if not isinstance(render, dict) or type(render.get("max")) is not int:
+                    review.add("missing render time")
+                elif render["max"] > 5000 or timing.get("lost") != 0:
+                    bad.add("render")
             for k in (*COUNTERS, "elapsed", "samples", "packets", "frame", "wraps", "time"):
                 if type(row.get(k)) is not int or row[k] < 0:
                     review.add(f"invalid {k}")
@@ -46,6 +65,9 @@ def check(lines, hours):
             dt = row["elapsed"] - prev["elapsed"]
             if prev.get("complete") or dt <= 0 or dt > 85:
                 review.add("log interval")
+            if qualification or row.get("qualification"):
+                if dt > 15 or row["samples"] != prev["samples"] + 1:
+                    review.add("qualification interval")
             if abs(row["time"] - prev["time"] - dt) > 3:
                 review.add("clock discontinuity")
             if row["wraps"] < prev["wraps"] or row["samples"] <= prev["samples"]:
@@ -89,8 +111,9 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("log", type=Path)
     p.add_argument("hours", type=int, choices=(24, 72))
+    p.add_argument("--qualification", action="store_true")
     args = p.parse_args()
     with args.log.open(encoding="utf-8-sig") as source:
-        result = check(source, args.hours)
+        result = check(source, args.hours, qualification=args.qualification)
     print(json.dumps(result, indent=2))
     raise SystemExit({"PASS": 0, "FAIL": 1, "REVIEW": 2}[result["result"]])

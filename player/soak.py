@@ -28,11 +28,14 @@ def program_metrics(state, player, outputs):
 def sample(player=None, outputs=()):
     s = call("status")
     m = json.loads(Path("/run/player-telemetry/status.json").read_bytes())
+    fresh = 0 <= time.time() - m["timestamp"] < 4
     return dict(
         ready=bool(s["ready"] and not s["fallback"] and not s["degraded"]),
         locked=s["ptp"] == "locked",
-        rtp=m["rtp"] and 0 <= time.time() - m["timestamp"] < 4,
+        rtp=m["rtp"] and fresh,
+        telemetryFresh=fresh,
         engine=s["engine"],
+        revision=s["revision"],
         observer=m.get("observer"),
         sampleTime=time.monotonic(),
         continuousErrors=m.get("continuousErrors"),
@@ -47,6 +50,17 @@ def sample(player=None, outputs=()):
         wraps=m["timestampWraps"],
         streamChanges=m["streamChanges"],
         masterChanges=m["gmChanges"],
+        **(
+            dict(
+                music=s["players"][str(player)].get("role") == "music",
+                assigned=all(
+                    any(r["player"] == player and r["output"] == n for r in s["routes"])
+                    for n in outputs
+                ),
+            )
+            if player is not None
+            else {}
+        ),
         **(program_metrics(s, player, outputs) if player is not None else {}),
     )
 
@@ -85,7 +99,7 @@ def problems(prev, cur):
     return errors
 
 
-def run(log, seconds, *, player=None, outputs=()):
+def run(log, seconds, *, player=None, outputs=(), guard=None):
     start = time.monotonic()
     prev = None
     count = failures = 0
@@ -97,16 +111,26 @@ def run(log, seconds, *, player=None, outputs=()):
         try:
             cur = sample() if player is None else sample(player, outputs)
             errors = problems(prev, cur)
+            if guard is not None:
+                errors.extend(guard(cur))
+                coverage &= cur["telemetryFresh"] is True and not any(
+                    k in errors for k in ("interval", "coverageGap")
+                )
+                for key in ("music", "assigned"):
+                    if not cur[key]:
+                        errors.append(key)
             coverage &= bool(cur["observer"]) and all(
                 type(cur.get(k)) is int and cur[k] >= 0
                 for k in ("captureDrops", "continuousErrors")
             )
             prev = cur
         except (Error, KeyError, IndexError, TypeError, OSError, ValueError):
+            if guard is not None:
+                coverage = False
             errors = ["unavailable"]
             cur = {}
         failures += bool(errors)
-        if errors or elapsed >= due or elapsed >= seconds:
+        if guard is not None or errors or elapsed >= due or elapsed >= seconds:
             row = dict(
                 time=int(time.time()),
                 elapsed=elapsed,
@@ -125,11 +149,25 @@ def run(log, seconds, *, player=None, outputs=()):
                     if k not in ("engine", "observer", "sampleTime")
                 },
             )
+            if guard is not None:
+                row.update(qualification=1, coverage=coverage)
+                if not coverage:
+                    row["passed"] = None
             print(json.dumps(row), file=log, flush=True)
             due = elapsed + 60
+        if guard is not None:
+            if not coverage:
+                return 2
+            if failures:
+                return 1
         if elapsed >= seconds:
             return 1 if failures else 0 if coverage else 2
-        time.sleep(min(10, seconds - elapsed))
+        if guard is not None:
+            # Schedule from the start, so IPC and inspection time don't accumulate.
+            target = min(seconds, 10 * count)
+            time.sleep(max(0, start + target - time.monotonic()))
+        else:
+            time.sleep(min(10, seconds - elapsed))
 
 
 if __name__ == "__main__":

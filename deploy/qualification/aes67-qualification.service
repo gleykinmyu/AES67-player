@@ -1,0 +1,25 @@
+[Unit]
+Description=AES67 Player — проверка передатчика 24 и 72 часа
+After=docker.service
+
+[Service]
+Type=exec
+EnvironmentFile=/etc/aes67-player/qualification.conf
+ExecStart=/usr/bin/python3 -I -B /usr/local/lib/aes67-player/qualification/tools/run_trial.py $ARGS
+StateDirectory=aes67-qualification
+StateDirectoryMode=0700
+RuntimeDirectory=aes67-qualification
+RuntimeDirectoryMode=0700
+UMask=0077
+Restart=no
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+ProtectKernelModules=yes
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=CAP_DAC_OVERRIDE
+Nice=10
