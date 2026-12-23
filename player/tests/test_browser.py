@@ -573,12 +573,13 @@ def exercise_v2(page, click, expect, artifacts, errors):
     expect(page.locator("dialog")).to_contain_text("Без изменений")
     page.locator("#close").click()
     click("Настройки")
-    click("Копии и версии")
+    click("Копия конфигурации")
     with page.expect_download() as snapshot:
-        page.get_by_text("Скачать JSON", exact=True).click()
+        page.get_by_text("Скачать конфигурацию", exact=True).click()
     raw = snapshot.value.path().read_bytes()
     config = json.loads(raw)
     assert config["schemaVersion"] == 2 and "groups" in config
+    page.get_by_text("Дополнительно", exact=True).click()
     click("Редактор JSON")
     page.locator("dialog textarea").fill("")
     page.locator("dialog input[type=file]").set_input_files(
@@ -597,7 +598,8 @@ def exercise_v2(page, click, expect, artifacts, errors):
 
 def exercise_console(page, click, expect, artifacts, errors):
     click("Настройки")
-    click("Копии и версии")
+    click("Копия конфигурации")
+    page.get_by_text("Дополнительно", exact=True).click()
     click("Редактор JSON")
     edit = page.locator("dialog textarea")
     doc = json.loads(edit.input_value())
@@ -903,7 +905,8 @@ def exercise_matrix(page, click, expect, artifacts, errors):
     page.reload()
     expect(page.locator("#engine")).to_have_class("good")
     click("Настройки")
-    click("Копии и версии")
+    click("Копия конфигурации")
+    page.get_by_text("Дополнительно", exact=True).click()
     click("Редактор JSON")
     edit = page.locator("dialog textarea")
     doc = json.loads(edit.input_value())

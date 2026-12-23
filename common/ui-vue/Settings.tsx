@@ -5,6 +5,7 @@ import { view, icon, type Api, type Notify } from './View'
 import { button, checkbox, checkList, field, entry, form } from './Forms'
 
 type Host = {
+  version?: number
   temperatureC?: number
   interfaces: string[]
   links?: Record<string, { carrier?: boolean; speedMbps?: number }>
@@ -32,10 +33,10 @@ type Hooks = {
 const tabs = [
   'Устройство',
   'Сеть',
-  'AES67 и PTP',
+  'Состояние AES67 и PTP',
   'Хранение',
   'Доступ и API',
-  'Копии и версии',
+  'Копия конфигурации',
   'Обслуживание',
 ]
 const metrics = {
@@ -45,7 +46,7 @@ const metrics = {
   gmChanges: 'Смены ведущих часов',
 }
 
-function documentEditor(doc: Installation, ctx: Hooks) {
+function documentEditor(doc: Installation, ctx: Hooks, pick = false) {
   const value = ref(JSON.stringify(doc, null, 2)),
     restore = ref(false),
     busy = ref(false)
@@ -83,6 +84,7 @@ function documentEditor(doc: Installation, ctx: Hooks) {
             disabled={busy.value}
             accept=".json,application/json"
             onChange={load}
+            onVnodeMounted={(v) => { if (pick) (v.el as HTMLInputElement).click() }}
           />
         </label>,
         <small>
@@ -124,7 +126,9 @@ export function settings(
   version: number,
   ctx: Hooks,
 ) {
-  const tab = ref(1),
+  const versionInfo = ref('Нет данных')
+  ctx.api<{version: string}>('version').then(v => { versionInfo.value = v.version }).catch(() => {})
+  const tab = ref(0),
     host = ref<Host | null>(),
     storage = ref<Storage[]>([]),
     sessions = ref<Session[]>([]),
@@ -268,6 +272,10 @@ export function settings(
           <article hidden={tab.value !== 0}>
             <h2 class="grow">Устройство</h2>
             {item('Установка', active.installationId)}
+            {item('Версия поставки', versionInfo.value)}
+            {item('Схема установки', active.schemaVersion)}
+            {item('Агент хоста', host.value === undefined ? 'Проверка…' : host.value
+              ? 'Доступен' + (host.value.version ? ' · API ' + host.value.version : '') : 'Нет связи')}
             {item('Рабочая редакция', rev)}
             {item('Черновик', version)}
             {item(
@@ -283,7 +291,11 @@ export function settings(
           </article>
           <article hidden={tab.value !== 2}>
             <h2 class="grow">AES67 и PTP</h2>
-            <small>Текущее состояние передатчика</small>
+            <small>Только просмотр. Профиль L24 · 8 каналов · 48 кГц · 1 мс.
+              Интерфейс и VLAN задаются в разделе «Сеть» через агент хоста.
+              Для передачи инженер указывает AUDIO_IF в профиле запуска player/live.yaml
+              и сверяет daemon.conf и status.json до переключения.</small>
+            {button('Открыть сеть', () => { tab.value = 1 })}
             {Object.entries(metrics).map(([k, t]) => (
               <div class="row">
                 <span class="grow">{t}</span>
@@ -296,7 +308,7 @@ export function settings(
             <h2 class="grow">Хранилища</h2>
             {storage.value.map((v) => (
               <div class="line">
-                <span class="grow">{v.storage}</span>
+                <span class="grow">{{media: 'Внутренний диск', usb: 'USB', ram: 'Оперативная память'}[v.storage] || v.storage} · {v.storage}</span>
                 <small>
                   {v.available
                     ? (v.free / 1073741824).toFixed(2) + ' ГиБ свободно'
@@ -378,9 +390,12 @@ export function settings(
               включены.
             </small>
             <a download="" href="/api/v2/backup">
-              Скачать JSON
+              Скачать конфигурацию
             </a>
-            {button('Редактор JSON', () => documentEditor(doc, ctx))}
+            {button('Восстановить из файла', () => documentEditor(doc, ctx, true))}
+            <details><summary>Дополнительно</summary>
+              {button('Редактор JSON', () => documentEditor(doc, ctx))}
+            </details>
           </article>
           <article hidden={tab.value !== 6}>
             <h2 class="grow">Обслуживание</h2>
@@ -388,6 +403,7 @@ export function settings(
             <a download="" href="/api/v2/diagnostics/export">
               Экспорт ZIP
             </a>
+            {!host.value && <small>Команды недоступны без связи с агентом хоста</small>}
             {commands(false)}
           </article>
         </div>

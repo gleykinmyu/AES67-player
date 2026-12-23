@@ -45,6 +45,8 @@ export type Api = <T>(
   endpoint: string,
   method?: string,
   data?: unknown,
+  key?: string,
+  signal?: AbortSignal,
 ) => Promise<T>
 export type Notify = (message: string) => void
 export type Command = (
