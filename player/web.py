@@ -408,11 +408,26 @@ def create(v2=None):
                 "restart-aes67",
                 "reboot",
                 "poweroff",
+                "eject-usb",
             ],
             confirm: bool,
             credentials: Credentials,
         ):
             check(confirm and auth.verify(credentials.password.get_secret_value()))
+            if action == "eject-usb":
+                with service.lock:
+                    state = service.state()
+                    if any(
+                        (voice := state["players"].get(str(p.id)))
+                        and voice["status"] in ("playing", "paused")
+                        and any(t.storage == "usb" for t in p.tracks)
+                        for p in service.doc.players
+                    ) or any(
+                        job.get("storage") == "usb"
+                        and job["status"] in ("queued", "running")
+                        for job in library.jobs.copy().values()
+                    ):
+                        raise Error("USB_BUSY", 409)
             monitor.record("HOST_REQUEST", action)
             return host("action", action=action)
 

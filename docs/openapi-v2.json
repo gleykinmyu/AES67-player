@@ -1489,7 +1489,8 @@
                 "restart-engine",
                 "restart-aes67",
                 "reboot",
-                "poweroff"
+                "poweroff",
+                "eject-usb"
               ],
               "title": "Action",
               "type": "string"

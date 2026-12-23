@@ -10,3 +10,6 @@
 **/*.key
 **/*.pem
 **/.env*
+**/node_modules
+common/ui2/panel.js
+common/ui
