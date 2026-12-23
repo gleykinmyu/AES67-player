@@ -1,6 +1,54 @@
-# AES67-player — продолжение с другого компьютера
+# AES67 Player v2.0 · состояние выпуска
 
-**[Завершение пилота v2](PILOT.md)** · Рабочая ветка `refactor/player-v2-stabilization`. Сначала сверить установку и журналы. Не возобновлять рефакторинг и не пересоздавать службы.
+Рабочая ветка `release/player-v2.0`, [задание](CODEX-V2-RELEASE.md), [приёмка](docs/ACCEPTANCE.md). Выпуск открыт. На пилоте разрешено только наблюдение. Результаты пилота не входят в квалификацию нового кандидата.
+
+## Сверка 23.12.2026
+
+До начала работ основной клон был чистым на 28df220, на один коммит позади feature. После fetch выбрана отдельная ветка от origin/release/player-v2.0 (9d291f6). Локальных неопубликованных коммитов не было. Отдельный чистый клон state/stage6 на 7269b97 без upstream входит в историю выпуска. Оставлен вместе с материалами испытаний. WSL и Docker Desktop не обнаружены. Доступны Python 3.12, Node 24, CMake, LLVM-MinGW, QEMU, FFmpeg, Mosquitto и Chrome.
+
+По SSH только чтение. Pi 5 ARM64, ядро 6.18.65+rpt-rpi-2712, Runtime и Control stage6-be7f0a6 (ID образов 0cc3ef80b2b3 и 6dd677f2ae55), транспорт 28ad64f (aadd88c459dc). Теги не доказывают происхождение бинарника. Пять файлов панели совпали по префиксам SHA-256, перекрытия томом нет. Редакция 30, музыка P2 с повтором на CH1. ALSA S24_3LE 8 × 48000, период 48, буфер 1920. Действуют Host Agent, телеметрия и монитор хоста.
+
+Пилот 24 ч RUNNING. Между 64110 и 64170 с число пакетов выросло с 64240376 до 64299943, кадры и позиция музыки продвигаются. За 6415 проверок PTP locked на последней выборке, ноль failedSamples, XRUN, drops, gaps и ошибок шага, один wrap. Незавершённая копия даёт REVIEW в tools/check_trial.py. Контейнер player-stage6-music переходит к отдельным 72 ч только после кода 0. Путь и порядок проверки в [PILOT.md](PILOT.md). Скопированы за пределы индекса Git старый резерв saved и журналы, проверены все 30 файлов по backup.sha и хеш initial.jsonl. Это снимок до be7f0a6, не резерв текущей редакции для обновления. Рабочие данные в state/v1/data, медиа в media. Новое развёртывание и проверка Radius BLOCKED до выделения изолированного оборудования.
+
+## Единая таблица выпуска
+
+Если SHA не указан, база 9d291f6, Windows AMD64. PARTIAL означает наличие кода и указанной проверки, без полной приёмки. Исторические измерения S6 приведены в [протоколе](docs/stabilization-v2.md). Обозначения ACCEPTANCE относятся к [отдельным сценариям](docs/ACCEPTANCE.md).
+
+| № | Реализация и проверка | Статус и остаток |
+|---|---|---|
+1|Group, select, test_model_v2|PARTIAL · ACCEPTANCE-A02 на трёх группах|
+2|Player, program, test_control_v2|PARTIAL · независимая копия и общий источник на Pi|
+3|Split, микшер, CTest capture|PARTIAL · независимый PCM|
+4|Замещение, test_speech|PARTIAL · быстрые команды на ALSA|
+5|Плейлист, test_playlist, S6-A02|PARTIAL · длинный seek Linux|
+6|Лимитер и duck, CTest duck|PARTIAL · задержка и true peak на тракте|
+7|Route, test_runtime_v2|PARTIAL · обе матрицы в браузере|
+8|Library, test_storage|PARTIAL · поздний mount, подмена USB|
+9|Bridge, test_mqtt_v2|PARTIAL · несколько TLS-брокеров|
+10|События, retain, test_mqtt_v2|PARTIAL · потеря подтверждения|
+11|Состояние Runtime, test_stage6|PARTIAL · физические контроллеры|
+12|Order, test_playlist|PARTIAL · ACCEPTANCE-A04 целиком|
+13|WB и HA discovery, test_mqtt_v2|BLOCKED · физический WB, HA v2 не проверен|
+14|Device, Installation, test_store_v2|PARTIAL · перенос на стенд|
+15|Одиночный узел|Вне выпуска · резервирование отложено|
+16|Черновик и редакции, test_store_v2|PARTIAL · отказ питания|
+17|Восстановление, test_boot|PARTIAL · физическое отключение|
+18|Monitor, test_diagnostics|PARTIAL · признаки MQTT и накопитель|
+19|RTP, PTP, test_observe, пилот be7f0a6|BLOCKED · N01–04 на изолированной сети|
+20|C++20, IPC, CTest rtcheck|PARTIAL · ALSA на Pi|
+21|Control, test_control_v2|PARTIAL · убрать старый сервер после паритета|
+22|SQLite, test_store_v2|PARTIAL · проверка восстановления на копии|
+23|Showfile, test_control_v2|PARTIAL · частичная загрузка под звуком|
+24|Host Agent, test_host|PARTIAL · NetworkManager, VLAN и Wi-Fi на стенде|
+25|FastAPI, Snapshots, test_stage6|PARTIAL · сверка OpenAPI, восстановление WS|
+26|Auth, test_auth|PARTIAL · повторная проверка целей и общих команд|
+27|common/ui2, test_browser|PARTIAL · Vue, TypeScript и мобильная приёмка|
+28|audioctl, install.sh|PARTIAL · чистая установка, миграция и откат|
+S6-A01–04|StopAll, seek, замена трека, устаревшая речь, 57d3bdb и d9f935f, File|PARTIAL · зависшее чтение, ALSA, GM|
+S6-B01–04|preflight, health, retain, requestId, 485d79c и d9f935f, Windows|PARTIAL · Radius, PUBACK и WB|
+S6-B05–06|load_tabs и load_v2, d05e0b9 и 57d3bdb|PARTIAL · повтор под нагрузкой, ранее был выход за 5 мс|
+S6-C01, UI01|load_streams, test_console_v2, 843fbf0 и f33cf13|PARTIAL · исчерпание потоков на USB, конфликты в новом UI|
+S6-RTP, RC|tools.test_check_trial 6/6, CTest 6/6 на базе этапа 6|BLOCKED · старые 3 и 6 отклонений в разных интервалах, причина неизвестна. Требуются новые 24 и 72 ч и Radius|
 
 ## Аппаратная установка be7f0a6 · 22.12.2026
 
