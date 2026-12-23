@@ -513,7 +513,9 @@ struct Controller {
     return std::chrono::duration_cast<std::chrono::nanoseconds>(t.time_since_epoch()).count();
   }
   uint64_t stopAll() {
-    stoppedAt = nanos(Clock::now());
+    auto now = nanos(Clock::now());
+    auto prior = stoppedAt.load();
+    while (prior < now && !stoppedAt.compare_exchange_weak(prior, now)) {}
     return ++rt.stopEpoch;
   }
   J handle(J j, bool boot = false, Clock::time_point accepted = Clock::now()) {

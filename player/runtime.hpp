@@ -670,19 +670,21 @@ template <int Channels> struct RuntimeFor {
     if (!allowStarts)
       cancelStarts();
     Task task;
+    // A producer may enqueue the new epoch while we process the old one.
+    // Limit this pass to commands already published before sampling stopEpoch.
+    auto queued = commands.size();
     auto epoch = stopEpoch.load();
-    if (emergency.exchange(false) || state.epoch != epoch) {
+    bool flush = emergency.exchange(false);
+    if (flush || state.epoch != epoch) {
       state.epoch = epoch;
       for (size_t i = 0; i < used; i++)
         emit(Cancelled, pending[i].id);
       used = 0;
-      for (int i = 0; i < 1024 && commands.pop(task); i++)
-        emit(Cancelled, task.id);
       state.voices = {};
       state.generator = {};
     }
-    for (int i = 0; i < 64 && commands.pop(task); i++) {
-      if (task.epoch != epoch) {
+    for (unsigned i = 0; i < queued && (flush || i < 64) && commands.pop(task); i++) {
+      if (flush || task.epoch != epoch) {
         emit(Cancelled, task.id);
         continue;
       }

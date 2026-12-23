@@ -79,6 +79,15 @@ static void pauseResume(int gap, int fadeIn, bool reverse) {
 }
 
 int main() {
+  {
+    // A fresh command may arrive after StopAll but before the next render.
+    Fixture f;
+    assert(f.rt->commands.push({0, 1, 1, Command{0, Play}, 0}));
+    ++f.rt->stopEpoch;
+    assert(f.rt->commands.push({0, 1, 2, Command{0, Play}, 1}));
+    f.rt->render(240);
+    assert(f.rt->state.voices[0].id == 2 && f.event(Started, 2, 11));
+  }
   for (int gap : {0, 1, 239, 479, 480, 481})
     for (int fadeIn : {0, 480})
       for (bool reverse : {false, true})
