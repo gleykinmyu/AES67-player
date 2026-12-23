@@ -284,7 +284,7 @@ def save_draft(db, revision, draft, document):
     with writing(db):
         if version(db) != 2:
             raise ValueError("SCHEMA")
-        current, _ = read(db, "active")
+        current, active = read(db, "active")
         pending, previous = read(db, "draft")
         if (current, pending) != (revision, draft):
             raise ValueError("REVISION_CONFLICT")
@@ -293,7 +293,10 @@ def save_draft(db, revision, draft, document):
         marks = high_water(db)
         for kind in ("players", "groups", "messages"):
             highest = marks[kind]
-            existing = {item.id for item in getattr(previous, kind)}
+            # Discarding an edit may restore live IDs, never a retired ID.
+            existing = {
+                item.id for doc in (previous, active) for item in getattr(doc, kind)
+            }
             added = sorted({item.id for item in getattr(candidate, kind)} - existing)
             if not added:
                 continue

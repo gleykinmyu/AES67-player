@@ -99,6 +99,29 @@ class Control(Catalog):
                 raise Error(str(exc), 409) from exc
             return self.draft()
 
+    def restore_backup(self, revision, version, doc):
+        """Stage a settings export without applying it or rebinding foreign IDs."""
+        with self.lock:
+            self.state()
+            ensure(doc.installationId == self.doc.installationId, "IDENTITY_CONFLICT")
+            current, draft = store.read(self.db, "draft")
+            ensure((revision, version) == (self.rev, current), "REVISION_CONFLICT")
+            for kind in ("players", "groups", "messages"):
+                known = {p.id for d in (self.doc, draft) for p in getattr(d, kind)}
+                ensure(all(p.id in known for p in getattr(doc, kind)), "RESERVED_ID")
+            for player in doc.players:
+                ensure(self._available(player), "MISSING_MEDIA", 422)
+            doc.program(self.rev + 1, self.metadata)
+            return self.save(revision, version, doc)
+
+    def _available(self, player):
+        try:
+            return all(
+                location(self.home, t.file, t.storage).is_file() for t in player.tracks
+            )
+        except (OSError, ValueError, HTTPException):
+            return False
+
     def _finish(self, actual):
         row = self.db.execute(
             "SELECT rev,body,replace_draft FROM v2_pending"
@@ -333,13 +356,8 @@ class Control(Catalog):
                     t.id not in {m.id for m in draft.messages} for t in slot.tracks
                 ):
                     reason = "message"
-                for track in slot.tracks:
-                    try:
-                        path = location(self.home, track.file, track.storage)
-                        if not path.is_file():
-                            reason = "media"
-                    except (OSError, ValueError, HTTPException):
-                        reason = "media"
+                if not self._available(slot):
+                    reason = "media"
             runtime = state["players"].get(str(slot.id), {})
             rows.append(
                 dict(

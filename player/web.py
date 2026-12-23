@@ -396,6 +396,10 @@ def create(v2=None):
 
     if v2:
 
+        @private.post("/backup/restore")
+        def restore_backup(revision: int, version: int, doc: Installation):
+            return service.restore_backup(revision, version, doc)
+
         @private.post("/device/action")
         def device_action(
             action: Literal[

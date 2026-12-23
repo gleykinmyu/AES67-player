@@ -170,3 +170,28 @@ def test_host_access_and_ambient_cookie(tmp_path, monkeypatch):
         assert c.post(url, json=creds).status_code == 403
         assert c.get("/api/v2/device").status_code == 403
         mock.assert_not_called()
+
+
+def test_restore_active_after_deletion(player, tmp_path, monkeypatch):
+    seed(tmp_path, player[2])
+    password = secrets.token_hex(16)
+    monkeypatch.setenv("PLAYER_PASSWORD", password)
+    origin = "https://localhost:8443"
+    app = create()
+    with TestClient(app, base_url=origin, headers={"origin": origin}) as c:
+        c.headers["X-CSRF"] = c.post(
+            "/api/v2/auth/login", json={"password": password}
+        ).json()["csrf"]
+        export = c.get("/api/v2/backup").json()
+        cleared = dict(export, players=[], routes=[], groups=[], messages=[])
+        assert c.put("/api/v2/draft?revision=1&version=0", json=cleared).is_success
+        url = "/api/v2/backup/restore?revision=1&version=1"
+        assert c.post(url, json=dict(export, schemaVersion=1)).status_code == 422
+        assert c.post(url, json=dict(export, installationId="other")).status_code == 409
+        missing = copy.deepcopy(export)
+        missing["players"][0]["tracks"][0]["file"] = "f" * 64
+        assert c.post(url, json=missing).status_code == 422
+        assert c.get("/api/v2/draft").json()["document"] == cleared
+        assert c.post(url, json=export).json()["document"] == export
+        assert c.post(url, json=export).status_code == 409
+        assert c.get("/api/v2/state").json()["revision"] == 1
