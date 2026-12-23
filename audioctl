@@ -2,13 +2,59 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 base=state/v1
+for cfg in state/install.env state/live.env; do
+  if [[ -e $cfg && ! -r $cfg ]]; then echo "Нужен доступ к $cfg" >&2; exit 2; fi
+done
+if [[ -r state/install.env ]]; then
+  while IFS='=' read -r key value; do
+    case "$key" in
+      PLAYER_UID|PLAYER_GID|PLAYER_VERSION|PLAYER_ORIGIN|PLAYER_BIND|PLAYER_AGENT|PLAYER_USB_ROOT|PLAYER_USB_UUID)
+        export "$key=$value";;
+      *) echo "Неизвестная настройка установки" >&2; exit 2;;
+    esac
+  done <state/install.env
+fi
+if [[ -r state/live.env ]]; then
+  while IFS='=' read -r key value; do
+    case "$key" in
+      CARD|AUDIO_GID|AUDIO_IF) export "$key=$value";;
+      *) echo "Неизвестная настройка транспорта" >&2; exit 2;;
+    esac
+  done <state/live.env
+fi
+if [[ -z ${PLAYER_USB_UUID:-} && -z ${PLAYER_USB_ROOT:-} && -r /etc/aes67-player/usb.conf ]]; then
+  read -r saved < /etc/aes67-player/usb.conf
+  [[ $saved =~ ^PLAYER_USB_UUID=([a-fA-F0-9-]+)$ ]]
+  export PLAYER_USB_UUID=${BASH_REMATCH[1]}
+fi
+case "${1:-}" in
+  backup) exec python3 -B -m player.snapshot backup "$base" "${2:?новый каталог}";;
+  verify|restore) exec python3 -B -m player.snapshot "$@";;
+  update|revert|bundle|migrate)
+    [[ $EUID == 0 ]] || { echo "Нужны права root" >&2; exit 2; }
+    if [[ $1 == update || $1 == revert ]]; then
+      [[ -f state/install.env ]] || { echo "Нужен установленный профиль" >&2; exit 2; }
+    fi
+    if [[ $1 == migrate ]]; then exec python3 -m player.upgrade_data "${@:2}"; fi
+    exec python3 -m player.update "$@";;
+esac
 original=(docker compose)
 if [[ -n ${ORIGINAL_DIRECTORY:-} ]];then original+=(--project-directory "$ORIGINAL_DIRECTORY");fi
 if [[ -n ${ORIGINAL_PROJECT:-} ]];then original+=(-p "$ORIGINAL_PROJECT");fi
 compose=(docker compose -p aes67-v1 -f player/compose.yaml)
 export PLAYER_UID=${PLAYER_UID:-${SUDO_UID:-$(id -u)}} PLAYER_GID=${PLAYER_GID:-${SUDO_GID:-$(id -g)}}
 if [[ $PLAYER_UID == 0 ]];then export PLAYER_UID=65532 PLAYER_GID=65532;fi
+export PLAYER_BIND=${PLAYER_BIND:-127.0.0.1}
+if [[ $PLAYER_BIND == 127.0.0.1 ]]; then
+  export PLAYER_ORIGIN=${PLAYER_ORIGIN:-https://localhost:8443}
+else
+  export PLAYER_ORIGIN=${PLAYER_ORIGIN:-https://$PLAYER_BIND:8443}
+fi
+if [[ ${1:-} == install ]]; then export PLAYER_AGENT=1; fi
 if [[ ${PLAYER_AGENT:-0} == 1 ]];then compose+=(-f player/agent.yaml);fi
+if [[ -n ${PLAYER_USB_UUID:-} && -z ${PLAYER_USB_ROOT:-} ]]; then
+  compose+=(-f player/usb-late.yaml)
+fi
 if [[ -n ${PLAYER_USB_ROOT:-} && ${1:-} != rollback ]];then
   mountpoint -q "$PLAYER_USB_ROOT"
   [[ ${PLAYER_USB_UUID:?} =~ ^[a-fA-F0-9-]+$ ]]
@@ -34,6 +80,10 @@ restore_panel() {
   panel_profile legacy
 }
 case "${1:-help}" in
+ config-files)
+  for ((i=0;i<${#compose[@]};i++)); do
+    if [[ ${compose[i]} == -f ]]; then printf '%s\n' "${compose[i+1]}"; fi
+  done;;
  check)
   uname -mrv; df -h .; docker compose version
   "${compose[@]}" config --quiet
@@ -42,38 +92,59 @@ case "${1:-help}" in
   test -d "/lib/modules/$(uname -r)/build" || echo "Нет заголовков ядра";;
  install)
   umask 077
-  if [[ -n $("${compose[@]}" ps -q engine) ]];then
-    echo "Профиль уже запущен. Для проверки используйте audioctl status"
-    exit 0
+  source deploy/install/prepare.sh
+  check_platform
+  guard_install
+  if [[ -e state/install.env ]] && command -v docker >/dev/null; then
+    running=$("${compose[@]}" ps -q engine control)
+    if [[ -n $running ]]; then
+      smoke_installed
+      echo "Действующая установка проверена без перезапуска. $PLAYER_ORIGIN"
+      exit 0
+    fi
   fi
+  if [[ -e "$base/data/library.db" ]]; then
+    fail_install "Сохранена остановленная установка. Используйте start в согласованное окно или update"
+  fi
+  df -h .
+  if [[ ${PLAYER_PREBUILT:-0} != 1 ]]; then
+    [[ $(df -Pk . | awk 'END {print $4}') -gt 4194304 ]] || fail_install "Для сборки требуется свободное место на диске"
+  fi
+  prepare_dependencies
+  guard_install
+  python3 -B -m deploy.install.verify preflight
+  export PLAYER_VERSION=${PLAYER_VERSION:-v2-$(git -c safe.directory="$PWD" rev-parse --short HEAD)}
+  [[ $PLAYER_VERSION =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,100}$ ]]
+  "${compose[@]}" config --quiet
+  prepare_transport
+  if [[ ${PLAYER_PREBUILT:-0} != 1 ]];then
+    "${compose[@]}" build engine control
+  fi
+  docker image inspect "local/player-runtime:$PLAYER_VERSION" "local/player-control:$PLAYER_VERSION" >/dev/null
+  docker run --rm --pull never --network none --cap-drop ALL --user "$PLAYER_UID:$PLAYER_GID" \
+    --entrypoint sha256sum "local/player-control:$PLAYER_VERSION" -c player/ui2.sha256
   mkdir -p "$base"/{data/media,cert}
-  if [[ ! -f $base/cert/server.key ]];then
-    openssl req -x509 -nodes -newkey rsa:3072 -days 365 -subj /CN=localhost -addext "subjectAltName=DNS:localhost,IP:127.0.0.1" -keyout "$base/cert/server.key" -out "$base/cert/server.crt"
+  chown "$PLAYER_UID:$PLAYER_GID" "$base"/{data,data/media,cert}
+  prepare_certificate
+  "$0" agent-install
+  if [[ -n ${PLAYER_USB_UUID:-} && -z ${PLAYER_USB_ROOT:-} ]]; then
+    bash deploy/host-agent/usb-install.sh "$PLAYER_USB_UUID"
   fi
-  if [[ $(id -u) == 0 ]];then
-    chown "$PLAYER_UID:$PLAYER_GID" "$base"/{data,data/media,cert,cert/server.key,cert/server.crt}
+  save_install
+  password=
+  if [[ ! -e $base/data/admin.hash ]];then
+    password=$("$0" reset-password)
+    printf '%s\n' "$password"
+    password=${password##* }
   fi
-  if [[ ${PLAYER_PREBUILT:-0} == 1 ]];then
-    docker image inspect "local/player-runtime:${PLAYER_VERSION:?}" "local/player-control:${PLAYER_VERSION}" >/dev/null
-  else
-    "${compose[@]}" build
-  fi
-  if [[ ! -e $base/data/admin.hash ]];then "$0" reset-password;fi
   "${compose[@]}" up -d --no-build engine control
-  echo "${PLAYER_ORIGIN:-https://localhost:8443}";;
+  printf '%s\n' "$password" | python3 -B -m deploy.install.verify smoke
+  echo "$PLAYER_ORIGIN · Null, транспорт AES67 не запускался";;
  reset-password)
-  "${compose[@]}" run --rm --no-deps --entrypoint python control -c 'from common.auth import hasher; import os,secrets,pathlib; os.umask(0o077); p=pathlib.Path("/data/admin.hash"); s=secrets.token_urlsafe(20); t=p.with_suffix(".tmp"); t.write_text(hasher.hash(s)); t.replace(p); print("Пароль администратора",s)'
+  "${compose[@]}" run -T --rm --no-deps --entrypoint python control -c 'from common.auth import hasher; import os,secrets,pathlib; os.umask(0o077); p=pathlib.Path("/data/admin.hash"); s=secrets.token_urlsafe(20); t=p.with_suffix(".tmp"); t.write_text(hasher.hash(s)); t.replace(p); print("Пароль администратора",s)'
   if [[ -n $("${compose[@]}" ps -q control) ]];then "${compose[@]}" restart control;fi;;
  agent-install)
-  [[ $(id -u) == 0 ]]
-  install -D -m 0644 common/host_agent.py /usr/local/lib/aes67-player/host_agent.py
-  install -D -m 0644 player/host-agent.service /etc/systemd/system/player-agent.service
-  install -d -m 0750 /etc/aes67-player
-  if [[ ! -f /etc/aes67-player/agent.conf ]];then
-    printf 'CONTROL_UID=%s\nCONTROL_GID=%s\nAUDIO_INTERFACES=\n' "$PLAYER_UID" "$PLAYER_GID" >/etc/aes67-player/agent.conf
-  fi
-  systemctl daemon-reload
-  systemctl enable --now player-agent.service;;
+  exec bash deploy/host-agent/install.sh "$PLAYER_UID" "$PLAYER_GID";;
  status) "${compose[@]}" ps; PLAYER_HOME="$base/data" python3 -B -c 'from player.ipc import call; s=call("status"); print({k:s[k] for k in ("revision","frame","ready","ptp","xruns","drops")})';;
  config-source)
   require_window
@@ -82,9 +153,16 @@ case "${1:-help}" in
   python3 -m player.bootstrap "${2:?backup, diagnostic or internal}";;
  start)
   require_window
+  [[ ! -e state/live.env ]] || { echo "Сначала выполните live-stop в согласованное окно" >&2; exit 2; }
   [[ -z $(docker ps -q --filter label=com.docker.compose.project=aes67-v1 --filter label=com.docker.compose.service=aes67) ]]
   "${compose[@]}" up -d --no-build engine control;;
- stop) require_window; "${compose[@]}" stop control engine;;
+ stop)
+  require_window
+  [[ ! -e state/live.env ]] || { echo "Сначала выполните live-stop в согласованное окно" >&2; exit 2; }
+  "${compose[@]}" stop control engine;;
+ live-prepare)
+  [[ -f state/install.env ]]
+  python3 -B -m deploy.install.live;;
  live-check)
   "${live[@]}" config --quiet
   test -f "$base/daemon.conf"; test -c "/dev/snd/pcmC${CARD}D0p"
@@ -103,6 +181,57 @@ if not (ipaddress.IPv4Address(src["address"]).is_multicast and src["map"]==list(
     sys.exit("Проверьте параметры L24 и карту каналов")
 PY
   ;;
+ live-start)
+  require_window
+  source deploy/install/prepare.sh
+  check_platform
+  guard_install
+  [[ -f state/install.env && -s $base/data/active ]]
+  [[ ${AUDIO_IF:?} =~ ^[a-zA-Z0-9_-]+(\.[0-9]+)?$ && ${CARD:?} =~ ^[0-9]+$ ]]
+  [[ $(readlink /proc/asound/RAVENNA) == "card$CARD" ]]
+  [[ $(stat -c %g "/dev/snd/pcmC${CARD}D0p") == "${AUDIO_GID:?}" ]]
+  bash scripts/ravenna-boot.sh check
+  "$0" live-check "${2:?untagged or vlan}"
+  [[ -n $("${compose[@]}" ps -q engine) && -n $("${compose[@]}" ps -q control) ]]
+  [[ -z $("${live[@]}" ps -q aes67) ]] || fail_install "Транспорт уже запущен"
+  python3 -B -m player.snapshot verify "${3:?проверенный снимок установки}"
+  unit=player-telemetry.service
+  [[ ! -e /etc/systemd/system/$unit ]] || cmp player/telemetry.service /etc/systemd/system/$unit
+  if systemctl is-active --quiet "$unit"; then fail_install "Наблюдатель уже запущен"; fi
+  if [[ -e /etc/aes67-player/telemetry.conf ]]; then
+    grep -Fxq "AUDIO_IF=$AUDIO_IF" /etc/aes67-player/telemetry.conf
+  else
+    printf 'AUDIO_IF=%s\n' "$AUDIO_IF" >/etc/aes67-player/telemetry.conf
+  fi
+  install -Dm0644 player/observe.py /usr/local/lib/aes67-player/observe.py
+  install -Dm0644 player/telemetry.service /etc/systemd/system/$unit
+  install -Dm0644 deploy/install/telemetry.conf /etc/systemd/system/$unit.d/runtime.conf
+  systemctl daemon-reload
+  settings=$(mktemp state/live.env.XXXXXX)
+  printf 'CARD=%s\nAUDIO_GID=%s\nAUDIO_IF=%s\n' "$CARD" "$AUDIO_GID" "$AUDIO_IF" >"$settings"
+  mv -T "$settings" state/live.env
+  if "${live[@]}" up -d --no-build --no-deps aes67 engine &&
+     PLAYER_HOME="$base/data" python3 -B -m player.wait_live \
+       "$("${live[@]}" ps -q engine)" "$("${live[@]}" ps -q aes67)" &&
+     systemctl enable --now "$unit"; then
+     echo "PTP locked. Проверьте RTP и приёмник отдельно."
+     exit 0
+  fi
+  echo "Не пройдена проверка переключения. Возврат к Null" >&2
+  "$0" live-stop
+  exit 1;;
+ live-stop)
+  require_window
+  [[ $EUID == 0 && -f state/install.env && -f state/live.env ]]
+  source deploy/install/prepare.sh
+  guard_install
+  if systemctl is-enabled --quiet player-telemetry.service; then
+    systemctl disable --now player-telemetry.service
+  fi
+  "${live[@]}" stop engine aes67
+  "${compose[@]}" up -d --no-build --no-deps engine
+  smoke_installed
+  mv -T state/live.env state/live.previous;;
  switch)
   require_window
   panel_profile check
@@ -136,5 +265,5 @@ PY
  monitor)
   [[ ${2:-} =~ ^(0[.]5|1|8|24|26|72)$ ]]
   timeout -s INT "${2}h" tcpdump -U -pni "${AUDIO_IF:?}" -Q out -s 96 -w - "udp dst port 5004 and dst host ${GROUP:?}" | python3 -m player.rtp "$GROUP" --headers --hours "$2" || { code=("${PIPESTATUS[@]}"); [[ ${code[0]} == 124 && ${code[1]} == 0 ]]; };;
- *) echo "install | agent-install | check | status | config-source internal|backup|diagnostic | start | stop | reset-password | live-check untagged|vlan | switch untagged|vlan | rollback | restore-panel | monitor 0.5|1|8|24|26|72";;
+ *) echo "install | agent-install | check | status | config-files | backup | verify | restore | migrate | update | revert | bundle | config-source internal|backup|diagnostic | start | stop | reset-password | live-prepare | live-check untagged|vlan | live-start untagged|vlan snapshot | live-stop | switch untagged|vlan | rollback | restore-panel | monitor 0.5|1|8|24|26|72";;
 esac

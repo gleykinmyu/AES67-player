@@ -2,6 +2,7 @@
 Description=Player Host Agent
 After=NetworkManager.service
 Wants=NetworkManager.service
+Before=docker.service
 ConditionPathExists=/etc/aes67-player/agent.conf
 ConditionPathExists=!/etc/systemd/system/aes67-player-host-agent.service
 
