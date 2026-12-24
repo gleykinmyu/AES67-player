@@ -1,0 +1,12 @@
+[Unit]
+Description=Confirm fc1 after sound card and SSH startup
+After=ssh.service systemd-modules-load.service systemd-udev-trigger.service
+ConditionPathExists=/etc/aes67-player/fc1/pending
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh /etc/aes67-player/fc1/boot.sh confirm
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
