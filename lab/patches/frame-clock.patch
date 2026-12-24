@@ -1,0 +1,231 @@
+diff --git a/driver/PTP.h b/driver/PTP.h
+--- a/driver/PTP.h
++++ b/driver/PTP.h
+@@ -39,4 +39,6 @@
+ #include "PTP_defs.h"
+ 
++
++#include "frame_clock.h"
+ 
+ typedef struct
+@@ -135,4 +137,5 @@
+     //######################################################
+ 
++    struct frame_clock frame_clock;
+ } TClock_PTP;
+ 
+diff --git a/driver/PTP.c b/driver/PTP.c
+--- a/driver/PTP.c
++++ b/driver/PTP.c
+@@ -120,4 +120,5 @@
+ 	self->m_ui32FrameSize = 64;
+ 	self->m_ui32SamplingRate = 48000;
++	self->frame_clock.due = 0;
+ 	self->m_bAudioFrameTICTimerStarted = false;
+ 
+@@ -206,4 +207,5 @@
+ 	{
+ 		MTAL_DP("[%u] ResetPTPLock()\n", self->m_pEth_netfilter->nic_id);
++		self->frame_clock.due = 0;
+ 		self->m_usPTPLockCounter = PTP_LOCK_HYSTERESIS;
+ 
+@@ -849,8 +851,12 @@
+ 	uint64_t ui64AbsoluteTime;
+ 	uint64_t ui64CurrentTICCount = 0;
++    uint64_t planned = 0;
+ 
+ 	uint64_t ui64CurrentRTXClockTime;
+ 	//ui64CurrentRTXClockTime = ui64RTXClockTime / NS_2_REF_UNIT;
+-	get_clock_time(&ui64CurrentRTXClockTime);
++	*pui64NextRTXClockTime = ui64RTXClockTime + 1000000;
++    if (!self)
++        return;
++    get_clock_time(&ui64CurrentRTXClockTime);
+ 
+ 	clkJitter = (int32_t)((signed)(self->m_ui64TIC_NextAbsoluteTime * 100) - (signed)(ui64CurrentRTXClockTime / 1000));
+@@ -903,5 +909,18 @@
+         self->m_ui64TIC_LastRTXClockTime = ui64CurrentRTXClockTime;
+ 
+-        computeNextAbsoluteTime(self, 1);
++        if (self->m_ui32SamplingRate == 48000 && self->m_ui32FrameSize == 48 &&
++            GetLockStatus(self) == PTPLS_LOCKED &&
++            frame_plan(&self->frame_clock, ui64RTXClockTime, self->m_i64TIC_PTPToRTXClockOffset)) {
++            ui64CurrentTICCount = self->frame_clock.count;
++            planned = self->frame_clock.due;
++            self->m_ui64TIC_NextAbsoluteTime = planned / NS_2_REF_UNIT;
++        } else {
++            if (self->m_ui32SamplingRate == 48000 && self->m_ui32FrameSize == 48 &&
++                GetLockStatus(self) == PTPLS_LOCKED)
++                ResetPTPLock(self, false);
++            self->frame_clock.due = 0;
++            computeNextAbsoluteTime(self, 1);
++        }
++        if (!planned)
+         {
+             //MTAL_DP("self->m_ui64TIC_NextAbsoluteTime %llu\n", self->m_ui64TIC_NextAbsoluteTime);
+@@ -1022,5 +1041,5 @@
+         //ui64CurrentTime /= NS_2_REF_UNIT; // [100us]		
+ 		
+-        if (ui64AbsoluteTime <= ui64CurrentTime || dropout_every_5second)
++        if (!planned && (ui64AbsoluteTime <= ui64CurrentTime || dropout_every_5second))
+         {
+             if (ui64CurrentTime - ui64AbsoluteTime < self->m_dTIC_CurrentPeriod / 2 / PS_2_REF_UNIT) // give a chance to be late of 200us
+@@ -1054,5 +1073,5 @@
+         self->m_ui64LastCurrentRTXClockTime = ui64CurrentRTXClockTime;
+ 
+-        *pui64NextRTXClockTime = ui64AbsoluteTime * NS_2_REF_UNIT;
++        *pui64NextRTXClockTime = planned ? planned : ui64AbsoluteTime * NS_2_REF_UNIT;
+ 
+         /*if (GetLockStatus(self) == PTPLS_LOCKED)
+diff --git a/driver/manager.c b/driver/manager.c
+--- a/driver/manager.c
++++ b/driver/manager.c
+@@ -1474,5 +1474,6 @@
+     prepare_buffer_lives(&self->m_RTP_streams_manager);
+     
+-    if (self->m_bIORunning && self->m_lastLockStatus[self->m_Active_PTP_NIC_Idx] == PTPLS_LOCKED)
++    if (self->m_bIORunning && self->m_lastLockStatus[self->m_Active_PTP_NIC_Idx] == PTPLS_LOCKED &&
++        GetLockStatus(&self->m_PTP[self->m_Active_PTP_NIC_Idx]) == PTPLS_LOCKED)
+     {
+         #ifdef MTTRANSPARENCY_CHECK
+diff --git a/driver/module_timer.c b/driver/module_timer.c
+--- a/driver/module_timer.c
++++ b/driver/module_timer.c
+@@ -100,42 +100,23 @@
+ static enum hrtimer_restart timer_callback(struct hrtimer *timer)
+ {
+-    int ret_overrun;
+-    ktime_t period;
+-    uint64_t next_wakeup;
+-    uint64_t now;
++    uint64_t now, next_wakeup, before, after, mono;
++    int64_t remaining;
+ 
+-    do
+-    {
+-        get_clock_time(&now);
+-        t_clock_timer(&next_wakeup, now);
+-        period = ktime_set(0, next_wakeup - now);
++    get_clock_time(&now);
++    t_clock_timer(&next_wakeup, now);
++    if (stop_)
++        return HRTIMER_NORESTART;
+ 
+-        if (now > next_wakeup)
+-        {
+-            //printk(KERN_INFO "Timer won't sleep, clock_timer is recall instantly\n");
+-            period = ktime_set(0, 0);
+-        }
+-        else if (ktime_to_ns(period) > max_period_allowed || ktime_to_ns(period) < min_period_allowed)
+-        {
+-            //printk(KERN_INFO "Timer period out of range: %lld [ms]. Target period = %lld\n", ktime_to_ns(period) / 1000000, base_period_ / 1000000);
+-            if (ktime_to_ns(period) > (unsigned long)5E9L)
+-            {
+-                //printk(KERN_ERR "Timer period greater than 5s, set it to 1s!\n");
+-                period = ktime_set(0,((unsigned long)1E9L)); //1s
+-            }
+-        }
+-
+-        if(stop_)
+-        {
+-            return HRTIMER_NORESTART;
+-        }
+-    }
+-    while (ktime_to_ns(period) == 0); // this able to be rarely true
+-
+-    ///ret_overrun = hrtimer_forward(timer, kt_now, period);
+-    ret_overrun = hrtimer_forward_now(timer, period);
+-    // comment it when running in VM
+-    /*if(ret_overrun > 1)
+-        printk(KERN_INFO "Timer overrun ! (%d times)\n", ret_overrun);*/
++    /* Express only the remaining RAW interval in the hrtimer domain.
++     * Never add that interval to an already expired deadline. */
++    before = ktime_get_raw_ns();
++    mono = ktime_get_ns();
++    after = ktime_get_raw_ns();
++    remaining = (int64_t)(next_wakeup - (before + (after - before) / 2));
++    if (remaining < 50000)
++        remaining = 50000;
++    if (remaining > 5000000000LL)
++        remaining = base_period_;
++    hrtimer_set_expires(timer, ns_to_ktime(mono + remaining));
+     return HRTIMER_RESTART;
+ 
+@@ -163,5 +144,5 @@
+ int start_clock_timer(void)
+ {
+-    ktime_t period = ktime_set(0, base_period_);
++    ktime_t period = ktime_add_ns(ktime_get(), base_period_);
+ #if LINUX_VERSION_CODE < KERNEL_VERSION(6,15,0)
+     tasklet_hrtimer_start(&my_hrtimer_, period, HRTIMER_MODE_ABS);
+@@ -183,11 +164,5 @@
+ void get_clock_time(uint64_t* clock_time)
+ {
+-    ktime_t kt_now;
+-    kt_now = ktime_get();
+-    *clock_time = (uint64_t)ktime_to_ns(kt_now);
+-
+-    // struct timespec monotime;
+-    // getrawmonotonic(&monotime);
+-    // *clock_time = monotime.tv_sec * 1000000000L + monotime.tv_nsec;
++    *clock_time = ktime_get_raw_ns();
+ }
+ 
+diff --git a/driver/module_interface.c b/driver/module_interface.c
+--- a/driver/module_interface.c
++++ b/driver/module_interface.c
+@@ -60,5 +60,5 @@
+ MODULE_AUTHOR("Merging Technologies <alsa@merging.com>");
+ MODULE_DESCRIPTION("Merging Technologies RAVENNA ALSA driver"); // see modinfo
+-MODULE_VERSION("bondagit-2.0");
++MODULE_VERSION("bondagit-2.0-fc1");
+ //MODULE_SUPPORTED_DEVICE("{{ALSA,Merging RAVENNA}}");
+ 
+diff --git a/driver/frame_clock.h b/driver/frame_clock.h
+new file mode 100644
+--- /dev/null
++++ b/driver/frame_clock.h
+@@ -0,0 +1,43 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++#ifndef RAVENNA_FRAME_CLOCK_H
++#define RAVENNA_FRAME_CLOCK_H
++
++/* One clock per NIC. Only for the 48 kHz / 48-sample transport.
++ * The PTP offset is in 100 us units, deadlines are in RAW nanoseconds.
++ * Keep the sample index coherent with the PCM ring between lock events. */
++struct frame_clock {
++    uint64_t due;
++    uint64_t count;
++};
++
++static inline int frame_plan(struct frame_clock *fc, uint64_t now, int64_t offset)
++{
++    uint64_t target;
++    int64_t phase, correction;
++
++    if (!fc->due) {
++        /* Start on the nearest PTP millisecond. Offset can be negative. */
++        fc->count = ((now + 500000) / 100000 - (uint64_t)offset) / 10 + 1;
++        fc->due = ((fc->count - 1) * 10 + (uint64_t)offset) * 100000;
++    } else {
++        fc->count++;
++    }
++    target = ((fc->count - 1) * 10 + (uint64_t)offset) * 100000;
++    phase = (int64_t)(target - fc->due);
++    /* Do not silently follow a clock step or run a long retransmit burst. */
++    if (phase > 5000000 || phase < -5000000 ||
++        (int64_t)(now - fc->due) > 5000000 ||
++        (int64_t)(now - fc->due) < -5000000) {
++        fc->due = 0;
++        return 0;
++    }
++    /* Low-pass the full phase error, with a 500 ppm slew limit. */
++    correction = phase / 1024;
++    if (correction > 500)
++        correction = 500;
++    if (correction < -500)
++        correction = -500;
++    fc->due += 1000000 + correction;
++    return 1;
++}
++#endif
