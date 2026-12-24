@@ -1,12 +1,16 @@
 #include "ipc.hpp"
 #include "sink.hpp"
+#include <charconv>
+#include <cstdlib>
 #include <deque>
 #include <iostream>
 #include <mutex>
 #include <random>
+#include <string_view>
 #ifdef __linux__
 #include <sched.h>
 #include <sys/resource.h>
+#include <time.h>
 #endif
 using namespace player;
 using namespace audio;
@@ -54,6 +58,24 @@ static int renderPriority() {
 #else
   return 0;
 #endif
+}
+
+// Read only the boot-relative signal in the isolated PTP profile. A stale
+// or malformed sample must never fall back to the legacy wall clock.
+static bool freshBootLock(std::istream &in, uint64_t nowCs) {
+  char buf[48];
+  in.read(buf, sizeof buf);
+  const auto len = in.gcount();
+  if (in.bad() || !in.eof() || len < 4 || buf[len - 1] != '\n')
+    return false;
+  const char *end = buf + len - 1;
+  uint64_t stamp = 0, seq = 0;
+  const auto first = std::from_chars(buf, end, stamp);
+  if (first.ec != std::errc{} || first.ptr == end || *first.ptr != ' ')
+    return false;
+  const auto second = std::from_chars(first.ptr + 1, end, seq);
+  return second.ec == std::errc{} && second.ptr == end && seq > 0 &&
+         stamp > 0 && stamp <= nowCs && nowCs - stamp <= 200;
 }
 
 struct Controller {
@@ -105,12 +127,26 @@ struct Controller {
   bool live = false, fallback = false;
   std::string source = "internal", uuid;
   bool diagnostic = false, readOnly = false;
+  const bool ptpOnly = [] {
+    const char *value = std::getenv("PLAYER_PTP_ONLY");
+    return value && std::string_view(value) == "1";
+  }();
   std::mutex lockReader;
   bool locked() {
     if (!live)
       return true;
     // Serialize the monitor and synchronous admission checks, never render.
     std::lock_guard guard(lockReader);
+    if (ptpOnly) {
+#ifdef __linux__
+      std::ifstream f("transport/ptp.boot");
+      timespec now{};
+      return rt.synchronized = clock_gettime(CLOCK_BOOTTIME, &now) == 0 &&
+          freshBootLock(f, uint64_t(now.tv_sec) * 100 + now.tv_nsec / 10000000);
+#else
+      return rt.synchronized = false;
+#endif
+    }
     std::ifstream f("transport/ptp.lock");
     long long stamp = 0;
     f >> stamp;

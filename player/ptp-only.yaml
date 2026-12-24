@@ -1,0 +1,19 @@
+# Use after compose.yaml and live.yaml, instead of ordered-start.yaml.
+# Requires a loaded frame-clock driver. No changes to host time services.
+services:
+  aes67:
+    entrypoint: ["python3", "-I", "-B", "/transport/ptp_only.py"]
+    volumes:
+      - ./ptp_only.py:/transport/ptp_only.py:ro
+      - type: bind
+        source: /sys/module/MergingRavennaALSA
+        target: /sys/module/MergingRavennaALSA
+        read_only: true
+        bind:
+          create_host_path: false
+  engine:
+    environment:
+      PLAYER_PTP_ONLY: "1"
+    entrypoint: ["/bin/sh", "/ptp-only.sh"]
+    volumes:
+      - ./ptp-only.sh:/ptp-only.sh:ro

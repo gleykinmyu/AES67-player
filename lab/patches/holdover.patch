@@ -1,0 +1,373 @@
+diff --git a/driver/holdover.h b/driver/holdover.h
+new file mode 100644
+--- /dev/null
++++ b/driver/holdover.h
+@@ -0,0 +1,84 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++#ifndef RAVENNA_HOLDOVER_H
++#define RAVENNA_HOLDOVER_H
++
++/* T2 in RAW ns. The deadline includes loss detection and requalification.
++ * No extrapolation before initial lock. The last trusted offset is not
++ * advanced by isolated pairs during requalification. */
++struct holdover {
++    uint64_t trusted, seen, loss_ns;
++    int64_t rate_q16;
++    unsigned int confirming, state;
++};
++
++/* logSyncInterval is signed. Allow four typical Sync periods, bounded
++ * for the 125 ms .. 1 s profiles. Unknown rates use the slower watchdog. */
++static inline uint64_t fc_loss(int log_interval)
++{
++    if (log_interval >= -7 && log_interval <= -3)
++        return 500000000ULL;
++    if (log_interval == -2)
++        return 1000000000ULL;
++    return 2000000000ULL;
++}
++#define FC_LIMIT_NS 8000000000ULL
++
++static inline int fc_stale(uint64_t now, uint64_t then, uint64_t limit)
++{
++    return !then || (int64_t)(now - then) >= (int64_t)limit;
++}
++
++static inline int fc_pair(struct holdover *h, struct frame_clock *fc,
++                          uint64_t t2, int64_t offset, int announced)
++{
++    int64_t error;
++    if (!fc->due) {
++        if (!h->loss_ns)
++            h->loss_ns = fc_loss(-3);
++        h->seen = h->trusted = t2;
++        return 1;
++    }
++    if (t2 <= h->seen)
++        return 0;
++    /* Compare full times at the next frame, including whole milliseconds. */
++    error = (int64_t)((fc->count * 10 + (uint64_t)offset) * 100000 - fc->due);
++    if (error > 1000000 || error < -1000000 ||
++        fc_stale(t2, h->trusted, FC_LIMIT_NS))
++        return -1;
++    if (!announced || fc_stale(t2, h->seen, h->loss_ns))
++        h->confirming = h->loss_ns >= 2000000000ULL ? 2 : 4;
++    h->seen = t2;
++    if (!announced || (h->confirming && --h->confirming))
++        return 0;
++    h->trusted = t2;
++    return 1;
++}
++
++static inline int fc_tick(struct holdover *h, struct frame_clock *fc,
++                          uint64_t now, int64_t offset, int announced)
++{
++    uint64_t due = fc->due;
++    int64_t correction, late;
++    if (fc_stale(now, h->trusted, FC_LIMIT_NS))
++        return 0;
++    if (!announced || fc_stale(now, h->seen, h->loss_ns))
++        h->confirming = h->loss_ns >= 2000000000ULL ? 2 : 4;
++    if (h->confirming) {
++        late = (int64_t)(now - due);
++        if (!due || late > 5000000 || late < -5000000)
++            return 0;
++        h->state = 3;
++        fc->count++;
++        fc->due += 1000000 + h->rate_q16 / 65536;
++        return 1;
++    }
++    if (!frame_plan(fc, now, offset))
++        return 0;
++    h->state = 2;
++    if (due) {
++        correction = (int64_t)(fc->due - due) - 1000000;
++        h->rate_q16 += (correction * 65536 - h->rate_q16) / 4096;
++    }
++    return 1;
++}
++#endif
+diff --git a/driver/PTP.h b/driver/PTP.h
+--- a/driver/PTP.h
++++ b/driver/PTP.h
+@@ -41,4 +41,5 @@
+ 
+ #include "frame_clock.h"
++#include "holdover.h"
+ 
+ typedef struct
+@@ -138,4 +139,7 @@
+ 
+     struct frame_clock frame_clock;
++    struct holdover hold;
++    uint16_t fc_port;
++    bool fc_pending, fc_have_seq;
+ } TClock_PTP;
+ 
+diff --git a/driver/module_interface.c b/driver/module_interface.c
+--- a/driver/module_interface.c
++++ b/driver/module_interface.c
+@@ -60,5 +60,5 @@
+ MODULE_AUTHOR("Merging Technologies <alsa@merging.com>");
+ MODULE_DESCRIPTION("Merging Technologies RAVENNA ALSA driver"); // see modinfo
+-MODULE_VERSION("bondagit-2.0-fc1");
++MODULE_VERSION("bondagit-2.0-fc2");
+ //MODULE_SUPPORTED_DEVICE("{{ALSA,Merging RAVENNA}}");
+ 
+diff --git a/driver/PTP.c b/driver/PTP.c
+--- a/driver/PTP.c
++++ b/driver/PTP.c
+@@ -121,4 +121,7 @@
+ 	self->m_ui32SamplingRate = 48000;
+ 	self->frame_clock.due = 0;
++    memset(&self->hold, 0, sizeof(self->hold));
++    self->fc_port = 0;
++    self->fc_pending = self->fc_have_seq = false;
+ 	self->m_bAudioFrameTICTimerStarted = false;
+ 
+@@ -208,4 +211,6 @@
+ 		MTAL_DP("[%u] ResetPTPLock()\n", self->m_pEth_netfilter->nic_id);
+ 		self->frame_clock.due = 0;
++        memset(&self->hold, 0, sizeof(self->hold));
++        self->fc_pending = self->fc_have_seq = false;
+ 		self->m_usPTPLockCounter = PTP_LOCK_HYSTERESIS;
+ 
+@@ -229,5 +234,49 @@
+ 
+ ///////////////////////////////////////////////////////////////////////////////
+-EDispatchResult process_PTP_packet(TClock_PTP* self, TUDPPacketBase* pUDPPacketBase, uint32_t ui32PacketSize)
++#ifdef AES67_HOLDOVER_TEST
++#include <linux/moduleparam.h>
++#include <linux/ktime.h>
++#include <linux/timekeeping.h>
++/* Lab build only. A positive interval ignores all PTP locally, a negative
++ * interval ignores only Follow_Up. Neither alters on-wire traffic. */
++static uint64_t fc_ignore_until;
++static int fc_gap_set(const char *value, const struct kernel_param *unused)
++{
++    int ms;
++    if (kstrtoint(value, 10, &ms) || ms < -12000 || ms > 12000)
++        return -EINVAL;
++    WRITE_ONCE(fc_ignore_until, ms ? ((ktime_get_raw_ns() + (uint64_t)abs(ms) * 1000000)
++                                       & ~1ULL) | (ms < 0) : 0);
++    return 0;
++}
++static const struct kernel_param_ops fc_gap_ops = { .set = fc_gap_set };
++module_param_cb(test_gap_ms, &fc_gap_ops, NULL, 0200);
++#endif
++
++static bool fc_announced(TClock_PTP *self, uint64_t now)
++{
++    return !fc_stale(now, READ_ONCE(self->m_ui64PTPMaster_AnnounceTime) * 100,
++                     100ULL * PTPMASTER_ANNOUNCE_TIMEOUT);
++}
++
++/* Serialize the two UDP ports across RX queues. Never take this lock on
++ * the frame timer. Dispatch only PTP packets through the critical section. */
++static DEFINE_SPINLOCK(fc_rx_lock);
++static EDispatchResult fc_receive(TClock_PTP *self, TUDPPacketBase *pkt, uint32_t len);
++
++EDispatchResult process_PTP_packet(TClock_PTP *self, TUDPPacketBase *pkt, uint32_t len)
++{
++    EDispatchResult result;
++    if (len < sizeof(TPTPPacketBase) ||
++        (pkt->UDPHeader.usDestPort != MTAL_SWAP16(319) &&
++         pkt->UDPHeader.usDestPort != MTAL_SWAP16(320)))
++        return DR_PACKET_NOT_USED;
++    spin_lock_bh(&fc_rx_lock);
++    result = fc_receive(self, pkt, len);
++    spin_unlock_bh(&fc_rx_lock);
++    return result;
++}
++
++static EDispatchResult fc_receive(TClock_PTP* self, TUDPPacketBase* pUDPPacketBase, uint32_t ui32PacketSize)
+ {
+     TPTPPacketBase* pPTPPacketBase = (TPTPPacketBase*)pUDPPacketBase;
+@@ -273,5 +322,13 @@
+ 	}
+ 
+-	switch(pPTPPacketBase->V2MsgHeader.byTransportSpecificAndMessageType & 0x0F)
++	#ifdef AES67_HOLDOVER_TEST
++    {
++        uint64_t until = READ_ONCE(fc_ignore_until);
++        if (until && ktime_get_raw_ns() < (until & ~1ULL) &&
++            (!(until & 1) || (pPTPPacketBase->V2MsgHeader.byTransportSpecificAndMessageType & 0x0F) == PTP_FOLLOWUP_MESSAGE))
++            return DR_PTP_PACKET_USED;
++    }
++#endif
++    switch(pPTPPacketBase->V2MsgHeader.byTransportSpecificAndMessageType & 0x0F)
+ 	{
+ 	case PTP_ANNOUNCE_MESSAGE:
+@@ -340,4 +397,12 @@
+                     }
+                     
++                    if (self->m_ui64PTPMaster_ClockIdentity &&
++                        ui64_CurrentClockIdentity == self->m_ui64PTPMaster_ClockIdentity) {
++                        if (self->fc_port != pPTPV2MsgAnnouncePacket->V2MsgHeader.SourcePortId.ui16PortNumber ||
++                            self->m_ui64PTPMaster_GMID != *(uint64_t*)pPTPV2MsgAnnouncePacket->V2MsgAnnounce.byGrandmasterClockIdentity)
++                            bElectThisPTPMaster = true;
++                        else if (READ_ONCE(self->frame_clock.due))
++                            bElectThisPTPMaster = false;
++                    }
+                     if(bElectThisPTPMaster)
+                     { // use this PTP Master
+@@ -346,4 +411,5 @@
+                         ResetPTPMaster(self);
+                         
++                        self->fc_port = pPTPV2MsgAnnouncePacket->V2MsgHeader.SourcePortId.ui16PortNumber;
+                         self->m_ui64PTPMaster_ClockIdentity = ui64_CurrentClockIdentity;
+                     }
+@@ -360,5 +426,5 @@
+                         // save announce time
+                         self->m_ui64PTPMaster_GMID = *(uint64_t*)pPTPV2MsgAnnouncePacket->V2MsgAnnounce.byGrandmasterClockIdentity;
+-                        self->m_ui64PTPMaster_AnnounceTime = ui64CurrentTime;
++                        WRITE_ONCE(self->m_ui64PTPMaster_AnnounceTime, ui64CurrentTime);
+                         MTAL_DP("[%u] Updating announce time %llu\n", self->m_pEth_netfilter->nic_id, self->m_ui64PTPMaster_AnnounceTime);
+                     }
+@@ -392,5 +458,9 @@
+             //######################################################
+             // Check PTP Clock identity
+-            if (*(uint64_t*)pPTPV2MsgSyncPacket->V2MsgHeader.SourcePortId.byClockIdentity != self->m_ui64PTPMaster_ClockIdentity)
++            if (!self->m_ui64PTPMaster_ClockIdentity ||
++                self->m_ui32PTPConfigChangedCounter != self->m_ui32LastPTPConfigChangedCounter ||
++                pPTPV2MsgSyncPacket->V2MsgHeader.byDomainNumber != self->m_PTPConfig.ui8Domain ||
++                pPTPV2MsgSyncPacket->V2MsgHeader.SourcePortId.ui16PortNumber != self->fc_port ||
++                *(uint64_t*)pPTPV2MsgSyncPacket->V2MsgHeader.SourcePortId.byClockIdentity != self->m_ui64PTPMaster_ClockIdentity)
+             { // ignore this packet
+                 //MTAL_DP("PTP sync packet filtered wrong ClockIdentity %I64X expected %I64X\n", *(uint64_t*)pPTPV2MsgSyncPacket->V2MsgHeader.SourcePortId.byClockIdentity, self->m_ui64PTPMaster_ClockIdentity);
+@@ -408,5 +478,8 @@
+ 
+ 			wDeltaSeq = MTAL_SWAP16(pPTPV2MsgSyncPacket->V2MsgHeader.wSequenceId) - self->m_wLastSyncSequenceId;
+-			if(wDeltaSeq > PTP_LOCK_HYSTERESIS)	// we check that sync packets are contiguous
++			if (self->fc_have_seq && (!wDeltaSeq || wDeltaSeq >= 0x8000))
++                return DR_RTP_PACKET_USED;
++            self->fc_pending = false;
++            if (wDeltaSeq > PTP_LOCK_HYSTERESIS && !READ_ONCE(self->frame_clock.due))	// we check that sync packets are contiguous
+ 			{
+ 				self->m_ui64DeltaT2 = 0;
+@@ -431,4 +504,8 @@
+ 					// Syntonization
+ 					self->m_ui64T2 = ui64T2;
++                    self->fc_have_seq = true;
++                    if (!self->frame_clock.due)
++                        self->hold.loss_ns = fc_loss((int8_t)pPTPV2MsgSyncPacket->V2MsgHeader.byLogMeanMessageInterval);
++                    self->fc_pending = IS_PTP_TWO_STEP(pPTPV2MsgSyncPacket->V2MsgHeader.wFlags);
+ 					self->m_ui64TIC_LastRTXClockTimeAtT2 = self->m_ui64TIC_LastRTXClockTime;
+ 
+@@ -467,5 +544,9 @@
+             //######################################################
+             // Check PTP Clock identity
+-            if (*(uint64_t*)pPTPV2MsgFollowUpPacket->V2MsgHeader.SourcePortId.byClockIdentity != self->m_ui64PTPMaster_ClockIdentity)
++            if (!self->m_ui64PTPMaster_ClockIdentity ||
++                self->m_ui32PTPConfigChangedCounter != self->m_ui32LastPTPConfigChangedCounter ||
++                pPTPV2MsgFollowUpPacket->V2MsgHeader.byDomainNumber != self->m_PTPConfig.ui8Domain ||
++                pPTPV2MsgFollowUpPacket->V2MsgHeader.SourcePortId.ui16PortNumber != self->fc_port ||
++                *(uint64_t*)pPTPV2MsgFollowUpPacket->V2MsgHeader.SourcePortId.byClockIdentity != self->m_ui64PTPMaster_ClockIdentity)
+             { // ignore this packet
+                 //MTAL_DP("PTP follow_up packet filtered wrong ClockIdentity %I64X expected %I64X\n", *(uint64_t*)pPTPV2MsgFollowUpPacket->V2MsgHeader.SourcePortId.byClockIdentity, self->m_ui64PTPMaster_ClockIdentity);
+@@ -481,7 +562,8 @@
+ 
+ 
+-                if(MTAL_SWAP16(pPTPV2MsgFollowUpPacket->V2MsgHeader.wSequenceId) == self->m_wLastSyncSequenceId) // we verify that this follow up match the last sync packet received.
++                if(self->fc_pending && MTAL_SWAP16(pPTPV2MsgFollowUpPacket->V2MsgHeader.wSequenceId) == self->m_wLastSyncSequenceId) // we verify that this follow up match the last sync packet received.
+                     //&& MTAL_SWAP16(pPTPV2MsgFollowUpPacket->V2MsgHeader.wSequenceId) == self->m_wLastFollowUp + 1) // we don't care if a follow up is missing
+                 {
++                    self->fc_pending = false;
+                     ProcessT1(self, ui64T1);
+                 }
+@@ -541,5 +623,20 @@
+ 	{
+         spin_lock((spinlock_t*)self->m_csPTPTime);
+-		if (self->m_usPTPLockCounter > 0)
++		if (self->m_ui32SamplingRate == 48000 && self->m_ui32FrameSize == 48) {
++            uint64_t stamp = self->m_ui64T2 * NS_2_REF_UNIT;
++            int64_t offset = (int64_t)self->m_ui64T2 - (int64_t)ui64T1;
++            int ok = fc_pair(&self->hold, &self->frame_clock, stamp, offset,
++                             fc_announced(self, stamp));
++            if (self->frame_clock.due) {
++                if (ok < 0)
++                    ResetPTPLock(self, false);
++                else if (ok)
++                    self->m_i64TIC_PTPToRTXClockOffset = offset;
++                self->m_ui64T1 = ui64T1;
++                spin_unlock((spinlock_t*)self->m_csPTPTime);
++                return;
++            }
++        }
++        if (self->m_usPTPLockCounter > 0)
+ 		{
+ 			self->m_usPTPLockCounter--;
+@@ -910,6 +1007,7 @@
+ 
+         if (self->m_ui32SamplingRate == 48000 && self->m_ui32FrameSize == 48 &&
+-            GetLockStatus(self) == PTPLS_LOCKED &&
+-            frame_plan(&self->frame_clock, ui64RTXClockTime, self->m_i64TIC_PTPToRTXClockOffset)) {
++            (self->frame_clock.due || GetLockStatus(self) == PTPLS_LOCKED) &&
++            fc_tick(&self->hold, &self->frame_clock, ui64RTXClockTime,
++                    self->m_i64TIC_PTPToRTXClockOffset, fc_announced(self, ui64RTXClockTime))) {
+             ui64CurrentTICCount = self->frame_clock.count;
+             planned = self->frame_clock.due;
+@@ -917,5 +1015,5 @@
+         } else {
+             if (self->m_ui32SamplingRate == 48000 && self->m_ui32FrameSize == 48 &&
+-                GetLockStatus(self) == PTPLS_LOCKED)
++                (self->hold.state || GetLockStatus(self) == PTPLS_LOCKED))
+                 ResetPTPLock(self, false);
+             self->frame_clock.due = 0;
+@@ -987,5 +1085,6 @@
+ 
+ 	// Check the link status
+-	if(!IsLinkUp(self->m_pEth_netfilter) && GetLockStatus(self) != PTPLS_UNLOCKED)
++	if(!IsLinkUp(self->m_pEth_netfilter) &&
++       (self->hold.state || GetLockStatus(self) != PTPLS_UNLOCKED))
+ 	{
+ 		spin_lock((spinlock_t*)self->m_csPTPTime);
+@@ -1003,5 +1102,5 @@
+         {
+             spin_lock((spinlock_t*)self->m_csPTPTime);
+-            if(self->m_wLastWatchDogSyncSequenceId == self->m_wLastSyncSequenceId && GetLockStatus(self) != PTPLS_UNLOCKED)
++            if(!self->frame_clock.due && self->m_wLastWatchDogSyncSequenceId == self->m_wLastSyncSequenceId && GetLockStatus(self) != PTPLS_UNLOCKED)
+             {
+                 printk("[%u] PTP Master sync timeout, resetting ...\n", self->m_pEth_netfilter->nic_id);
+@@ -1140,5 +1239,7 @@
+ EPTPLockStatus GetLockStatus(TClock_PTP* self)
+ {
+-	if(self->m_usPTPLockCounter != 0)
++	if (READ_ONCE(self->hold.state) == 3)
++        return READ_ONCE(self->hold.confirming) == (self->hold.loss_ns >= 2000000000ULL ? 2 : 4) ? PTPLS_UNLOCKED : PTPLS_LOCKING;
++    if(self->m_usPTPLockCounter != 0)
+ 	{
+ 		return PTPLS_UNLOCKED;
+diff --git a/driver/manager.c b/driver/manager.c
+--- a/driver/manager.c
++++ b/driver/manager.c
+@@ -33,4 +33,8 @@
+ #include "EtherTubeNetfilter.h"
+ #include <linux/errno.h>
++#include <linux/moduleparam.h>
++
++static unsigned int transport_state;
++module_param(transport_state, uint, 0444);
+ 
+ #include "RTP_stream_info.h"
+@@ -612,4 +616,6 @@
+     }
+ 
++    if (READ_ONCE(self->m_PTP[self->m_Active_PTP_NIC_Idx].hold.state) == 3)
++        return;
+     if (self->m_lastLockStatus[0] == PTPLS_LOCKED && GetPTPPriority(&self->m_PTP[0]) <= GetPTPPriority(&self->m_PTP[1]))
+     {
+@@ -1474,6 +1480,11 @@
+     prepare_buffer_lives(&self->m_RTP_streams_manager);
+     
+-    if (self->m_bIORunning && self->m_lastLockStatus[self->m_Active_PTP_NIC_Idx] == PTPLS_LOCKED &&
+-        GetLockStatus(&self->m_PTP[self->m_Active_PTP_NIC_Idx]) == PTPLS_LOCKED)
++    WRITE_ONCE(transport_state, READ_ONCE(self->m_PTP[self->m_Active_PTP_NIC_Idx].hold.state));
++    if (self->m_bIORunning &&
++        (READ_ONCE(transport_state) ||
++         ((self->m_PTP[self->m_Active_PTP_NIC_Idx].m_ui32FrameSize != 48 ||
++           self->m_PTP[self->m_Active_PTP_NIC_Idx].m_ui32SamplingRate != 48000) &&
++          self->m_lastLockStatus[self->m_Active_PTP_NIC_Idx] == PTPLS_LOCKED &&
++          GetLockStatus(&self->m_PTP[self->m_Active_PTP_NIC_Idx]) == PTPLS_LOCKED)))
+     {
+         #ifdef MTTRANSPARENCY_CHECK
