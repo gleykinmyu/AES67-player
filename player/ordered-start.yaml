@@ -1,0 +1,10 @@
+# Optional override for live systems with a Linux time server.
+services:
+  aes67:
+    entrypoint: ["python3", "-I", "-B", "/transport/clock_start.py"]
+    volumes:
+      - ./clock_start.py:/transport/clock_start.py:ro
+  engine:
+    entrypoint: ["/bin/sh", "/wait-alsa.sh"]
+    volumes:
+      - ./wait-alsa.sh:/wait-alsa.sh:ro
