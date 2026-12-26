@@ -74,6 +74,43 @@ static void timeout(void)
     assert(fc_pair(&h, &fc, START + FC_LIMIT_NS, OFFSET, 1) < 0);
 }
 
+static void delayed_followup(void)
+{
+    struct holdover h = {0};
+    struct frame_clock fc = {0};
+    uint64_t last = START + FC_LIMIT_NS;
+    h.loss_ns = fc_loss(-3);
+    /* Do not acquire from Sync alone or trust an old two-step pair. */
+    assert(fc_receive_pair(&h, &fc, START, START, OFFSET, 0) < 0);
+    assert(fc_receive_pair(&h, &fc, START, START - h.loss_ns, OFFSET, 1) == 0);
+    assert(!h.trusted);
+    assert(fc_receive_pair(&h, &fc, START, START, OFFSET, 1) == 1);
+    for (uint64_t now = START; now < last; now += MS) {
+        if (now >= last - 500 * MS && !((last - now) % (125 * MS)) &&
+            now != last - 125 * MS)
+            assert(!fc_receive_pair(&h, &fc, now, now, OFFSET, 1));
+        assert(fc_tick(&h, &fc, now, OFFSET, 1));
+    }
+    assert(h.state == 3 && h.confirming == 1 && h.trusted == START);
+    /* Last Sync was inside the window. Follow_Up arrived too late. */
+    assert(fc_receive_pair(&h, &fc, last, last - 125 * MS, OFFSET, 1) < 0);
+    assert(h.trusted == START);
+}
+
+static void reports(void)
+{
+    assert(!fc_read_report(0, START));
+    assert(!fc_report(START, 0));
+    assert(!fc_report(START, 1));
+    for (unsigned int state = 2; state <= 3; state++) {
+        uint64_t sample = fc_report(START, state);
+        assert(fc_read_report(sample, START) == state);
+        assert(fc_read_report(sample, START + FC_REPORT_NS - 1) == state);
+        assert(!fc_read_report(sample, START + FC_REPORT_NS));
+        assert(!fc_read_report(sample, START - 1));
+    }
+}
+
 static void cadence(int log_interval)
 {
     struct holdover h = {0};
@@ -91,6 +128,8 @@ static void cadence(int log_interval)
 
 int main(void)
 {
+    reports();
+    delayed_followup();
     timeout();
     for (int i = -3; i <= 0; i++)
         cadence(i);
@@ -106,6 +145,15 @@ int main(void)
 
 
 class HoldoverTest(unittest.TestCase):
+    def test_gap_code_is_separate(self):
+        normal = Path(__file__).with_name("holdover.patch").read_text(encoding="latin1")
+        lab = Path(__file__).with_name("holdover-gap.patch").read_text(encoding="latin1")
+        self.assertIn('+MODULE_VERSION("bondagit-2.0-fc2.1");', normal)
+        self.assertIn('+MODULE_VERSION("bondagit-2.0-fc2.1-lab");', lab)
+        for identifier in ("test_gap_ms", "fc_ignore_until", "AES67_HOLDOVER_TEST"):
+            self.assertNotIn(identifier, normal)
+            self.assertIn(identifier, lab)
+
     def test_candidate(self):
         patch = Path(__file__).with_name("holdover.patch").read_text(encoding="latin1")
         section = patch.split("+++ b/driver/holdover.h\n")[1].split("\ndiff --git ")[0]

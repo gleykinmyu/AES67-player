@@ -1,0 +1,53 @@
+diff --git a/driver/PTP.c b/driver/PTP.c
+--- a/driver/PTP.c
++++ b/driver/PTP.c
+@@ -234,4 +234,24 @@
+ 
+ ///////////////////////////////////////////////////////////////////////////////
++#ifdef AES67_HOLDOVER_TEST
++#include <linux/moduleparam.h>
++#include <linux/ktime.h>
++#include <linux/timekeeping.h>
++/* Lab build only. A positive interval ignores all PTP locally, a negative
++ * interval ignores only Follow_Up. Neither alters on-wire traffic. */
++static uint64_t fc_ignore_until;
++static int fc_gap_set(const char *value, const struct kernel_param *unused)
++{
++    int ms;
++    if (kstrtoint(value, 10, &ms) || ms < -12000 || ms > 12000)
++        return -EINVAL;
++    WRITE_ONCE(fc_ignore_until, ms ? ((ktime_get_raw_ns() + (uint64_t)abs(ms) * 1000000)
++                                       & ~1ULL) | (ms < 0) : 0);
++    return 0;
++}
++static const struct kernel_param_ops fc_gap_ops = { .set = fc_gap_set };
++module_param_cb(test_gap_ms, &fc_gap_ops, NULL, 0200);
++#endif
++
+ static bool fc_announced(TClock_PTP *self, uint64_t now)
+ {
+@@ -302,5 +322,13 @@
+ 	}
+ 
+-	switch(pPTPPacketBase->V2MsgHeader.byTransportSpecificAndMessageType & 0x0F)
++#ifdef AES67_HOLDOVER_TEST
++    {
++        uint64_t until = READ_ONCE(fc_ignore_until);
++        if (until && ktime_get_raw_ns() < (until & ~1ULL) &&
++            (!(until & 1) || (pPTPPacketBase->V2MsgHeader.byTransportSpecificAndMessageType & 0x0F) == PTP_FOLLOWUP_MESSAGE))
++            return DR_PTP_PACKET_USED;
++    }
++#endif
++    switch(pPTPPacketBase->V2MsgHeader.byTransportSpecificAndMessageType & 0x0F)
+ 	{
+ 	case PTP_ANNOUNCE_MESSAGE:
+diff --git a/driver/module_interface.c b/driver/module_interface.c
+--- a/driver/module_interface.c
++++ b/driver/module_interface.c
+@@ -60,5 +60,5 @@
+ MODULE_AUTHOR("Merging Technologies <alsa@merging.com>");
+ MODULE_DESCRIPTION("Merging Technologies RAVENNA ALSA driver"); // see modinfo
+-MODULE_VERSION("bondagit-2.0-fc2.1");
++MODULE_VERSION("bondagit-2.0-fc2.1-lab");
+ //MODULE_SUPPORTED_DEVICE("{{ALSA,Merging RAVENNA}}");
+ 

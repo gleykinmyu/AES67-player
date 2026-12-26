@@ -1,5 +1,6 @@
 """Opt-in RAVENNA launcher for an isolated Linux frame-clock host."""
 
+from http.client import HTTPException
 import json
 import os
 from pathlib import Path
@@ -14,19 +15,28 @@ import urllib.request
 VERSION = Path("/sys/module/MergingRavennaALSA/version")
 STATE = Path("/transport/state")
 STATUS = "http://127.0.0.1:18067/api/ptp/status"
+LIVE_STATE_DRIVERS = ("bondagit-2.0-fc2.1", "bondagit-2.0-fc2.1-lab")
 
 
 def check_driver():
     version = VERSION.read_text().strip()
-    if version not in ("bondagit-2.0-fc1", "bondagit-2.0-fc2"):
-        raise RuntimeError("Для запуска без ожидания NTP требуется драйвер 2.0-fc1 или 2.0-fc2")
+    if version not in ("bondagit-2.0-fc1", "bondagit-2.0-fc2", *LIVE_STATE_DRIVERS):
+        raise RuntimeError("Для запуска без ожидания NTP требуется совместимый драйвер Frame Clock")
     return version
 
 
-def driver_ready():
-    if check_driver() == "bondagit-2.0-fc1":
-        return True
+def driver_ready(status):
+    # The daemon refreshes its cache about every ten seconds. For fc2.1 a
+    # valid reply confirms API availability only. The live kernel parameter
+    # reports both loss and recovery, and expires when frame ticks stop.
+    if status not in ("locked", "locking", "unlocked"):
+        return False
     try:
+        version = check_driver()
+        if version == "bondagit-2.0-fc1":
+            return status == "locked"
+        if version not in LIVE_STATE_DRIVERS and status != "locked":
+            return False
         return (VERSION.parent / "parameters/transport_state").read_bytes().strip() == b"2"
     except OSError:
         return False
@@ -48,10 +58,9 @@ def monitor(daemon):
     while daemon.poll() is None:
         try:
             with client.open(STATUS, timeout=1) as response:
-                locked = json.load(response).get("status") == "locked"
-        except (OSError, ValueError, AttributeError):
+                locked = driver_ready(json.load(response).get("status"))
+        except (OSError, ValueError, AttributeError, HTTPException):
             locked = False
-        locked = driver_ready() and locked
         if daemon.poll() is not None:
             return
         stamp = time.clock_gettime_ns(time.CLOCK_BOOTTIME) // 10_000_000

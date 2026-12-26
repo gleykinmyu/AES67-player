@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# Build the transport experiment in a fresh directory. Never install a module.
+# Build the shipping candidate in a fresh directory. Never install a module.
 set -euo pipefail
 export PATH="$PATH:/usr/sbin:/sbin"
 flags=()
+version=bondagit-2.0-fc2.1
 if [[ ${1:-} == --lab-gaps ]]; then
     flags=(KCFLAGS=-DAES67_HOLDOVER_TEST)
+    version+=-lab
     shift
 fi
 if [[ $# != 2 ]]; then
@@ -12,24 +14,35 @@ if [[ $# != 2 ]]; then
     exit 2
 fi
 repo=$(realpath -- "$1")
-patch=$(realpath -- "$(dirname -- "$0")/frame-clock.patch")
-hold=$(realpath -- "$(dirname -- "$0")/holdover.patch")
+dir=$(realpath -- "$(dirname -- "$0")")
+patches=("$dir/frame-clock.patch" "$dir/holdover.patch" "$dir/pcm-clear.patch")
+if [[ ${#flags[@]} -ne 0 ]]; then
+    patches+=("$dir/holdover-gap.patch")
+fi
 rev=b8dd5cd3a30e0d8c4cf999320379133e2674af1c
 git -C "$repo" cat-file -e "$rev^{commit}"
 mkdir -- "$2"
 cd -- "$2"
 git -C "$repo" archive "$rev" driver common | tar -xf -
-patch --batch --fuzz=0 -p1 < "$patch"
-patch --batch --fuzz=0 -p1 < "$hold"
+for change in "${patches[@]}"; do
+    patch --batch --fuzz=0 -p1 < "$change"
+done
 test -f driver/holdover.h
+if [[ ${#flags[@]} -eq 0 ]]; then
+    if grep -Eq 'test_gap_ms|AES67_HOLDOVER_TEST|fc_ignore_until' driver/PTP.c; then
+        echo "Ошибка сборки fc2.1, обнаружен диагностический код" >&2
+        exit 1
+    fi
+fi
 nice -n 16 make -C driver -j2 "${flags[@]}" modules
 ko=driver/MergingRavennaALSA.ko
-test "$(modinfo -F version "$ko")" = bondagit-2.0-fc2
+test "$(modinfo -F version "$ko")" = "$version"
 test "$(modinfo -F vermagic "$ko")" = "$(modinfo -F vermagic MergingRavennaALSA)"
 params=$(nm "$ko")
+grep -q ' __param_transport_state$' <<< "$params"
 if grep -q ' __param_test_gap_ms$' <<< "$params"; then
     test "${#flags[@]}" -eq 1
 else
     test "${#flags[@]}" -eq 0
 fi
-sha256sum "$patch" "$hold" "$ko"
+sha256sum "${patches[@]}" "$ko"
