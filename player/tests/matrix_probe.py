@@ -100,6 +100,8 @@ def run(root, mode, seconds):
             require(now - last_poll < 3, "COVERAGE")
             last_poll = now
             timing = s["timing"]
+            if os.getenv("PLAYER_RENDER_RR") == "1":
+                require(timing.get("renderRR") == 1, "RR_FALLBACK")
             require(
                 s["ready"]
                 and not s["degraded"]
@@ -111,6 +113,11 @@ def run(root, mode, seconds):
                 "RUNTIME",
             )
             require(not (s["xruns"] or s["drops"] or timing["lost"]), "DROPS")
+            if mode == "silent-alsa":
+                require(all(s.get(key) == 0 for key in (
+                    "lostFrames", "waitTimeouts", "waitErrors", "writeErrors",
+                    "recoveries", "recoveryFailures", "forcedSilenceFrames", "skippedFrames",
+                )), "ALSA")
             require(
                 len(s["routes"]) == 128
                 and len(s["players"]) == 16
@@ -152,6 +159,8 @@ def run(root, mode, seconds):
                             maxima=peaks,
                             frames=last - first,
                             overruns=timing["renderOverruns"],
+                            incident=timing.get("lastRenderOverrun"),
+                            renderRR=timing.get("renderRR"),
                             renderCpu=timing["renderCpu"],
                             renderNice=timing["renderNice"],
                         )

@@ -43,6 +43,14 @@ def test_soak_detects_stalls_and_resets():
     )
     second = dict(first, frame=2, packets=2, wraps=1)
     assert problems(None, first) == problems(first, second) == []
+    baseline = dict(first, timing={"renderOverruns": 3})
+    for count in (4, 0, None):
+        later = dict(second, timing={"renderOverruns": count, "renderUs": {"max": 180}})
+        assert problems(baseline, later) == ["renderOverruns"]
+    assert problems(baseline, dict(second, timing={"renderOverruns": 3})) == []
+    for extra in ([], ["timingLost"]):
+        assert problems(dict(first, timing={"lost": 0}),
+                        dict(second, timing={"lost": 1}, programErrors=extra)) == ["timingLost"]
     assert problems(first, first) == ["frame", "packets"]
     assert problems(first, dict(second, locked=False, gaps=1, engine="b")) == [
         "locked",

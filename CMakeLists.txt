@@ -34,6 +34,8 @@ function(check_audio name)
   add_test(NAME ${name} COMMAND ${name})
 endfunction()
 check_audio(capture)
+check_audio(render_probe)
+target_include_directories(render_probe PRIVATE player)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   find_package(ALSA REQUIRED)

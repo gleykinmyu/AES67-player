@@ -1,6 +1,8 @@
 #include "ipc.hpp"
+#include "render_probe.hpp"
 #include "sink.hpp"
 #include <charconv>
+#include <cerrno>
 #include <cstdlib>
 #include <deque>
 #include <iostream>
@@ -46,7 +48,7 @@ static int placeRenderer(int cpu) {
 }
 
 // Only a process explicitly launched with a sufficient RLIMIT_NICE can opt in.
-// Keep SCHED_OTHER so a delayed device can never monopolize a CPU.
+// SCHED_OTHER with a nice boost is also the fallback for the opt-in profile.
 static int renderPriority() {
 #ifdef __linux__
   rlimit limit{};
@@ -57,6 +59,31 @@ static int renderPriority() {
   return current;
 #else
   return 0;
+#endif
+}
+
+// Elevate only the pinned output thread. Require a finite kernel-enforced
+// budget for uninterrupted RT work. No capabilities or host changes needed.
+static int selectRenderPolicy(int cpu) {
+  const char *requested = std::getenv("PLAYER_RENDER_RR");
+  if (!requested || std::string_view(requested) != "1")
+    return 0;
+#ifdef __linux__
+  rlimit priority{}, budget{};
+  if (cpu < 0)
+    return -EINVAL;
+  if (getrlimit(RLIMIT_RTPRIO, &priority) || getrlimit(RLIMIT_RTTIME, &budget))
+    return -errno;
+  if (priority.rlim_cur != 1 || priority.rlim_max != 1 ||
+      budget.rlim_cur != 50000 || budget.rlim_max != 50000)
+    return -EPERM;
+  sched_param param{};
+  param.sched_priority = 1;
+  if (sched_setscheduler(0, SCHED_RR | SCHED_RESET_ON_FORK, &param))
+    return -errno;
+  return 1;
+#else
+  return -EINVAL;
 #endif
 }
 
@@ -85,33 +112,7 @@ struct Controller {
   std::mt19937_64 random{std::random_device{}()};
   uint64_t instance = random(), counter = 0;
   Snapshot current{};
-  using Timing = std::array<uint64_t, 4>;
-  audio::Queue<Timing> periods{2048};
-  std::atomic<uint64_t> missedPeriods = 0;
-  std::atomic<int> renderCpu = -1, renderNice = 0;
-  uint64_t renderOverruns = 0;
-  std::deque<Timing> window;
-  J timing() const {
-    constexpr std::array<uint64_t, 7> limits{50, 100, 250, 500, 1000, 2500, 5000};
-    J report = {{"samples", window.size()}, {"upperUs", limits},
-                {"renderCpu", renderCpu.load()},
-                {"renderNice", renderNice.load()},
-                {"renderOverruns", renderOverruns},
-                {"lost", missedPeriods.load()}};
-    int index = 0;
-    for (auto name : {"wakeUs", "renderUs", "sinkUs", "periodErrorUs"}) {
-      std::array<unsigned, 8> bins{};
-      uint64_t peak = 0;
-      for (const auto &sample : window) {
-        auto x = sample[index];
-        peak = std::max(peak, x);
-        ++bins[std::lower_bound(limits.begin(), limits.end(), x) - limits.begin()];
-      }
-      report[name] = {{"max", peak}, {"bins", bins}};
-      ++index;
-    }
-    return report;
-  }
+  RenderTimings timings;
   std::array<std::shared_ptr<Source>, 64> pins;
   std::deque<Event> history;
   struct Entry {
@@ -154,13 +155,7 @@ struct Controller {
     return rt.synchronized = stamp > 0 && age >= 0 && age < 4;
   }
   void drain() {
-    Timing sample;
-    while (periods.pop(sample)) {
-      if (sample[1] > 5000)
-        ++renderOverruns;
-      if (window.size() == 2000) window.pop_front();
-      window.push_back(sample);
-    }
+    timings.drain();
     Event e;
     while (rt.events.pop(e)) {
       history.push_back(e);
@@ -526,7 +521,7 @@ struct Controller {
                 {"degraded", active->degraded},
                 {"checkpointError", checkpointError},
                 {"fallback", fallback},
-                {"timing", timing()},
+                {"timing", timings.timing()},
                 {"streamWorkers", Stream::count()},
                 {"renderUs", processing.load()},
                 {"wakeUs", late.load()},
@@ -799,18 +794,36 @@ int main(int argc, char **argv) {
       });
     }
     std::thread render([&]() {
-      c->renderCpu = placeRenderer(renderCpu);
-      c->renderNice = renderPriority();
+      c->timings.renderCpu = placeRenderer(renderCpu);
+      c->timings.renderNice = renderPriority();
+      c->timings.renderRR = selectRenderPolicy(c->timings.renderCpu.load());
       auto tick = Clock::now();
       OutputClock outputClock{tick};
       auto previous = tick - 5ms;
+      int previousDepth = -1;
       for (;;) {
+        const auto frame = c->rt.state.frame;
+        const auto seq = c->rt.state.seq;
+        RenderProbe probe;
         auto start = Clock::now();
         c->rt.outputReady = c->healthy.load();
         c->rt.render(240);
-        c->processing = std::chrono::duration_cast<std::chrono::microseconds>(
-                            Clock::now() - start)
-                            .count();
+        const auto elapsed = Clock::now() - start;
+        const auto renderUs = std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count();
+        RenderTimings::Period sample{};
+        if (renderUs > 5000) {
+          auto &e = sample.evidence;
+          probe.finish(e, elapsed);
+          e.monotonicUs = std::chrono::duration_cast<std::chrono::microseconds>(
+                              start.time_since_epoch()).count();
+          e.frame = frame;
+          e.revision = c->rt.state.revision;
+          e.eventDelta = c->rt.state.seq - seq;
+          e.periodErrorUs = std::chrono::duration_cast<std::chrono::microseconds>(
+                                start - previous - 5ms).count();
+          e.queuedBeforeFrames = previousDepth;
+        }
+        c->processing = renderUs;
         c->late = std::max<int64_t>(
             0,
             std::chrono::duration_cast<std::chrono::microseconds>(start - tick)
@@ -833,14 +846,18 @@ int main(int argc, char **argv) {
 #endif
         auto depth = sink.queuedFrames();
         auto done = Clock::now();
+        // Use the existing post-transfer reading, including for the next
+        // block's input estimate. No new device operation in this probe.
+        if (sink.live)
+          sample.evidence.queuedAfterFrames = previousDepth = depth;
         auto skipped = outputClock.advance(done, depth, sink.frames, !ok);
         auto micros = [](auto duration) -> uint64_t {
           return std::abs(std::chrono::duration_cast<std::chrono::microseconds>(duration).count());
         };
         // Blocking ALSA drives its own clock. No timer wake is measured there.
-        if (!c->periods.push({sink.live ? 0 : c->late.load(), c->processing.load(),
-                              micros(done - io), micros(start - previous - 5ms)}))
-          ++c->missedPeriods;
+        sample.times = {sink.live ? 0 : c->late.load(), uint64_t(renderUs),
+                        micros(done - io), micros(start - previous - 5ms)};
+        c->timings.push(sample);
         previous = start;
         if (!ok) {
           sink.skippedFrames += skipped;

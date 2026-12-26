@@ -1,0 +1,8 @@
+# Opt in only after checking scheduling and PTP on the target kernel.
+services:
+  engine:
+    environment:
+      PLAYER_RENDER_RR: "1"
+    ulimits:
+      rtprio: {soft: 1, hard: 1}
+      rttime: {soft: 50000, hard: 50000}

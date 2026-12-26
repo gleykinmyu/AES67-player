@@ -111,6 +111,14 @@ def problems(prev, cur):
             errors.append("interval")
         if cur["engine"] != prev["engine"]:
             errors.append("engine")
+        # The 2000-period window can roll past an overrun between polls.
+        # Compare cumulative counters even outside the qualification guard.
+        old = (prev.get("timing") or {}).get("renderOverruns")
+        new = (cur.get("timing") or {}).get("renderOverruns")
+        if old != new:
+            errors.append("renderOverruns")
+        if (prev.get("timing") or {}).get("lost") != (cur.get("timing") or {}).get("lost"):
+            errors.append("timingLost")
         for key in ("frame", "packets"):
             if cur[key] <= prev[key]:
                 errors.append(key)
@@ -127,7 +135,7 @@ def problems(prev, cur):
     for key in ("continuousErrors", "captureDrops"):
         if cur.get(key) != (prev.get(key) if prev else 0) and (prev or cur.get(key)):
             errors.append(key)
-    errors.extend(cur.get("programErrors", []))
+    errors.extend(key for key in cur.get("programErrors", []) if key not in errors)
     return errors
 
 
@@ -144,7 +152,7 @@ def run(log, seconds, *, player=None, outputs=(), guard=None):
             cur = sample() if player is None else sample(player, outputs)
             errors = problems(prev, cur)
             if guard is not None:
-                errors.extend(guard(cur))
+                errors.extend(key for key in guard(cur) if key not in errors)
                 coverage &= cur["telemetryFresh"] is True and not any(
                     k in errors for k in ("interval", "coverageGap")
                 )
