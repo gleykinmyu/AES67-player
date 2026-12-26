@@ -1,4 +1,5 @@
 #include "ipc.hpp"
+#include "render_prefault.hpp"
 #include "render_probe.hpp"
 #include "sink.hpp"
 #include <charconv>
@@ -113,6 +114,10 @@ struct Controller {
   uint64_t instance = random(), counter = 0;
   Snapshot current{};
   RenderTimings timings;
+#ifdef __linux__
+  RenderPrefault prefault;
+  std::atomic<bool> prefaultReady = false;
+#endif
   std::array<std::shared_ptr<Source>, 64> pins;
   std::deque<Event> history;
   struct Entry {
@@ -536,6 +541,15 @@ struct Controller {
                 {"recoveryFailures", sink.recoveryFailures.load()},
                 {"forcedSilenceFrames", sink.forcedSilenceFrames.load()},
                 {"skippedFrames", sink.skippedFrames.load()}};
+#ifdef __linux__
+    if (prefaultReady.load(std::memory_order_acquire))
+      result["timing"]["renderPrefault"] = {
+          {"pageSize", prefault.pageSize}, {"requestedBytes", prefault.requestedBytes},
+          {"imageBytes", prefault.imageBytes}, {"stackBytes", prefault.stackBytes},
+          {"errors", prefault.errors}, {"limited", prefault.limited},
+          {"majorFaults", prefault.majorFaults}, {"minorFaults", prefault.minorFaults},
+          {"elapsedUs", prefault.elapsedUs}};
+#endif
     if (v2) {
       result["installationId"] = active->installation;
       result["routes"] = J::array();
@@ -795,6 +809,10 @@ int main(int argc, char **argv) {
     }
     std::thread render([&]() {
       c->timings.renderCpu = placeRenderer(renderCpu);
+#ifdef __linux__
+      c->prefault = RenderPrefault::run();
+      c->prefaultReady.store(true, std::memory_order_release);
+#endif
       c->timings.renderNice = renderPriority();
       c->timings.renderRR = selectRenderPolicy(c->timings.renderCpu.load());
       auto tick = Clock::now();
@@ -881,6 +899,10 @@ int main(int argc, char **argv) {
                  {"checkpointed", c->checkpointEpoch.load() >= epoch}};
       }, [] {});
     });
+    // Runtime publishes the first snapshot after prefault and render, before
+    // the first potentially stalled sink transfer. Keep StopAll independent.
+    while (!c->rt.images.pop(c->current))
+      std::this_thread::sleep_for(1ms);
     server.serve([&](J j, auto accepted) { return c->handle(j, false, accepted); }, [&] { c->tick(); });
   } catch (...) {
     std::cerr << "Ошибка запуска Runtime\n";

@@ -1,3 +1,4 @@
+#include "render_prefault.hpp"
 #include "render_probe.hpp"
 #include <cassert>
 #include <thread>
@@ -41,6 +42,17 @@ int main() {
   std::this_thread::sleep_for(8ms);
   probe.finish(samples, RenderProbe::Clock::now() - start);
 #ifdef __linux__
+  assert(RenderPrefault::wanted(""));
+  assert(RenderPrefault::wanted("/lib/aarch64-linux-gnu/libm.so.6"));
+  assert(!RenderPrefault::wanted("libavcodec.so.59"));
+  assert(!RenderPrefault::wanted("libc.so.60"));
+  RenderPrefault prefault;
+  std::thread output([&] { prefault = RenderPrefault::run(); });
+  output.join();
+  assert(prefault.requestedBytes <= RenderPrefault::imageLimit);
+  assert(prefault.imageBytes <= prefault.requestedBytes);
+  assert(prefault.stackBytes <= RenderPrefault::stackLimit);
+  assert(prefault.errors || (prefault.imageBytes && prefault.stackBytes));
   assert(samples.threadCpuUs >= 0 && samples.probeMarginUs >= 0);
   assert(samples.voluntarySwitches >= 1 && samples.involuntarySwitches >= 0);
   assert(samples.minorFaults >= 0 && samples.majorFaults >= 0);
