@@ -1,5 +1,17 @@
 # Экспериментальные патчи RAVENNA
 
+## fc2.1
+
+[Протокол и ограничения](../../docs/fc21-runtime.md). Сборка без установки из того же исходного коммита, что и fc1. Требуются также nm и grep. Указывать отдельный новый каталог для каждой сборки.
+
+```bash
+python3 -B -m unittest discover -s lab/patches -p 'test_*.py'
+bash lab/patches/build-holdover.sh "$LKM" state/fc21
+bash lab/patches/build-holdover.sh --lab-gaps "$LKM" state/fc21-lab
+```
+
+Первая команда сборки применяет frame-clock.patch, holdover.patch и pcm-clear.patch. Модуль bondagit-2.0-fc2.1 не содержит механизма отключения обработки PTP. Только вторая сборка добавляет holdover-gap.patch и выдаёт модуль bondagit-2.0-fc2.1-lab для изолированных тестов. Не включать его в поставку. Сборщик проверяет имя версии, vermagic и параметры обоих вариантов.
+
 ## frame-clock.patch
 
 На первой тестовой Pi после сравнения включена [постоянная загрузка с откатом](../../docs/fc1-persistent.md). Теперь перед перезагрузкой для возврата 2.0 требуется отключить fc1. Порядок однократной загрузки ниже относится только к исходному сравнению.
