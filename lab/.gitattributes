@@ -3,6 +3,8 @@ patches/*.patch whitespace=-space-before-tab
 patches/frame-clock.patch text eol=lf whitespace=-space-before-tab,-blank-at-eol
 patches/build-frame-clock.sh text eol=lf
 patches/fc1-boot.sh text eol=lf
+patches/fc21-boot.sh text eol=lf
+patches/81-aes67-fc21.conf text eol=lf
 patches/82-aes67-fc1.conf text eol=lf
 patches/aes67-fc1-confirm.service text eol=lf
 patches/holdover.patch text eol=lf whitespace=-space-before-tab,-blank-at-eol
