@@ -12,6 +12,8 @@ import subprocess
 import time
 
 from netaudio.core import _protocols as proto
+from netaudio.core import binding
+from conmon import Clocks, reference
 from discover import allowed, discover, idx, iface, local
 from inventory import inventory
 from cycles import InventoryState, Sessions
@@ -52,7 +54,7 @@ def sap_rejection(data, error):
     return "payload"
 
 
-def report(ask, devices, sessions, stale):
+def report(ask, devices, sessions, stale, clocks, elapsed):
     names = defaultdict(list)
     for n, (host, (name, item)) in enumerate(devices.items(), 1):
         if host in stale:
@@ -96,6 +98,7 @@ def report(ask, devices, sessions, stale):
                                 and all(group and set(group) <= connected for group in slots))
             confirmed = endpoint_ok and slots_ok and candidate["sample_rate"] == row["sample_rate"]
             table.append(dict(flow=row["flow_number"], slots=slots,
+                              clock_match=clocks.match(n, candidate.get("clock_ref"), elapsed) if confirmed else None,
                               endpoint_ok=endpoint_ok, manual_slots_ok=slots_ok,
                               sap=list(sessions).index(key)+1 if confirmed else None,
                               basis=match["basis"], rate=row["sample_rate"]))
@@ -131,6 +134,7 @@ def run(binary, duration=90, fds=()):
         if not ask("refresh").get("ok"):
             raise RuntimeError("worker")
         journal, ptp = Journal(), Ptp()
+        clocks = Clocks(journal)
         state, sap = InventoryState(journal), Sessions(journal)
         try:
             initial = scan()
@@ -146,6 +150,10 @@ def run(binary, duration=90, fds=()):
         peaks = defaultdict(dict)
         sockets = {listen(stack, proto.SAP_MULTICAST_ADDRESS, 9875): "sap",
                    listen(stack, proto.MULTICAST_GROUP_HEARTBEAT, 8708): "heartbeat"}
+        try:
+            sockets[listen(stack, proto.MULTICAST_GROUP_CONTROL_MONITORING, 8702)] = "conmon"
+        except OSError as exc:
+            print(json.dumps(dict(conmon_unavailable=exc.errno)), flush=True)
         ptp_errno = None
         try:
             sockets[listen(stack, "224.0.1.129", 320)] = "ptp"
@@ -157,6 +165,7 @@ def run(binary, duration=90, fds=()):
         while time.monotonic() - start < duration:
             now = time.monotonic() - start
             journal.tick(now)
+            clocks.tick(now)
             sap.tick(now)
             if pending is not None and pending.done():
                 state.update(None if pending.exception() else pending.result(), now)
@@ -166,7 +175,8 @@ def run(binary, duration=90, fds=()):
                 next_scan = now + 30
             if now >= next_sample:
                 print(json.dumps(dict(t=round(now, 1), scans=state.cycles, rss_kib=[rss("self"), rss(worker.pid)],
-                                      events=journal.total, heartbeat=counts["heartbeat"])), flush=True)
+                                      events=journal.total, heartbeat=counts["heartbeat"],
+                                      clocks={n:clocks.summary(n,now) for n in state.numbers.values()})), flush=True)
                 next_sample = now + 15
             for sock in select.select(list(sockets), [], [], 0.25)[0]:
                 data, anc, flags, (host, _) = sock.recvmsg(65535, 128)
@@ -179,6 +189,20 @@ def run(binary, duration=90, fds=()):
                 if kind == "ptp":
                     ptp.observe(data, now)
                     continue
+                if kind == "conmon":
+                    if host not in devices or data[26:28] != b"\x00\x20":
+                        continue
+                    try:
+                        status = binding.parse_response("ptp_clock_status", data)
+                    except Exception:
+                        counts["clock_parse_error"] += 1
+                        continue
+                    if status and status.get("status_supported"):
+                        clocks.observe(state.numbers[host], status, now)
+                        counts["clock_status"] += 1
+                    else:
+                        counts["clock_unsupported"] += 1
+                    continue
                 if kind == "heartbeat" and host not in devices:
                     counts["unresolved_peer"] += 1
                     continue
@@ -190,6 +214,13 @@ def run(binary, duration=90, fds=()):
                     continue
                 counts[kind] += 1
                 if kind == "sap":
+                    try:
+                        raw = binding.parse_response("sap", data)
+                        audio = binding.parse_response("sdp", raw["raw_sdp"].encode())["routable_audio"]
+                        result["clock_ref"] = reference(audio)
+                    except Exception:
+                        counts["clock_ref_parse_error"] += 1
+                        result["clock_ref"] = None
                     if not sap.observe(result, now):
                         counts["unmatched_delete"] += 1
                     continue
@@ -198,6 +229,7 @@ def run(binary, duration=90, fds=()):
                     if ids[old] == dev and old != result["id"]:
                         del ids[old]
                         journal.forget(dev)
+                        clocks.forget(dev)
                         journal.emit("identity_changed", dev, now)
                         peaks.pop(dev, None)
                         warnings.pop(dev, None)
@@ -222,9 +254,11 @@ def run(binary, duration=90, fds=()):
                             warnings[dev].add("over_budget")
         elapsed = time.monotonic() - start
         journal.tick(elapsed)
+        clocks.tick(elapsed)
         sap.tick(elapsed)
         print(json.dumps(dict(scans=state.cycles, failed=state.failed, pending=pending is not None,
                               ptp=ptp.summary(elapsed) if ptp_errno is None else None,
+                              clocks={n:clocks.summary(n,elapsed) for n in state.numbers.values()},
                               events=journal.total, journal=list(journal.events))))
         diff = {k: v - baseline[k] for k, v in counters().items()}
         print(json.dumps(dict(seconds=round(time.monotonic()-start, 2), counts=counts,
@@ -247,7 +281,7 @@ def run(binary, duration=90, fds=()):
         for n, sess in enumerate(sessions.values(), 1):
             print(json.dumps(dict(sap=n, **{k:sess[k] for k in
                   ("encoding", "channel_count", "sample_rate", "packet_time_microseconds")})))
-        report(ask, devices, sessions, state.stale)
+        report(ask, devices, sessions, state.stale, clocks, elapsed)
 
 
 if __name__ == "__main__":
