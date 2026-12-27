@@ -1,6 +1,7 @@
 """Bounded read-only snapshot. Output never contains peer names or addresses."""
 import asyncio
-from collections import Counter, defaultdict
+from collections import Counter, defaultdict, deque
+from datetime import datetime, timezone
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 import json
@@ -19,6 +20,9 @@ from inventory import inventory
 from cycles import InventoryState, Sessions
 from events import Journal
 from ptp import Ptp
+from panel import panel
+from compat import parse_clock
+from polling import Poller
 
 
 def listen(stack, group, port):
@@ -64,7 +68,7 @@ def report(ask, devices, sessions, stale, clocks, elapsed):
                 names[name, tx["name"]].append((n, tx["number"]))
     for n, (host, (_, item)) in enumerate(devices.items(), 1):
         if host in stale:
-            print(json.dumps(dict(device=n, inventory="stale")))
+            yield dict(device=n, inventory="stale", stale=True)
             continue
         statuses, assigned, table, faults = Counter(), [], [], []
         for rx in item["rx"]:
@@ -102,9 +106,9 @@ def report(ask, devices, sessions, stale, clocks, elapsed):
                               endpoint_ok=endpoint_ok, manual_slots_ok=slots_ok,
                               sap=list(sessions).index(key)+1 if confirmed else None,
                               basis=match["basis"], rate=row["sample_rate"]))
-        print(json.dumps(dict(device=n, tx=len(item["tx"]), rx=len(item["rx"]),
-                              statuses=statuses, subscriptions=assigned, flows=table,
-                              errors=item["errors"], subscription_issues=faults)))
+        yield dict(device=n, tx=len(item["tx"]), rx=len(item["rx"]), stale=False,
+                   statuses=statuses, subscriptions=assigned, flows=table,
+                   errors=item["errors"], subscription_issues=faults)
 
 
 def scan():
@@ -122,7 +126,7 @@ def rss(pid):
             return int(line.split()[1])
 
 
-def run(binary, duration=90, fds=()):
+def run(binary, duration=90, fds=(), html=None, port=9876, active=False):
     with ExitStack() as stack:
         worker = stack.enter_context(subprocess.Popen(
             [binary], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, pass_fds=fds))
@@ -148,12 +152,25 @@ def run(binary, duration=90, fds=()):
         counts = Counter()
         warnings = defaultdict(set)
         peaks = defaultdict(dict)
+        histories = defaultdict(lambda: deque(maxlen=120))
+        last_seen = {}
+        poller = publish = None
+        next_frame = 0
+        if html:
+            publish, actual_port = stack.enter_context(panel(html, port))
+            print(json.dumps(dict(loopback_port=actual_port)), flush=True)
         sockets = {listen(stack, proto.SAP_MULTICAST_ADDRESS, 9875): "sap",
                    listen(stack, proto.MULTICAST_GROUP_HEARTBEAT, 8708): "heartbeat"}
         try:
             sockets[listen(stack, proto.MULTICAST_GROUP_CONTROL_MONITORING, 8702)] = "conmon"
         except OSError as exc:
             print(json.dumps(dict(conmon_unavailable=exc.errno)), flush=True)
+        else:
+            if active:
+                tx = stack.enter_context(socket.socket(socket.AF_INET, socket.SOCK_DGRAM))
+                tx.bind((local, 0))
+                mac = Path("/sys/class/net", iface, "address").read_text().strip()
+                poller = Poller(local, mac, allowed, binding, tx, journal)
         ptp_errno = None
         try:
             sockets[listen(stack, "224.0.1.129", 320)] = "ptp"
@@ -162,6 +179,37 @@ def run(binary, duration=90, fds=()):
             print(json.dumps(dict(ptp_unavailable=ptp_errno)), flush=True)
         baseline = counters()
         start = time.monotonic()
+
+        def snapshot(now):
+            live = {ids[r["id"]]: r for r in ask("refresh")["devices"] if r["id"] in ids}
+            rows = list(report(ask, devices, sessions, state.stale, clocks, now))
+            for row in rows:
+                dev = row["device"]
+                data = live.get(dev, {})
+                paths = []
+                for p in data.get("paths", []):
+                    if p["flow"] is None:
+                        continue
+                    key = (dev, p["index"], p["flow"])
+                    paths.append(dict(p, history=list(histories.get(key, ()))))
+                network = poller.summary(dev, now) if poller else {}
+                if data.get("traffic_fresh"):
+                    for key in ("rx_errors", "tx_errors"):
+                        if network.get(key) is None:
+                            network[key] = data.get(key)
+                row.update(online=now-last_seen.get(dev, -10)<5, clock=clocks.summary(dev, now),
+                           mode=poller.mode(dev) if poller else "unknown", network=network,
+                           clock_ppb=data.get("clock_ppb") if data.get("clock_fresh") else None,
+                           paths=paths)
+                if not row["stale"]:
+                    journal.subscriptions(dev, row["subscription_issues"], now)
+            return dict(time=datetime.now(timezone.utc).isoformat(), seconds=round(now, 2),
+                        devices=rows, scans=state.cycles, journal=list(journal.events), counts=dict(counts),
+                        sessions=[dict(sap=n, **{k:s[k] for k in ("encoding","channel_count","sample_rate",
+                                                                   "packet_time_microseconds")})
+                                  for n,s in enumerate(sessions.values(),1)],
+                        interface_delta={k:v-baseline[k] for k,v in counters().items()})
+
         while time.monotonic() - start < duration:
             now = time.monotonic() - start
             journal.tick(now)
@@ -173,6 +221,13 @@ def run(binary, duration=90, fds=()):
             if pending is None and next_scan <= now < duration - 15:
                 pending = executor.submit(scan)
                 next_scan = now + 30
+            if poller:
+                poller.tick(now, state, clocks)
+            if now >= next_frame:
+                frame = snapshot(now)
+                if publish:
+                    publish(frame)
+                next_frame = now + 2
             if now >= next_sample:
                 print(json.dumps(dict(t=round(now, 1), scans=state.cycles, rss_kib=[rss("self"), rss(worker.pid)],
                                       events=journal.total, heartbeat=counts["heartbeat"],
@@ -190,10 +245,16 @@ def run(binary, duration=90, fds=()):
                     ptp.observe(data, now)
                     continue
                 if kind == "conmon":
-                    if host not in devices or data[26:28] != b"\x00\x20":
+                    if host not in devices:
+                        continue
+                    if data[26:28] != b"\x00\x20":
+                        if poller and poller.observe(state.numbers[host], data, now):
+                            counts["network_status"] += 1
                         continue
                     try:
-                        status = binding.parse_response("ptp_clock_status", data)
+                        status, normalized = parse_clock(binding, data)
+                        if normalized:
+                            counts["clock_compat"] += 1
                     except Exception:
                         counts["clock_parse_error"] += 1
                         continue
@@ -230,10 +291,16 @@ def run(binary, duration=90, fds=()):
                         del ids[old]
                         journal.forget(dev)
                         clocks.forget(dev)
+                        if poller:
+                            poller.forget(dev)
+                        for key in list(histories):
+                            if key[0] == dev:
+                                del histories[key]
                         journal.emit("identity_changed", dev, now)
                         peaks.pop(dev, None)
                         warnings.pop(dev, None)
                 journal.observe(dev, result, now)
+                last_seen[dev] = now
                 ids[result["id"]] = dev
                 for field in ("rx_errors", "tx_errors"):
                     if result["traffic_fresh"] and result[field]:
@@ -246,6 +313,8 @@ def run(binary, duration=90, fds=()):
                         value = path["latency_us"]
                         seq = path["latency_sequence"]
                         prev = peaks[dev].get(key)
+                        if path["flow"] is not None and (not prev or prev[3] != seq):
+                            histories[dev, *key].append(value)
                         if prev is None:
                             peaks[dev][key] = (value, value, 1, seq)
                         elif prev[3] != seq:
@@ -281,8 +350,19 @@ def run(binary, duration=90, fds=()):
         for n, sess in enumerate(sessions.values(), 1):
             print(json.dumps(dict(sap=n, **{k:sess[k] for k in
                   ("encoding", "channel_count", "sample_rate", "packet_time_microseconds")})))
-        report(ask, devices, sessions, state.stale, clocks, elapsed)
+        final = snapshot(elapsed)
+        for row in final["devices"]:
+            print(json.dumps({k:v for k,v in row.items() if k != "paths"}))
+        return final
 
 
 if __name__ == "__main__":
-    run(str(Path(__file__).resolve().with_name("monitor")))
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--web", action="store_true")
+    parser.add_argument("--active", action="store_true")
+    parser.add_argument("--seconds", type=int, default=90)
+    args = parser.parse_args()
+    root = Path(__file__).resolve().parent
+    run(str(root / "monitor"), args.seconds, html=(root / "index.html").read_bytes() if args.web else None,
+        active=args.active)

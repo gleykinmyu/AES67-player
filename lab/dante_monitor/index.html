@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Аудиосеть · Dante и AES67</title>
+<style>
+:root{color-scheme:dark;--bg:#0a1016;--panel:#111a23;--line:#25313c;--muted:#98abbc;--a:#57e7cd;--b:#98baff;--warn:#ffbf72;--err:#ff838c}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:#edf4f8;font:14px/1.45 "Segoe UI",system-ui,sans-serif;font-variant-numeric:tabular-nums}
+header{background:#101821;border-bottom:1px solid var(--line)}
+.wrap{max-width:1480px;margin:auto;padding:0 clamp(16px,3vw,52px)}
+.bar,.row,.title,.brand,nav,.key{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.bar,.row,.title{justify-content:space-between}.bar{padding:20px 0}.brand{gap:12px}
+h1,h2,h3,p{margin:0}h1{font-size:21px;letter-spacing:-.55px}h2{font-size:16px}h3{font-size:14px}
+small,.muted,footer{color:var(--muted);font-size:12px}
+code,.num{font:500 13px/1.4 Consolas,monospace}
+b{font-weight:600}.tag{display:inline-flex;align-items:center;gap:7px;font-size:12px;color:var(--muted);font-weight:600}
+.tag:before{content:"";height:7px;width:7px;background:currentColor;border-radius:50%}
+.ok{color:var(--a)}.bad{color:var(--err)}.warn{color:var(--warn)}.blue{color:var(--b)}
+#link{background:#0b1219;padding:6px 12px;border-radius:20px}
+#alert{padding:12px 16px;background:#392622;color:#ffd0a3;margin-top:18px;border-radius:8px}
+nav{gap:24px;flex-wrap:nowrap;overflow:auto}button{cursor:pointer;border:0;font:inherit;color:var(--muted);background:none;border-bottom:2px solid transparent;padding:8px 0 13px;white-space:nowrap}
+button:hover{color:white}button[aria-pressed=true]{color:var(--a);border-color:currentColor}button:focus-visible{outline:2px solid white;outline-offset:-2px}
+main{padding:22px 0 0;display:grid;gap:18px;grid-template-columns:minmax(0,1.7fr) minmax(345px,1fr)}
+section,.metrics{background:var(--panel);border:1px solid var(--line);border-radius:13px;min-width:0;overflow:hidden}
+.full,.metrics{grid-column:1/-1}.metrics{display:grid;grid-template-columns:repeat(4,1fr);padding:18px 0}
+.stat{padding:0 22px;border-left:1px solid var(--line)}.stat:first-child{border:0}.stat span{display:block;color:#b9c8d6;font-size:13px}
+.stat strong{display:block;font-size:29px;font-weight:600;letter-spacing:-1px;margin:1px 0}
+.title{padding:16px 19px;border-bottom:1px solid var(--line)}
+.entry{padding:16px 19px}.entry+.entry{border-top:1px solid var(--line)}
+.key{margin-top:8px;gap:6px 17px;color:var(--muted);font-size:12px}
+.key b{color:#e8eff6}.scroll{overflow:auto}table{width:100%;text-align:left;border-collapse:collapse;white-space:nowrap}
+th,td{padding:12px 17px;font-size:13px;border-bottom:1px solid var(--line)}th{color:var(--muted);font-weight:500;background:#0f171f}tr:last-child td{border:0}tbody tr:hover{background:#17232e}
+.empty{padding:35px 20px;text-align:center;color:var(--muted)}
+.chart{display:block;width:100%;height:68px;margin:10px 0 5px}
+.reading{font-size:20px;letter-spacing:-.5px}.clock{display:flex;gap:10px;align-items:center}
+.clock i{display:grid;place-items:center;border-radius:9px;width:38px;height:38px;color:var(--a);background:#183536;font:600 15px Consolas,monospace}
+.event{display:grid;grid-template-columns:auto 1fr;gap:14px;border-bottom:1px solid var(--line);padding:12px 18px}.event:last-child{border:0}
+footer{padding:18px 0 28px}.events{max-height:480px;overflow:auto}
+@media(max-width:1000px){main{grid-template-columns:1fr}.stat{padding:0 12px}}
+@media(max-width:680px){.metrics{grid-template-columns:repeat(2,1fr);row-gap:16px}.stat:nth-child(3){border:0}.stat strong{font-size:25px}.stat span{font-size:12px}
+nav{gap:16px;font-size:13px}.bar{padding:13px 0}.brand{gap:9px}.row,.title{gap:8px}.entry,.title{padding:13px}.bar>.row{width:100%}main{gap:12px;padding-top:14px}}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+<div class="bar"><div class="brand">
+<svg width="39" height="39" viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="11" fill="#57e7cd"/><path d="M8 18v4m6-11v18m6-13v8m6-16v24m6-15v6" fill="none" stroke="#0d282b" stroke-width="3" stroke-linecap="round"/></svg>
+<div><h1>Аудиосеть</h1><small>Dante &nbsp; / &nbsp; AES67</small></div></div>
+<div class="row"><div id="stamp" class="muted"></div><span id="link" class="tag" role="status">Подключение</span></div></div>
+<nav aria-label="Разделы"><button aria-pressed="true">Обзор</button><button>Устройства</button><button>Подписки</button><button>Задержка</button><button>Журнал</button></nav>
+</div></header>
+<div class="wrap"><div id="alert" role="alert" hidden></div>
+<main><div class="full empty">Ожидание первого снимка…</div></main>
+<footer class="row"><span>Только чтение · eth0.10</span><span id="meta"></span></footer></div>
+<script>
+'use strict';
+const $=s=>document.querySelector(s), archived=window.SNAPSHOT!=null;
+const arr=a=>Array.isArray(a)?a:[], num=Number.isFinite;
+const esc=x=>String(x??'—').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt=(n,d=0)=>num(n)?n.toFixed(d).replace('.',','):'—';
+const time=s=>num(s)?[Math.floor(s/3600),Math.floor(s/60)%60,Math.floor(s)%60].map(x=>String(x).padStart(2,'0')).join(':'):'—';
+const badge=(v,c='')=>'<span class="tag '+c+'">'+esc(v)+'</span>';
+const empty=t=>'<div class="empty">'+esc(t)+'</div>';
+const field=(k,v)=>'<span>'+esc(k)+' <b>'+esc(v)+'</b></span>';
+const table=(head,rows)=>rows.length?'<div class="scroll"><table><thead><tr>'+head.map(h=>'<th>'+h+'</th>').join('')+'</tr></thead><tbody>'+rows.map(r=>'<tr>'+r.map(x=>'<td>'+x+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>':empty('Нет данных');
+const section=(title,sub,html,full=false)=>'<section class="'+(full||tab?'full':'')+'"><div class="title"><h2>'+title+'</h2><small>'+esc(sub)+'</small></div>'+html+'</section>';
+const label=d=>'Dante '+fmt(d.device);
+const state=d=>d.stale?badge('Снимок устарел','warn'):d.online===true?badge('В сети','ok'):d.online===false?badge('Нет связи','bad'):badge('Нет данных');
+const messages={device_seen:'Устройство обнаружено',stale:'Пропал Heartbeat',recovery:'Heartbeat восстановлен',scan_failed:'Ошибка опроса',inventory_missing:'Устройство не найдено',inventory_recovered:'Инвентарь обновлён',inventory_partial:'Неполные данные',device_name_changed:'Смена имени',routes_changed:'Изменились подписки',identity_changed:'Смена устройства',sap_removed:'Объявление снято',sap_seen:'Обнаружена сессия SAP',sap_expired:'Истёк срок объявления',sap_changed:'Объявление изменилось',clock_status_seen:'Получен статус часов',clock_status_recovered:'Статус часов восстановлен',clock_status_stale:'Статус часов устарел',clock_reference_changed:'Смена источника часов или домена',clock_ports_changed:'Изменились порты PTP',late_increase:'Рост числа поздних пакетов',over_budget:'Превышен порог задержки',within_budget:'Задержка вернулась в норму',rx_errors:'Ошибки приёма',tx_errors:'Ошибки передачи'};
+Object.assign(messages,{subscription_issue:'Проблема подписки',subscription_recovered:'Проблема RX снята',poll_failed:'Ошибка запроса',poll_parse_error:'Ошибка разбора ответа'});
+let tab=0,last;
+function chart(d,p){
+ const a=arr(p.history).slice(-300),v=a.filter(num),f=arr(d.flows).find(x=>x.flow===p.flow),aes=num(f?.sap),color=aes?'blue':'ok';
+ let svg=empty('Ожидание истории');
+ if(v.length){
+ const lo=Math.min(...v),hi=Math.max(...v),pad=Math.max((hi-lo)*.14,5);
+ let line='',move=true;
+ a.forEach((n,i)=>{if(!num(n)){move=true;return}
+ const x=1+698*i/Math.max(a.length-1,1),y=65-60*(n-lo+pad)/(hi-lo+2*pad);
+ line+=(move?'M':'L')+x.toFixed(2)+' '+y.toFixed(2)+'h0.1';move=false});
+ svg='<svg class="chart '+color+'" role="img" aria-label="История максимумов задержки" viewBox="0 0 700 70" preserveAspectRatio="none"><path d="M0 5h700M0 35h700M0 65h700" stroke="#30404f" stroke-dasharray="4 4"/><path d="'+line+'" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none" vector-effect="non-scaling-stroke"/></svg><small>'+fmt(lo/1000,3)+' – '+fmt(hi/1000,3)+' мс · '+v.length+' отсч.</small>';
+ }
+ const fresh=num(p.latency_us)&&p.latency_fresh===true&&!d.stale&&d.online!==false;
+ const late=p.late_fresh===false||!fresh?null:p.late;
+ return '<div class="entry"><div class="row"><h3>'+badge((aes?'AES67':'Поток')+' №'+fmt(p.flow),color)+' &nbsp; → &nbsp; '+label(d)+'</h3><b class="reading '+(!fresh?'warn':num(p.budget_ns)&&p.latency_us*1000>p.budget_ns?'bad':color)+'">'+(fresh?fmt(p.latency_us/1000,3)+' мс':'Нет свежих данных')+'</b></div>'+svg+'<div class="key">'+field('Порог',fmt(num(p.budget_ns)?p.budget_ns/1e6:null,2)+' мс')+field('Поздние пакеты',fmt(late))+(aes?badge(f.clock_match===true?'Часы совпадают':f.clock_match===false?'Разные часы':'Часы не сверены',f.clock_match===true?'ok':f.clock_match===false?'bad':''):'')+'</div></div>'
+}
+function clock(d){
+ const c=d.clock||{},live=c.fresh&&!d.stale&&d.online!==false;
+ const roles=arr(c.ports).map(p=>'PTP'+fmt(p.ptp_version)+' · '+(p.link_down?'нет связи':p.user_disabled?'выключен':p.role==='Leader'?'ведущий':p.role==='Follower'?'ведомый':'—'));
+ return '<div class="entry"><div class="row"><div class="clock"><i>'+fmt(d.device).padStart(2,'0')+'</i><div><h3>'+label(d)+'</h3><small>'+({passive:'Пассивно',query:'По запросу'}[d.mode]||'ConMon')+'</small></div></div>'+badge(!live?(c.samples?'Устарело':'Нет статуса'):c.synchronization==='synchronized'?'Синхронизирован':c.synchronization==='lost'?'Потеря синхронизации':'Статус получен',!live?'warn':c.synchronization==='lost'?'bad':'ok')+'</div><div class="key">'+(live?roles.map(esc).join(' · '):'')+'</div><div class="key">'+field('Поправка',fmt(d.clock_ppb)+' ppb')+field('Домен',live?fmt(c.domain):'—')+field('Возраст',fmt(c.age_s,1)+' с')+'</div></div>'
+}
+function draw(s){
+ const ds=arr(s.devices),ss=arr(s.sessions),ev=arr(s.journal),delta=s.interface_delta||{},cnt=s.counts||{};
+ const paths=ds.flatMap(d=>arr(d.paths).filter(p=>num(p.flow)).map(p=>chart(d,p)));
+ const routes=ds.flatMap(d=>d.stale?[]:arr(d.subscriptions).map(([rx,code,src])=>{
+ const f=arr(d.flows).find(x=>arr(x.slots).some(g=>arr(g).includes(rx)));
+ const slot=arr(f?.slots).findIndex(g=>arr(g).includes(rx))+1;
+ const from=src?'Dante '+fmt(src[0])+' · TX '+fmt(src[1]):num(f?.sap)?'AES67 №'+fmt(f.sap)+' · '+slot:'Не подтверждён';
+ return [from,label(d)+' · RX '+fmt(rx),fmt(f?.flow),badge(code===9?'DYNAMIC':code===14?'MANUAL':'Код '+fmt(code),[9,14].includes(code)?'ok':'warn')];
+ }));
+ const stat=(k,v,h,c='')=>'<div class="stat"><span>'+k+'</span><strong class="'+c+'">'+v+'</strong><small>'+h+'</small></div>';
+ const sum=k=>ds.length&&ds.every(d=>num(d[k])&&!d.stale)?ds.reduce((n,d)=>n+d[k],0):null;
+ const errs=num(delta.rx_errors)&&num(delta.tx_errors)?delta.rx_errors+delta.tx_errors:null;
+ const metrics='<div class="metrics">'+stat('Dante в сети',ds.filter(d=>d.online).length+' / '+ds.length,'Каналы '+fmt(sum('tx'))+' TX · '+fmt(sum('rx'))+' RX','ok')+stat('Сессии SAP',ss.length,'Объявления '+fmt(cnt.sap),'blue')+stat('Назначения RX',routes.length,'Опросы '+fmt(s.scans))+stat('Ошибки eth0.10',fmt(errs),'Отброшено '+fmt(delta.rx_dropped+delta.tx_dropped),errs>0?'bad':'')+'</div>';
+ const dev=section('Устройства','Dante',table(['Узел','Статус','TX / RX','Линия','Частота','RX / TX ошибки','AES67'],ds.map(d=>{
+ const n=d.network||{};
+ return [label(d),state(d),fmt(d.tx)+' / '+fmt(d.rx),fmt(n.speed_mbps)+' Мбит/с',fmt(num(n.rate)?n.rate/1000:null,1)+' кГц',fmt(n.rx_errors)+' / '+fmt(n.tx_errors),n.aes67===true?'Вкл.':n.aes67===false?'Выкл.':'—'];
+ })),true);
+ const sess=section('Объявления SAP','AES67',table(['Сессия','Каналы','Формат','Частота','Пакет'],ss.map(a=>['№'+fmt(a.sap),fmt(a.channel_count),esc(a.encoding),fmt(a.sample_rate)+' Гц',fmt(a.packet_time_microseconds)+' мкс'])),true);
+ const lat=section('Задержка приёма','Интервальные максимумы',paths.join('')||empty('Ожидание данных приёмника'));
+ const clocks=section('Синхронизация','ConMon · '+fmt(cnt.clock_status),ds.map(clock).join('')||empty('Устройства не обнаружены'));
+ const logs=section('Журнал','Время от начала наблюдения','<div class="events">'+(ev.slice().reverse().map(e=>'<div class="event"><code class="muted">'+time(e.at)+'</code><div class="'+(/error|issue|stale|missing|over_budget|late_increase|fail/.test(e.kind)?'warn':'')+'">'+esc(Object.hasOwn(messages,e.kind)?messages[e.kind]:e.kind)+(e.device?' · '+label(e):'')+(num(e.rx)?' · RX '+fmt(e.rx):'')+(num(e.delta)?' +'+fmt(e.delta):'')+'</div></div>').join('')||empty('Событий пока нет'))+'</div>',true);
+ const subs=section('Подписки','Назначения по последнему опросу',table(['Источник','Приёмник','Поток','Статус'],routes),true);
+ const traffic=section('Интерфейсы','Показания устройства',table(['Узел','Приём, Мбит/с','Передача, Мбит/с','Битность','Запросы часов','Ошибки запросов'],ds.map(d=>{
+ const n=d.network||{};
+ return [label(d),fmt(num(n.rx_bps)?n.rx_bps/1e6:null,3),fmt(num(n.tx_bps)?n.tx_bps/1e6:null,3),fmt(n.bits),fmt(n.clock_requests),fmt(n.request_errors)];
+ })),true);
+ const observed=section('Полученные статусы','За время наблюдения',table(['Узел','Часы','Линия','Счётчики','Частота','Разрядность','Режим AES67'],ds.map(d=>{
+ const caps=d.network?.capabilities||{};
+ return [label(d),...['clock_status','interface_status','interface_statistics_status','sample_rate_status','encoding_status','aes67_status'].map(k=>caps[k]?badge('Получен','ok'):badge('Нет данных'))];
+ })),true);
+ const view=[metrics+lat+clocks+dev+logs,dev+traffic+observed+clocks+sess,subs+sess,lat,logs];
+ const offsets=[...document.querySelectorAll('.scroll,.events')].map(el=>[el.scrollLeft,el.scrollTop]);
+ $('main').innerHTML=view[tab];
+ document.querySelectorAll('.scroll,.events').forEach((el,i)=>{if(offsets[i])el.scrollTo(...offsets[i])});
+ const stamp=new Date(s.time);
+ $('#stamp').textContent=Number.isFinite(+stamp)?stamp.toLocaleString('ru-RU'):'';
+ $('#meta').textContent='Время наблюдения '+time(s.seconds)+' · Heartbeat '+fmt(cnt.heartbeat);
+}
+const buttons=[...document.querySelectorAll('nav button')];
+buttons.forEach((b,i)=>b.addEventListener('click',()=>{
+ tab=i;buttons.forEach(x=>x.setAttribute('aria-pressed',String(x===b)));if(last)draw(last);
+}));
+function status(text,color='',message=''){
+ $('#link').className='tag '+color;$('#link').textContent=text;
+ $('#alert').hidden=!message;$('#alert').textContent=message;
+}
+async function refresh(){
+ const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),4500);
+ try{
+ let s=window.SNAPSHOT;
+ if(!archived){
+ const r=await fetch('/api/status',{cache:'no-store',signal:controller.signal});
+ if(!r.ok)throw Error();
+ s=await r.json();
+ }
+ if(!Array.isArray(s?.devices))throw Error();
+ draw(s);last=s;
+ if(archived)status('Архивный снимок','blue');
+ else if(Date.now()-Date.parse(s.time)>12000)status('Снимок устарел','warn','Проверьте время и состояние сборщика.');
+ else status('Подключено','ok');
+ }catch{
+ status(archived?'Ошибка снимка':'Нет связи','bad',archived?'Не удалось прочитать снимок.':last?'Показаны последние данные. Обновление приостановлено до восстановления связи.':'Сборщик недоступен. Повторяем подключение.');
+ }finally{clearTimeout(timer);if(!archived)setTimeout(refresh,2000)}
+}
+refresh();
+</script>
+</body>
+</html>

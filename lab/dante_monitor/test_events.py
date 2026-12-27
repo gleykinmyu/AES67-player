@@ -11,6 +11,14 @@ class JournalTests(unittest.TestCase):
     def kinds(self):
         return [e["kind"] for e in self.j.events]
 
+    def test_changed_fault_is_not_recovery(self):
+        for t, status in enumerate(["NO_CONNECTION", "RX_FAIL", "RX_FAIL"]):
+            self.j.subscriptions(2, [[4, "error", status]], t)
+        self.assertEqual(self.kinds(), ["subscription_issue", "subscription_issue"])
+        self.j.subscriptions(2, [], 3)
+        self.assertEqual(self.kinds()[-1], "subscription_recovered")
+        self.assertEqual(self.j.events[-1]["rx"], 4)
+
     def test_stale_and_recovery(self):
         self.j.observe(1, {}, 0)
         self.j.tick(4.999)

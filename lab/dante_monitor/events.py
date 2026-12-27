@@ -11,6 +11,7 @@ class Journal:
         self._stale = set()
         self._traffic = {}
         self._paths = {}
+        self._subscriptions = {}
 
     def emit(self, kind: str, device: int, now: float):
         self.total += 1
@@ -22,6 +23,19 @@ class Journal:
         self._stale.discard(device)
         self._traffic.pop(device, None)
         self._paths.pop(device, None)
+        self._subscriptions.pop(device, None)
+
+    def subscriptions(self, device, issues, now):
+        previous = self._subscriptions.get(device, {})
+        current = {rx: (severity, status) for rx, severity, status in issues}
+        for rx in sorted(current.keys() | previous.keys()):
+            if current.get(rx) == previous.get(rx):
+                continue
+            kind = "subscription_issue" if rx in current else "subscription_recovered"
+            severity, status = current[rx] if rx in current else previous[rx]
+            self.emit(kind, device, now)
+            self.events[-1].update(rx=rx, severity=severity, status=status)
+        self._subscriptions[device] = current
 
     def tick(self, now: float):
         for device, last in self._seen.items():
