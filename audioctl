@@ -50,7 +50,7 @@ if [[ $PLAYER_BIND == 127.0.0.1 ]]; then
 else
   export PLAYER_ORIGIN=${PLAYER_ORIGIN:-https://$PLAYER_BIND:8443}
 fi
-if [[ ${1:-} == install ]]; then export PLAYER_AGENT=1; fi
+if [[ ${1:-} == install || ${1:-} == wizard-check ]]; then export PLAYER_AGENT=1; fi
 if [[ ${PLAYER_AGENT:-0} == 1 ]];then compose+=(-f player/agent.yaml);fi
 if [[ -n ${PLAYER_USB_UUID:-} && -z ${PLAYER_USB_ROOT:-} ]]; then
   compose+=(-f player/usb-late.yaml)
@@ -102,7 +102,7 @@ case "${1:-help}" in
   ip -br link; ip route
   test -e /proc/asound/cards && cat /proc/asound/cards || echo "ALSA недоступна"
   test -d "/lib/modules/$(uname -r)/build" || echo "Нет заголовков ядра";;
- install)
+ install|wizard-check)
   umask 077
   source deploy/install/prepare.sh
   check_platform
@@ -112,6 +112,7 @@ case "${1:-help}" in
       fail_install "Неполный архив установки"
     sha256sum --quiet -c SHA256SUMS || fail_install "Нарушена целостность комплекта"
   fi
+  if [[ $1 == wizard-check ]]; then exit 0; fi
   if [[ -e state/install.env ]] && command -v docker >/dev/null; then
     running=$("${compose[@]}" ps -q engine control)
     if [[ -n $running ]]; then
@@ -193,6 +194,10 @@ case "${1:-help}" in
  live-prepare)
   [[ -f state/install.env ]]
   python3 -B -m deploy.install.live;;
+ live-verify)
+  [[ $fc21 == 1 && -s state/live.env ]]
+  systemctl is-active --quiet player-telemetry.service
+  verify_live_policy;;
  live-check)
   "${live[@]}" config --quiet
   test -f "$base/daemon.conf"; test -c "/dev/snd/pcmC${CARD}D0p"
