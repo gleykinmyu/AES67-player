@@ -23,6 +23,11 @@ unset PLAYER_AGENT PLAYER_USB_UUID
 printf 'CARD=3\nAUDIO_GID=29\nAUDIO_IF=lab0.20\n' >state/live.env
 files=$(bash audioctl config-files)
 [[ $files == $'player/compose.yaml\nplayer/agent.yaml\nplayer/usb-late.yaml' ]]
+[[ $(bash audioctl config-files-live) == "$files"$'\nplayer/live.yaml' ]]
+mkdir -p state/fc21/driver
+touch state/fc21/driver/MergingRavennaALSA.ko
+[[ $(bash audioctl config-files-live) == "$files"$'\nplayer/live.yaml\nplayer/ptp-only.yaml\nplayer/render-rr.yaml' ]]
+[[ $(bash audioctl config-files) == "$files" ]]
 if WINDOW_CONFIRMED=no bash audioctl live-start vlan; then exit 1; fi
 # An ignored or sourced settings file must not execute shell code.
 printf '%s\n' 'INJECT=$(touch injected)' >>state/install.env

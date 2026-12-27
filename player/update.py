@@ -123,10 +123,16 @@ def unpack(source, folder, public):
 
 
 def compose(version, live, *args):
-    files = output("./audioctl", "config-files").splitlines()
+    files = output(
+        "./audioctl", "config-files-live" if live else "config-files"
+    ).splitlines()
     require(files and files[0] == "player/compose.yaml", "COMPOSE")
-    if live:
-        files.append("player/live.yaml")
+    require(("player/live.yaml" in files) == live, "LIVE_PROFILE")
+    fc21 = "player/ptp-only.yaml" in files
+    require(
+        fc21 == ("player/render-rr.yaml" in files) and (live or not fc21),
+        "FC21_PROFILE",
+    )
     options = [x for f in files for x in ("-f", f)]
     subprocess.run(
         ["docker", "compose", "-p", PROJECT, *options, *args],
@@ -134,6 +140,7 @@ def compose(version, live, *args):
         env=dict(os.environ, PLAYER_VERSION=version),
         timeout=180,
     )
+    return fc21
 
 
 def atomic(path, contents):
@@ -146,11 +153,11 @@ def atomic(path, contents):
 
 
 def start(version, ids, live, manifest):
-    from deploy.install.verify import smoke
+    from deploy.install.verify import fc21, smoke
     from player.ipc import call
 
     require(image_ids(version) == ids, "IMAGE_CHANGED")
-    compose(
+    check_fc21 = compose(
         version,
         live,
         "up",
@@ -179,10 +186,13 @@ def start(version, ids, live, manifest):
                     report = json.loads(
                         Path("/run/player-telemetry/status.json").read_bytes()
                     )
-                    if report["rtp"] and 0 <= time.time() - report["timestamp"] < 4:
-                        return
+                    fresh = report["rtp"] and 0 <= time.time() - report["timestamp"] < 4
                 except (OSError, KeyError, ValueError):
-                    pass
+                    fresh = False
+                if fresh:
+                    if check_fc21:
+                        fc21(HOME)
+                    return
         require(time.monotonic() < deadline, "RUNTIME")
         time.sleep(1)
 

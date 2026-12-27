@@ -37,7 +37,10 @@ fi
 nice -n 16 make -C driver -j2 "${flags[@]}" modules
 ko=driver/MergingRavennaALSA.ko
 test "$(modinfo -F version "$ko")" = "$version"
-test "$(modinfo -F vermagic "$ko")" = "$(modinfo -F vermagic MergingRavennaALSA)"
+# A clean Pi has no RAVENNA module. Compare the full magic with the
+# kernel's ALSA PCM dependency instead, retaining the release check.
+magic=$(modinfo -F vermagic "$ko")
+[[ $magic == "$(uname -r) "* && $magic == "$(modinfo -F vermagic snd-pcm)" ]]
 params=$(nm "$ko")
 grep -q ' __param_transport_state$' <<< "$params"
 if grep -q ' __param_test_gap_ms$' <<< "$params"; then

@@ -66,6 +66,14 @@ if [[ -n ${PLAYER_USB_ROOT:-} && ${1:-} != rollback ]];then
   fi
 fi
 live=("${compose[@]}" -f player/live.yaml)
+fc21=0
+if [[ -d state/fc21 || -f REVISION.txt ]]; then
+  fc21=1
+  live+=(-f player/ptp-only.yaml -f player/render-rr.yaml)
+fi
+verify_live_policy() {
+  if [[ $fc21 == 1 ]]; then python3 -B -m deploy.install.verify fc21; fi
+}
 require_window() {
   [[ ${WINDOW_CONFIRMED:-} == yes ]] || { echo "Требуется согласованное окно переключения" >&2; exit 2; }
 }
@@ -80,10 +88,14 @@ restore_panel() {
   panel_profile legacy
 }
 case "${1:-help}" in
- config-files)
-  for ((i=0;i<${#compose[@]};i++)); do
-    if [[ ${compose[i]} == -f ]]; then printf '%s\n' "${compose[i+1]}"; fi
+ config-files|config-files-live)
+  profile_args=("${compose[@]}")
+  if [[ $1 == config-files-live ]]; then profile_args=("${live[@]}"); fi
+  for ((i=0;i<${#profile_args[@]};i++)); do
+    if [[ ${profile_args[i]} == -f ]]; then printf '%s\n' "${profile_args[i+1]}"; fi
   done;;
+ driver-install|driver-disable|driver-check)
+  exec bash deploy/install/fc21.sh "${1#driver-}";;
  check)
   uname -mrv; df -h .; docker compose version
   "${compose[@]}" config --quiet
@@ -95,6 +107,11 @@ case "${1:-help}" in
   source deploy/install/prepare.sh
   check_platform
   guard_install
+  if [[ -e REVISION.txt || -d vendor || -f SHA256SUMS ]]; then
+    [[ -f SHA256SUMS && -f REVISION.txt && -s vendor/images.tar.gz && -s vendor/lkm.pack ]] ||
+      fail_install "Неполный архив установки"
+    sha256sum --quiet -c SHA256SUMS || fail_install "Нарушена целостность комплекта"
+  fi
   if [[ -e state/install.env ]] && command -v docker >/dev/null; then
     running=$("${compose[@]}" ps -q engine control)
     if [[ -n $running ]]; then
@@ -107,17 +124,23 @@ case "${1:-help}" in
     fail_install "Сохранена остановленная установка. Используйте start в согласованное окно или update"
   fi
   df -h .
-  if [[ ${PLAYER_PREBUILT:-0} != 1 ]]; then
+  if [[ ${PLAYER_PREBUILT:-0} != 1 || -f REVISION.txt ]]; then
     [[ $(df -Pk . | awk 'END {print $4}') -gt 4194304 ]] || fail_install "Для сборки требуется свободное место на диске"
   fi
   prepare_dependencies
   guard_install
   python3 -B -m deploy.install.verify preflight
-  export PLAYER_VERSION=${PLAYER_VERSION:-v2-$(git -c safe.directory="$PWD" rev-parse --short HEAD)}
+  if [[ -f REVISION.txt ]]; then
+    source deploy/install/images.sh
+    load_kit
+  elif [[ -z ${PLAYER_VERSION:-} ]]; then
+    revision=$(git -c safe.directory="$PWD" rev-parse --short HEAD)
+    export PLAYER_VERSION=v2-$revision
+  fi
   [[ $PLAYER_VERSION =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,100}$ ]]
   "${compose[@]}" config --quiet
   prepare_transport
-  if [[ ${PLAYER_PREBUILT:-0} != 1 ]];then
+  if [[ ${PLAYER_PREBUILT:-0} != 1 && ${PLAYER_IMAGES_READY:-0} != 1 ]];then
     "${compose[@]}" build engine control
   fi
   docker image inspect "local/player-runtime:$PLAYER_VERSION" "local/player-control:$PLAYER_VERSION" >/dev/null
@@ -130,6 +153,7 @@ case "${1:-help}" in
   chown "$PLAYER_UID:$PLAYER_GID" "$base"/{data,data/media,cert}
   prepare_certificate
   "$0" agent-install
+  systemctl enable docker.service
   if [[ -n ${PLAYER_USB_UUID:-} && -z ${PLAYER_USB_ROOT:-} ]]; then
     bash deploy/host-agent/usb-install.sh "$PLAYER_USB_UUID"
   fi
@@ -142,7 +166,8 @@ case "${1:-help}" in
   fi
   "${compose[@]}" up -d --no-build engine control
   printf '%s\n' "$password" | python3 -B -m deploy.install.verify smoke
-  echo "$PLAYER_ORIGIN · Null, транспорт AES67 не запускался";;
+  echo "$PLAYER_ORIGIN · Null, транспорт AES67 не запускался"
+  echo "В согласованное окно настройте загрузку через sudo WINDOW_CONFIRMED=yes ./audioctl driver-install";;
  reset-password)
   "${compose[@]}" run -T --rm --no-deps --entrypoint python control -c 'from common.auth import hasher; import os,secrets,pathlib; os.umask(0o077); p=pathlib.Path("/data/admin.hash"); s=secrets.token_urlsafe(20); t=p.with_suffix(".tmp"); t.write_text(hasher.hash(s)); t.replace(p); print("Пароль администратора",s)'
   if [[ -n $("${compose[@]}" ps -q control) ]];then "${compose[@]}" restart control;fi;;
@@ -193,7 +218,11 @@ PY
   [[ ${AUDIO_IF:?} =~ ^[a-zA-Z0-9_-]+(\.[0-9]+)?$ && ${CARD:?} =~ ^[0-9]+$ ]]
   [[ $(readlink /proc/asound/RAVENNA) == "card$CARD" ]]
   [[ $(stat -c %g "/dev/snd/pcmC${CARD}D0p") == "${AUDIO_GID:?}" ]]
-  bash scripts/ravenna-boot.sh check
+  if [[ $fc21 == 1 ]]; then
+    bash deploy/install/fc21.sh check
+  else
+    bash scripts/ravenna-boot.sh check
+  fi
   "$0" live-check "${2:?untagged or vlan}"
   [[ -n $("${compose[@]}" ps -q engine) && -n $("${compose[@]}" ps -q control) ]]
   [[ -z $("${live[@]}" ps -q aes67) ]] || fail_install "Транспорт уже запущен"
@@ -216,7 +245,7 @@ PY
   if "${live[@]}" up -d --no-build --no-deps aes67 engine &&
      PLAYER_HOME="$base/data" python3 -B -m player.wait_live \
        "$("${live[@]}" ps -q engine)" "$("${live[@]}" ps -q aes67)" &&
-     systemctl enable --now "$unit"; then
+     verify_live_policy && systemctl enable --now "$unit"; then
      echo "PTP locked. Проверьте RTP и приёмник отдельно."
      exit 0
   fi
@@ -268,5 +297,5 @@ PY
  monitor)
   [[ ${2:-} =~ ^(0[.]5|1|8|24|26|72)$ ]]
   timeout -s INT "${2}h" tcpdump -U -pni "${AUDIO_IF:?}" -Q out -s 96 -w - "udp dst port 5004 and dst host ${GROUP:?}" | python3 -m player.rtp "$GROUP" --headers --hours "$2" || { code=("${PIPESTATUS[@]}"); [[ ${code[0]} == 124 && ${code[1]} == 0 ]]; };;
- *) echo "install | agent-install | check | status | config-files | backup | verify | restore | migrate | update | revert | bundle | config-source internal|backup|diagnostic | start | stop | reset-password | live-prepare | live-check untagged|vlan | live-start untagged|vlan snapshot | live-stop | switch untagged|vlan | rollback | restore-panel | monitor 0.5|1|8|24|26|72";;
+ *) echo "install | agent-install | driver-install | driver-check | driver-disable | check | status | config-files | config-files-live | backup | verify | restore | migrate | update | revert | bundle | config-source internal|backup|diagnostic | start | stop | reset-password | live-prepare | live-check untagged|vlan | live-start untagged|vlan snapshot | live-stop | switch untagged|vlan | rollback | restore-panel | monitor 0.5|1|8|24|26|72";;
 esac

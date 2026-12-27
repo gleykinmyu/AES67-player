@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import socket
 import ssl
+import subprocess
 import sys
 import time
 from urllib.parse import urlsplit
@@ -111,6 +112,70 @@ def smoke(url, home, manifest, password):
             time.sleep(1)
 
 
+def fc21(home, module=Path("/sys/module/MergingRavennaALSA")):
+    """Check effective live settings, including a possible RR fallback."""
+    require(
+        (module / "version").read_text().strip() == "bondagit-2.0-fc2.1"
+        and not (module / "parameters/test_gap_ms").exists()
+        and (module / "parameters/transport_state").read_text().strip() == "2",
+        "Требуется эксплуатационный драйвер fc2.1 с захватом PTP",
+    )
+    subprocess.run(
+        ["systemctl", "is-enabled", "--quiet", "docker.service"],
+        timeout=10,
+        check=True,
+    )
+    engine, transport, control = json.loads(
+        subprocess.check_output(
+            [
+                "docker",
+                "inspect",
+                "aes67-v1-engine-1",
+                "aes67-v1-aes67-1",
+                "aes67-v1-control-1",
+            ],
+            timeout=10,
+        )
+    )
+    for item in (engine, transport, control):
+        require(
+            item["State"]["Running"]
+            and item["HostConfig"]["RestartPolicy"]["Name"] == "unless-stopped",
+            "Проверьте запуск и политику перезапуска контейнеров",
+        )
+    config = engine["Config"]
+    require(
+        config["Entrypoint"] == ["/bin/sh", "/ptp-only.sh"]
+        and config["Cmd"] == [f"alsa:hw:{os.environ['CARD']},0"]
+        and {"PLAYER_RENDER_RR=1", "PLAYER_PTP_ONLY=1"} <= set(config["Env"])
+        and transport["Config"]["Entrypoint"]
+        == ["python3", "-I", "-B", "/transport/ptp_only.py"],
+        "Не применён профиль запуска по PTP и RR1",
+    )
+    os.environ["PLAYER_HOME"] = str(home / "data")
+    first = call("status")
+    time.sleep(0.2)
+    state = call("status")
+    timing = state["timing"]
+    require(
+        timing.get("renderRR") == 1 and timing.get("renderCpu", -1) >= 0,
+        "Поток рендера не перешёл на RR1",
+    )
+    require(
+        timing.get("renderPrefault", {}).get("errors") == 0,
+        "Не выполнена подготовка памяти Runtime",
+    )
+    require(
+        state["ready"]
+        and state["ptp"] == "locked"
+        and not state["fallback"]
+        and not state["degraded"]
+        and state["engine"] == first["engine"]
+        and state["writtenFrames"] > first["writtenFrames"],
+        "Нет устойчивой записи в ALSA с захватом PTP",
+    )
+
+
 if __name__ == "__main__":
     url = os.environ["PLAYER_ORIGIN"]
     bind = os.environ["PLAYER_BIND"]
@@ -126,5 +191,8 @@ if __name__ == "__main__":
             sys.stdin.readline().strip(),
         )
         print("Проверены HTTPS, авторизация API, панель и продвижение Runtime")
+    elif sys.argv[1] == "fc21":
+        fc21(Path("state/v1"))
+        print("Проверены автозапуск контейнеров, fc2.1, PTP, RR1 и запись в ALSA")
     else:
         raise SystemExit(2)

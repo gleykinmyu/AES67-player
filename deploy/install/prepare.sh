@@ -61,7 +61,7 @@ guard_install() {
 }
 
 prepare_dependencies() {
-    local -a packages=(build-essential git ca-certificates openssl kmod python3 python3-dbus psmisc tcpdump)
+    local -a packages=(build-essential git ca-certificates openssl kmod python3 python3-dbus psmisc tcpdump patch binutils)
     if [[ ! -d /lib/modules/$(uname -r)/build ]]; then
         packages+=("linux-headers-$(uname -r)")
     fi
@@ -82,11 +82,37 @@ prepare_dependencies() {
     docker info >/dev/null
 }
 
+build_fc21() (
+    set -eu
+    local rev=b8dd5cd3a30e0d8c4cf999320379133e2674af1c repo=$1 tmp
+    if [[ ! -e $repo ]]; then
+        git init -q "$repo"
+    fi
+    [[ -e $repo/.git ]] || fail_install "Неверный каталог исходников драйвера"
+    if [[ -f vendor/lkm.pack ]]; then
+        git -C "$repo" index-pack --stdin <vendor/lkm.pack
+    elif ! git -C "$repo" cat-file -e "$rev^{commit}" 2>/dev/null; then
+        git -C "$repo" fetch --depth 1 https://github.com/bondagit/ravenna-alsa-lkm "$rev"
+    fi
+    git -C "$repo" cat-file -e "$rev^{commit}"
+    # The upstream kernel Makefile passes M=$(pwd) without quoting it.
+    tmp=$(mktemp -d /tmp/aes67-build-fc21.XXXXXXXX)
+    trap 'rm -rf -- "$tmp"' EXIT
+    bash lab/patches/build-holdover.sh "$repo" "$tmp/out"
+    install -D -m 0600 "$tmp/out/driver/MergingRavennaALSA.ko" state/fc21/driver/MergingRavennaALSA.ko
+)
+
 prepare_transport() {
     local revision=28ad64f0fa9ed6d8f4b469afd322398346a5b53c
-    local driver=state/up/3rdparty/ravenna-alsa-lkm/driver
-    local ko=$driver/MergingRavennaALSA.ko
-    if [[ ${PLAYER_PREBUILT:-0} != 1 ]]; then
+    local repo=state/up/3rdparty/ravenna-alsa-lkm
+    if [[ ${PLAYER_PREBUILT:-0} == 1 ]]; then
+        # The package must already contain an fc2.1 binary for this kernel.
+        if [[ ! -e state/fc21/driver/MergingRavennaALSA.ko ]]; then
+            install -D -m 0600 "$repo/driver/MergingRavennaALSA.ko" state/fc21/driver/MergingRavennaALSA.ko
+        fi
+    elif [[ ${PLAYER_IMAGES_READY:-0} == 1 ]]; then
+        build_fc21 state/fc21-source
+    else
         if [[ ! -d state/up/.git ]]; then
             [[ ! -e state/up ]] || fail_install "Проверьте имеющийся каталог state/up"
             git init -q state/up
@@ -97,17 +123,13 @@ prepare_transport() {
         git -C state/up diff --quiet HEAD --
         git -C state/up submodule update --init --recursive --depth 1
         git -C state/up submodule foreach --recursive 'git diff --quiet HEAD --'
-        make -C "$driver" -j2
+        build_fc21 "$repo"
         if ! docker image inspect local/aes67:28ad64f >/dev/null 2>&1; then
             docker build --target build -t local/aes67-builder:28ad64f .
             docker build -f deploy/install/transport.Dockerfile -t local/aes67:28ad64f deploy/install
         fi
     fi
-    [[ $(modinfo -F name "$ko") == MergingRavennaALSA &&
-       $(modinfo -F vermagic "$ko") == "$(uname -r) "* ]] || fail_install "Модуль не совпадает с ядром"
-    if [[ -d /sys/module/MergingRavennaALSA ]]; then
-        bash scripts/ravenna-boot.sh check
-    fi
+    bash deploy/install/fc21.sh verify
     docker run --rm --pull never --network none --cap-drop ALL --entrypoint bash local/aes67:28ad64f \
         -ec 'command -v aes67-daemon && python3 -c "import json, urllib.request, pathlib"'
 }
