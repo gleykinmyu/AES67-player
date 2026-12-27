@@ -1,6 +1,7 @@
 """Bounded read-only snapshot. Output never contains peer names or addresses."""
 import asyncio
 from collections import Counter, defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 import json
 from pathlib import Path
@@ -13,6 +14,9 @@ import time
 from netaudio.core import _protocols as proto
 from discover import allowed, discover, idx, iface, local
 from inventory import inventory
+from cycles import InventoryState, Sessions
+from events import Journal
+from ptp import Ptp
 
 
 def listen(stack, group, port):
@@ -48,13 +52,18 @@ def sap_rejection(data, error):
     return "payload"
 
 
-def report(ask, devices, sessions):
+def report(ask, devices, sessions, stale):
     names = defaultdict(list)
-    for n, (name, item) in enumerate(devices.values(), 1):
+    for n, (host, (name, item)) in enumerate(devices.items(), 1):
+        if host in stale:
+            continue
         for tx in item["tx"]:
             if name and tx.get("name"):
                 names[name, tx["name"]].append((n, tx["number"]))
-    for n, (_, item) in enumerate(devices.values(), 1):
+    for n, (host, (_, item)) in enumerate(devices.items(), 1):
+        if host in stale:
+            print(json.dumps(dict(device=n, inventory="stale")))
+            continue
         statuses, assigned, table, faults = Counter(), [], [], []
         for rx in item["rx"]:
             code = rx["subscription_status_code"]
@@ -95,7 +104,22 @@ def report(ask, devices, sessions):
                               errors=item["errors"], subscription_issues=faults)))
 
 
-def run(binary, duration=45, fds=()):
+def scan():
+    rows = asyncio.run(asyncio.wait_for(discover(), 14))
+    snapshot = {}
+    for name, host, port, ver in rows:
+        if host not in snapshot and allowed(host):
+            snapshot[host] = (name, inventory(local, host, port, ver))
+    return snapshot
+
+
+def rss(pid):
+    for line in Path(f"/proc/{pid}/status").read_text().splitlines():
+        if line.startswith("VmRSS:"):
+            return int(line.split()[1])
+
+
+def run(binary, duration=90, fds=()):
     with ExitStack() as stack:
         worker = stack.enter_context(subprocess.Popen(
             [binary], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, pass_fds=fds))
@@ -106,20 +130,44 @@ def run(binary, duration=45, fds=()):
 
         if not ask("refresh").get("ok"):
             raise RuntimeError("worker")
-        devices = {}
-        rows = asyncio.run(asyncio.wait_for(discover(), 14))
-        for name, host, port, ver in rows:
-            if host not in devices and allowed(host):
-                devices[host] = (name, inventory(local, host, port, ver))
-        sessions, ids = {}, {}
+        journal, ptp = Journal(), Ptp()
+        state, sap = InventoryState(journal), Sessions(journal)
+        try:
+            initial = scan()
+        except Exception:
+            initial = None
+        state.update(initial, 0)
+        devices, sessions, ids = state.devices, sap.active, {}
+        executor = stack.enter_context(ThreadPoolExecutor(max_workers=1))
+        pending = None
+        next_scan, next_sample = 30, 0
         counts = Counter()
         warnings = defaultdict(set)
         peaks = defaultdict(dict)
         sockets = {listen(stack, proto.SAP_MULTICAST_ADDRESS, 9875): "sap",
                    listen(stack, proto.MULTICAST_GROUP_HEARTBEAT, 8708): "heartbeat"}
+        ptp_errno = None
+        try:
+            sockets[listen(stack, "224.0.1.129", 320)] = "ptp"
+        except OSError as exc:
+            ptp_errno = exc.errno
+            print(json.dumps(dict(ptp_unavailable=ptp_errno)), flush=True)
         baseline = counters()
         start = time.monotonic()
         while time.monotonic() - start < duration:
+            now = time.monotonic() - start
+            journal.tick(now)
+            sap.tick(now)
+            if pending is not None and pending.done():
+                state.update(None if pending.exception() else pending.result(), now)
+                pending = None
+            if pending is None and next_scan <= now < duration - 15:
+                pending = executor.submit(scan)
+                next_scan = now + 30
+            if now >= next_sample:
+                print(json.dumps(dict(t=round(now, 1), scans=state.cycles, rss_kib=[rss("self"), rss(worker.pid)],
+                                      events=journal.total, heartbeat=counts["heartbeat"])), flush=True)
+                next_sample = now + 15
             for sock in select.select(list(sockets), [], [], 0.25)[0]:
                 data, anc, flags, (host, _) = sock.recvmsg(65535, 128)
                 if flags or not any(l == socket.IPPROTO_IP and t == 8 and
@@ -127,10 +175,14 @@ def run(binary, duration=45, fds=()):
                     counts["rejected"] += 1
                     continue
                 kind = sockets[sock]
+                now = time.monotonic() - start
+                if kind == "ptp":
+                    ptp.observe(data, now)
+                    continue
                 if kind == "heartbeat" and host not in devices:
                     counts["unresolved_peer"] += 1
                     continue
-                top = devices[host][1]["topology"] if kind == "heartbeat" else None
+                top = devices[host][1]["topology"] if kind == "heartbeat" and host not in state.stale else None
                 result = ask(kind, hex=data.hex(), source=host, topology=top)
                 if not result["ok"]:
                     reason = sap_rejection(data, result["error"]) if kind == "sap" else "parse"
@@ -138,15 +190,18 @@ def run(binary, duration=45, fds=()):
                     continue
                 counts[kind] += 1
                 if kind == "sap":
-                    key = str(result["source_ipv4"]) + "/" + result["session_id"]
-                    if result["delete"] and sessions.get(key, {}).get("message_hash") != result["message_hash"]:
+                    if not sap.observe(result, now):
                         counts["unmatched_delete"] += 1
-                    elif result["delete"] or not result["routable"]:
-                        sessions.pop(key, None)
-                    else:
-                        sessions[key] = result
                     continue
-                dev = list(devices).index(host) + 1
+                dev = state.numbers[host]
+                for old in list(ids):
+                    if ids[old] == dev and old != result["id"]:
+                        del ids[old]
+                        journal.forget(dev)
+                        journal.emit("identity_changed", dev, now)
+                        peaks.pop(dev, None)
+                        warnings.pop(dev, None)
+                journal.observe(dev, result, now)
                 ids[result["id"]] = dev
                 for field in ("rx_errors", "tx_errors"):
                     if result["traffic_fresh"] and result[field]:
@@ -155,30 +210,44 @@ def run(binary, duration=45, fds=()):
                     if path["late_fresh"] and (path["late_increase"] or 0) > 0:
                         warnings[dev].add("late_increase")
                     if path["latency_fresh"] and path["latency_us"] is not None:
-                        peaks[dev][path["index"], path["latency_sequence"]] = path["latency_us"]
+                        key = (path["index"], path["flow"])
+                        value = path["latency_us"]
+                        seq = path["latency_sequence"]
+                        prev = peaks[dev].get(key)
+                        if prev is None:
+                            peaks[dev][key] = (value, value, 1, seq)
+                        elif prev[3] != seq:
+                            peaks[dev][key] = (min(prev[0], value), max(prev[1], value), prev[2]+1, seq)
                         if path["budget_ns"] and path["latency_us"] * 1000 > path["budget_ns"]:
                             warnings[dev].add("over_budget")
+        elapsed = time.monotonic() - start
+        journal.tick(elapsed)
+        sap.tick(elapsed)
+        print(json.dumps(dict(scans=state.cycles, failed=state.failed, pending=pending is not None,
+                              ptp=ptp.summary(elapsed) if ptp_errno is None else None,
+                              events=journal.total, journal=list(journal.events))))
         diff = {k: v - baseline[k] for k, v in counters().items()}
         print(json.dumps(dict(seconds=round(time.monotonic()-start, 2), counts=counts,
-                              interface_delta=diff, skipped=len(rows)-len(devices),
+                              interface_delta=diff, stale_inventory=len(state.stale),
                               missing_heartbeat=sorted(set(range(1,len(devices)+1))-set(ids.values())))))
         for row in ask("refresh")["devices"]:
+            if row["id"] not in ids:
+                continue
             dev = ids[row.pop("id")]
             row["device"] = dev
             row["retained_diagnostics"] = Counter(row.pop("diagnostics"))
             row["warnings"] = sorted(warnings[dev])
             row["paths"] = [p for p in row["paths"] if p["flow"] is not None or p["late"]
-                            or p["latency_us"] or any(v for (i, _), v in peaks[dev].items()
-                                                       if i == p["index"])]
+                            or p["latency_us"] or peaks[dev].get((p["index"], p["flow"]), (0,0))[1]]
             for path in row["paths"]:
-                values = [v for (i, _), v in peaks[dev].items() if i == path["index"]]
+                values = peaks[dev].get((path["index"], path["flow"]))
                 if values:
-                    path["range_us"] = [min(values), max(values), len(values)]
+                    path["range_us"] = values[:3]
             print(json.dumps(row))
         for n, sess in enumerate(sessions.values(), 1):
             print(json.dumps(dict(sap=n, **{k:sess[k] for k in
                   ("encoding", "channel_count", "sample_rate", "packet_time_microseconds")})))
-        report(ask, devices, sessions)
+        report(ask, devices, sessions, state.stale)
 
 
 if __name__ == "__main__":
