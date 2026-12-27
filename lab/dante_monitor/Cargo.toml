@@ -1,0 +1,27 @@
+[package]
+name = "na-monitor"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "monitor"
+path = "main.rs"
+
+[features]
+default = ["correlation"]
+correlation = ["dep:anyhow","dep:chrono","dep:tokio"]
+
+[dependencies]
+anyhow={version="=1.0.104",optional=true}
+chrono={version="=0.4.45",default-features=false,features=["std","now"], optional=true}
+tokio={version="=1.54.1",default-features=false,features=["time"],optional=true}
+serde = {version = "=1.0.229", features=["derive","rc"]}
+serde_json = {version = "=1.0.157", features=["raw_value"]}
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"
