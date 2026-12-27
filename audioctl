@@ -165,7 +165,9 @@ case "${1:-help}" in
     password=${password##* }
   fi
   "${compose[@]}" up -d --no-build engine control
-  printf '%s\n' "$password" | python3 -B -m deploy.install.verify smoke
+  demo=0
+  if [[ -n $password && -f REVISION.txt && ${PLAYER_DEMO:-1} == 1 ]]; then demo=1; fi
+  printf '%s\n' "$password" | PLAYER_DEMO="$demo" python3 -B -m deploy.install.verify smoke
   echo "$PLAYER_ORIGIN · Null, транспорт AES67 не запускался"
   echo "В согласованное окно настройте загрузку через sudo WINDOW_CONFIRMED=yes ./audioctl driver-install";;
  reset-password)

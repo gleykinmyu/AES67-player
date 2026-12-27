@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import socket
 import ssl
 import subprocess
@@ -51,7 +52,33 @@ def assets(manifest):
     return names
 
 
-def check_https(url, cert, manifest, password=""):
+def import_foyer(conn, headers, path):
+    # Use the normal Control upload, including analysis and content addressing.
+    data = path.read_bytes()
+    name = "Вечер в фойе.flac"
+    boundary = secrets.token_hex(24)
+    prefix = (
+        f'--{boundary}\r\nContent-Disposition: form-data; name="file"; '
+        f'filename="{name}"\r\nContent-Type: audio/flac\r\n\r\n'
+    ).encode()
+    body = prefix + data + f"\r\n--{boundary}--\r\n".encode()
+    conn.timeout = 60
+    if conn.sock:
+        conn.sock.settimeout(60)
+    conn.request("POST", "/api/v2/files", body, headers={
+        **headers, "Content-Type": f"multipart/form-data; boundary={boundary}"
+    })
+    response = conn.getresponse()
+    raw = response.read()
+    require(response.status == 200, f"Ошибка импорта FLAC, HTTP {response.status}")
+    result = json.loads(raw)
+    require(result["file"] == hashlib.sha256(data).hexdigest()
+            and result["storage"] == "media" and result["name"] == name,
+            "Не подтверждена запись трека в медиатеку")
+    print("Добавлен трек «Вечер в фойе», выходы не назначены")
+
+
+def check_https(url, cert, manifest, password="", demo=None):
     target = urlsplit(url)
     ctx = ssl.create_default_context(cafile=cert)
     conn = http.client.HTTPSConnection(
@@ -90,13 +117,15 @@ def check_https(url, cert, manifest, password=""):
                         json.loads(body)["version"] == 1,
                         "Несовместимая версия Host Agent",
                     )
+                if demo is not None:
+                    import_foyer(conn, headers, demo)
             finally:
                 request("/api/v2/auth/logout", body={})
     finally:
         conn.close()
 
 
-def smoke(url, home, manifest, password):
+def smoke(url, home, manifest, password, demo=None):
     os.environ["PLAYER_HOME"] = str(home / "data")
     deadline = time.monotonic() + 60
     while True:
@@ -104,7 +133,7 @@ def smoke(url, home, manifest, password):
             first = call("status")["frame"]
             time.sleep(0.2)
             require(call("status")["frame"] > first, "Счётчик Runtime остановлен")
-            check_https(url, home / "cert/server.crt", manifest, password)
+            check_https(url, home / "cert/server.crt", manifest, password, demo)
             return
         except (OSError, Error, http.client.HTTPException):
             if time.monotonic() >= deadline:
@@ -189,6 +218,7 @@ if __name__ == "__main__":
             Path("state/v1"),
             Path(sys.argv[2] if len(sys.argv) > 2 else "player/ui2.sha256"),
             sys.stdin.readline().strip(),
+            Path("music/foyer.flac") if os.getenv("PLAYER_DEMO") == "1" else None,
         )
         print("Проверены HTTPS, авторизация API, панель и продвижение Runtime")
     elif sys.argv[1] == "fc21":

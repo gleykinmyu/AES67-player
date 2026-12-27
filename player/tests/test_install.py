@@ -1,6 +1,7 @@
 """Exercise the installer against real loopback TLS and an isolated data root."""
 
 from pathlib import Path
+import hashlib
 import os
 import secrets
 import shutil
@@ -107,6 +108,15 @@ def test_install_tls(tmp_path, monkeypatch, player):
         if os.name != "nt":
             (home / "data").symlink_to(tmp_path, target_is_directory=True)
         smoke(url, home, manifest, password)
+        demo = tmp_path / "demo.flac"
+        subprocess.run(
+            ["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i",
+             "anullsrc=r=48000:cl=mono", "-t", "1", str(demo)],
+            check=True,
+        )
+        check_https(url, cert, manifest, password, demo)
+        media = tmp_path / "media" / hashlib.sha256(demo.read_bytes()).hexdigest()
+        assert media.read_bytes() == demo.read_bytes()
         check_https(url, cert, manifest)
         with pytest.raises(ValueError, match="401"):
             check_https(url, cert, manifest, "incorrect")

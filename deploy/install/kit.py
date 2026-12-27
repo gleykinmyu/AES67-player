@@ -13,7 +13,7 @@ import tarfile
 ROOT = "aes67-player"
 PATHS = [
     ".dockerignore", "audioctl", "install.sh", "Dockerfile", "CMakeLists.txt",
-    "common", "player", "deploy", "config/daemon.conf",
+    "common", "player", "deploy", "config/daemon.conf", "music/foyer.c",
     "experiments/eight/config/status8.json", "scripts/ravenna-boot.sh",
     "docs/install-v2.md", "docs/host.md", "docs/qualification.md",
     "tools", "lab/patches/81-aes67-fc21.conf", "lab/patches/fc21-boot.sh",
@@ -103,6 +103,7 @@ def build(assets, output, revision="HEAD"):
         add("REVISION.txt", (rev + "\n").encode())
         add("vendor/version", (tag + "\n").encode())
         add("vendor/image-ids", ("\n".join(ids) + "\n").encode())
+        add("music/foyer.flac", assets / "foyer.flac")
         for name in ("lkm.pack", "images.tar.gz"):
             add("vendor/" + name, assets / name)
         add("SHA256SUMS", "".join(checks).encode())
