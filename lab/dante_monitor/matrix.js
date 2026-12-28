@@ -13,46 +13,50 @@
   let pointer;
   function toggle(id, title, open) {
     const action = open ? 'Свернуть' : 'Развернуть';
-    return '<button class="mx-toggle" id="mx-'+esc(id)+'" aria-expanded="'+open+'" title="'+action+' · '+esc(title)+'">'+
-      (open?'−':'+')+' '+esc(title)+'</button>';
+    return '<button class="mx-toggle" id="mx-'+esc(id)+'" aria-expanded="'+open+'" title="'+action+' · '+esc(title)+'" aria-label="'+esc(action+' '+title)+'">'+
+      (open?'−':'+')+'<span> '+esc(title)+'</span></button>';
   }
   const style = `<style>
-  #matrix{grid-column:1/-1;min-width:0;--row:clamp(156px,24vw,296px)}
+  #matrix{grid-column:1/-1;min-width:0;--row:clamp(144px,19vw,218px);--cell:26px;--names:104px}
   #matrix .mx-mode{display:flex;gap:4px;background:#0b1219;padding:4px;border-radius:10px}
   #matrix button{border:none;padding:7px 12px;border-radius:7px;font-size:13px}
   #matrix button[aria-pressed=true]{background:#193837;color:var(--a)}
-  #matrix .mx-scroll{overflow:auto;max-height:68vh;overscroll-behavior:contain;scrollbar-color:#567083 #101821}
-  #matrix table{border-collapse:separate;border-spacing:0;width:max-content;min-width:100%;font-size:12px}
-  #matrix :is(th,td){padding:0;border:0;border-bottom:1px solid var(--line);border-right:1px solid var(--line);height:36px;text-align:center;font-size:12px}
+  #matrix .mx-scroll{overflow:auto;max-height:72vh;overscroll-behavior:contain;scrollbar-color:#567083 #101821}
+  #matrix table{border-collapse:separate;border-spacing:0;table-layout:fixed;width:calc(var(--row) + var(--n)*var(--cell));font-size:12px}
+  #matrix :is(th,td){padding:0;border:0;border-bottom:1px solid var(--line);border-right:1px solid var(--line);height:var(--cell);line-height:16px;overflow:hidden;text-align:center;font-size:12px}
   #matrix th{position:sticky;z-index:1;background:#131f2a;color:#c0cfd9}
   #matrix thead th{top:0;z-index:2;background:#162430}
-  #matrix thead tr+tr th{top:36px;background:#101a24}
-  #matrix tr>:first-child{left:0;text-align:left;padding:0 12px;width:var(--row);min-width:var(--row);max-width:var(--row);text-overflow:ellipsis;overflow:hidden}
+  #matrix thead tr+tr th{top:var(--cell);background:#101a24}
+  #matrix tr>:first-child{left:0;text-align:left;padding:0 6px;width:var(--row);min-width:var(--row);max-width:var(--row);text-overflow:ellipsis;overflow:hidden}
   #matrix thead tr>:first-child{z-index:3;background:#192b36}
-  #matrix .mx-head{position:sticky;left:var(--row);display:block;width:0;min-width:min(100%,calc(94vw - var(--row) - 12px));overflow:hidden;text-overflow:ellipsis;padding:0 7px;font-weight:600}
-  #matrix .mx-ch{width:68px;min-width:68px;height:118px;vertical-align:bottom;padding-bottom:7px}
-  #matrix .mx-ch span{writing-mode:vertical-rl;transform:rotate(180deg);overflow:hidden;white-space:nowrap;text-overflow:ellipsis;max-height:82px;display:inline-block}
-  #matrix .mx-ch b{display:block;font:600 12px Consolas,monospace;color:#eef4fa}
-  #matrix .mx-rx{height:49px;color:#eff6fc}
-  #matrix .mx-rx small{display:block;font-size:11px;text-overflow:ellipsis;overflow:hidden}
+  #matrix .mx-head{position:sticky;left:var(--row);display:block;width:0;min-width:min(100%,calc(94vw - var(--row) - 12px));overflow:hidden;text-overflow:ellipsis;font-weight:600}
+  #matrix .mx-ch{height:var(--names);vertical-align:bottom;padding-bottom:3px}
+  #matrix .mx-ch span{writing-mode:vertical-rl;transform:rotate(180deg);overflow:hidden;white-space:nowrap;text-overflow:ellipsis;height:80px;display:block;margin:auto;text-align:left;font-size:11px}
+  #matrix .mx-ch b{display:block;font:600 11px/16px Consolas,monospace;color:#eef4fa}
+  #matrix .mx-rx{color:#eff6fc}
+  #matrix .mx-rx small{margin-left:6px;font-size:11px}
+  #matrix .mx-rx:has(.warn) b{color:var(--warn)}
   #matrix .mx-rx b{font:500 12px Consolas,monospace;color:var(--a)}
-  #matrix td{color:#304251;cursor:help;font-size:17px}
+  #matrix td{color:#304251;cursor:help;font-size:15px}
   #matrix td.mx-on{color:var(--a);background:#123738}
   #matrix td.mx-sap{color:var(--b);background:#1f304a}
   #matrix td.mx-warn{color:var(--warn);background:#3e3125}
-  #matrix .mx-toggle{color:inherit;text-align:left;display:block;width:100%;overflow:hidden;text-overflow:ellipsis;padding:6px 3px}
+  #matrix .mx-toggle{color:inherit;text-align:left;display:block;width:100%;overflow:hidden;text-overflow:ellipsis;padding:0 4px;height:calc(var(--cell) - 1px);font-size:12px;white-space:nowrap}
   #matrix .mx-toggle:hover{background:#294250}
   #matrix .mx-group th{background:#1b3040;color:var(--a)}
-  #matrix .mx-group:has([aria-expanded=true]) th{top:154px;z-index:2}
+  #matrix .mx-group:has([aria-expanded=true]) th{top:calc(var(--cell) + var(--names));z-index:2}
   #matrix .mx-group td{background:#14232f}
-  #matrix .mx-summary{min-width:142px}
+  #matrix .mx-summary{background:#203347}
+  #matrix .mx-single .mx-toggle{text-align:center;font-size:16px}
+  #matrix .mx-single .mx-toggle span{display:none}
+  #matrix td.mx-total{font:600 10px/16px Consolas,monospace}
   #matrix tr.mx-row>*,#matrix .mx-col{box-shadow:inset 0 0 0 200px #79caff26;color:#daeefa}
   #matrix tr.mx-row>.mx-col{box-shadow:inset 0 0 0 2px #92e7ff,inset 0 0 0 200px #79caff38}
   #matrix .mx-mode{flex-wrap:wrap}
   #matrix .mx-legend{display:flex;gap:8px 18px;flex-wrap:wrap;padding:12px 18px;font-size:12px;color:var(--muted)}
   #matrix .mx-info{padding:0 18px 12px;overflow-wrap:anywhere;font-size:13px}
   #matrix .mx-muted{color:var(--muted)}
-  @media(max-width:600px){#matrix .mx-ch{width:45px;min-width:45px}#matrix tr>:first-child{padding:0 7px}}
+
   </style>`;
 
   function prepare(s) {
@@ -112,9 +116,9 @@
           g.name+' · '+(g.type==='AES67'?'AES67 ':'TX ')+c.number+(c.title?' · '+c.title:'')});
       } else {
         cols.push({keys:new Set(g.cols.map(c=>c.key)), type:g.type, full:title,
-          title:g.name, number:g.cols.length+' TX'});
+          title:g.name, number:g.cols.length});
       }
-      return '<th scope="colgroup" colspan="'+(open?g.cols.length:1)+'"><div class="mx-head '+(g.type==='AES67'?'blue':'ok')+'">'+toggle(g.id,title,open)+'</div></th>';
+      return '<th scope="colgroup" colspan="'+(open?g.cols.length:1)+'"><div class="mx-head '+(!open || g.cols.length===1?'mx-single ':'')+(g.type==='AES67'?'blue':'ok')+'">'+toggle(g.id,title,open)+'</div></th>';
     }).join('');
     const channels = cols.map(c => '<th scope="col" class="mx-ch'+(c.keys?' mx-summary':'')+'" title="'+esc(c.full)+'"><span>'+esc(c.title || 'TX')+'</span><b>'+esc(c.number)+'</b></th>').join('');
     const unresolved = r => r.assigned && !sources.has(r.key);
@@ -123,8 +127,8 @@
         const hits = entries.filter(r => c.keys ? c.keys.has(r.key) : r.key === c.key);
         if (!hits.length) return '<td>·</td>';
         const bad = hits.some(r => r.warning || sources.get(r.key)?.offline);
-        const count = summary || c.keys ? ' '+hits.length : '';
-        return '<td class="'+(bad?'mx-warn':c.type==='AES67'?'mx-sap':'mx-on')+'">'+(bad?'!':'✓')+count+'</td>';
+        const count = summary || c.keys ? String(hits.length) : '';
+        return '<td class="'+(bad?'mx-warn':c.type==='AES67'?'mx-sap':'mx-on')+(count?' mx-total':'')+'">'+(bad?'!':'✓')+count+'</td>';
       }).join('');
       return '<tr'+(summary?' class="mx-group"':'')+'>'+head+(cells || '<td class="mx-muted">—</td>')+'</tr>';
     }
@@ -140,11 +144,11 @@
         const source = missing ? [r.c.tx_device_name,r.c.tx_channel_name].filter(Boolean).join(' · ') : '';
         const detail = r.device+' · '+r.status+(missing?' · Не подтверждён':'')+(source?' · '+source:'')+(r.flow?' · Поток '+r.flow:'');
         const full = 'RX '+r.c.number+' · '+(r.c.name || 'Без имени')+' · '+detail;
-        return line('<th scope="row" class="mx-rx" title="'+esc(full)+'"><b>RX '+esc(r.c.number)+'</b> '+esc(r.c.name)+'<small class="'+(r.warning || missing?'warn':'')+'">'+esc(detail)+'</small></th>',[r],false);
+        return line('<th scope="row" class="mx-rx" title="'+esc(full)+'"><b>RX '+esc(r.c.number)+'</b> '+esc(r.c.name)+'<small class="'+(r.warning || missing?'warn':'')+'">'+esc(r.status)+'</small></th>',[r],false);
       }).join('');
     }).join('');
     const count = sources.size+' TX · '+rows.length+' RX';
-    const table = '<div class="mx-scroll" id="mx-surface" tabindex="0" aria-label="Матрица маршрутов"><table><thead><tr><th>Передатчики →</th>'+(headers || '<th>Нет источников</th>')+'</tr><tr><th>Приёмники ↓<br><small>'+count+'</small></th>'+(channels || '<th>—</th>')+'</tr></thead><tbody>'+body+'</tbody></table></div>';
+    const table = '<div class="mx-scroll" id="mx-surface" tabindex="0" aria-label="Матрица маршрутов"><table style="--n:'+(cols.length||1)+'"><colgroup><col style="width:var(--row)"><col span="'+(cols.length||1)+'" style="width:var(--cell)"></colgroup><thead><tr><th>Передатчики →</th>'+(headers || '<th>Нет источников</th>')+'</tr><tr><th>Приёмники ↓<br><small>'+count+'</small></th>'+(channels || '<th>—</th>')+'</tr></thead><tbody>'+body+'</tbody></table></div>';
     const stale = list(s.devices).filter(d => d.stale).length;
     return '<section class="full" id="matrix">'+style+
       '<div class="title"><h2>Матрица маршрутов</h2><div class="mx-mode"><button id="mx-collapse">Свернуть все</button><button id="mx-expand">Развернуть все</button></div><div class="mx-mode"><button id="mx-active" aria-pressed="'+!all+'">С назначениями</button><button id="mx-all" aria-pressed="'+all+'">Все каналы</button></div></div>'+
