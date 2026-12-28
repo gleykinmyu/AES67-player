@@ -7,7 +7,7 @@ import subprocess
 from pathlib import Path
 
 MODULES = ("discover", "inventory", "cycles", "events", "ptp", "conmon", "compat",
-           "polling", "panel", "watch", "check")
+           "metadata", "polling", "panel", "watch", "check")
 ELF_SHA = "37e47fc3e792092d7d5d98df369b892f492f49dc7958eb4b581b5ad940b3af80"
 
 BOOT = """
@@ -42,7 +42,9 @@ def payload(root):
     if hashlib.sha256(binary).hexdigest() != ELF_SHA:
         raise ValueError("Контрольная сумма ARM64 не совпала")
     files = [binary, *((root / (name + ".py")).read_bytes() for name in MODULES),
-             (root / "index.html").read_bytes()]
+             (root / "index.html").read_bytes().replace(
+                 b'<script src="matrix.js"></script>',
+                 b'<script>' + (root / "matrix.js").read_bytes() + b'</script>')]
     return b"".join(f"{len(data)} {hashlib.sha256(data).hexdigest()}\n".encode()+data
                     for data in files)
 

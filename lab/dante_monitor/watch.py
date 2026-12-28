@@ -1,4 +1,4 @@
-"""Bounded read-only snapshot. Output never contains peer names or addresses."""
+"""Read-only monitor. Names are for the loopback panel only."""
 import asyncio
 from collections import Counter, defaultdict, deque
 from datetime import datetime, timezone
@@ -64,11 +64,12 @@ def report(ask, devices, sessions, stale, clocks, elapsed):
         if host in stale:
             continue
         for tx in item["tx"]:
-            if name and tx.get("name"):
-                names[name, tx["name"]].append((n, tx["number"]))
-    for n, (host, (_, item)) in enumerate(devices.items(), 1):
+            for alias in {tx.get("name"), tx.get("friendly_name")}:
+                if name and alias:
+                    names[name, alias].append((n, tx["number"]))
+    for n, (host, (name, item)) in enumerate(devices.items(), 1):
         if host in stale:
-            yield dict(device=n, inventory="stale", stale=True)
+            yield dict(device=n, name=name, inventory="stale", stale=True)
             continue
         statuses, assigned, table, faults = Counter(), [], [], []
         for rx in item["rx"]:
@@ -106,7 +107,13 @@ def report(ask, devices, sessions, stale, clocks, elapsed):
                               endpoint_ok=endpoint_ok, manual_slots_ok=slots_ok,
                               sap=list(sessions).index(key)+1 if confirmed else None,
                               basis=match["basis"], rate=row["sample_rate"]))
-        yield dict(device=n, tx=len(item["tx"]), rx=len(item["rx"]), stale=False,
+        yield dict(device=n, name=name, model=item.get("arc_model"),
+                   tx_channels=[dict(number=t["number"], name=t.get("name"),
+                                     friendly_name=t.get("friendly_name")) for t in item["tx"]],
+                   rx_channels=[dict(number=r["number"], name=r.get("rx_channel_name"),
+                                     tx_device_name=r.get("tx_device_name"),
+                                     tx_channel_name=r.get("tx_channel_name")) for r in item["rx"]],
+                   tx=len(item["tx"]), rx=len(item["rx"]), stale=False,
                    statuses=statuses, subscriptions=assigned, flows=table,
                    errors=item["errors"], subscription_issues=faults)
 
@@ -193,6 +200,8 @@ def run(binary, duration=90, fds=(), html=None, port=9876, active=False):
                     key = (dev, p["index"], p["flow"])
                     paths.append(dict(p, history=list(histories.get(key, ()))))
                 network = poller.summary(dev, now) if poller else {}
+                for key in ("manufacturer", "model", "platform"):
+                    row[key] = network.pop(key, None) or row.get(key)
                 if data.get("traffic_fresh"):
                     for key in ("rx_errors", "tx_errors"):
                         if network.get(key) is None:
@@ -205,7 +214,7 @@ def run(binary, duration=90, fds=(), html=None, port=9876, active=False):
                     journal.subscriptions(dev, row["subscription_issues"], now)
             return dict(time=datetime.now(timezone.utc).isoformat(), seconds=round(now, 2),
                         devices=rows, scans=state.cycles, journal=list(journal.events), counts=dict(counts),
-                        sessions=[dict(sap=n, **{k:s[k] for k in ("encoding","channel_count","sample_rate",
+                        sessions=[dict(sap=n, name=s.get("name"), **{k:s[k] for k in ("encoding","channel_count","sample_rate",
                                                                    "packet_time_microseconds")})
                                   for n,s in enumerate(sessions.values(),1)],
                         interface_delta={k:v-baseline[k] for k,v in counters().items()})
@@ -300,6 +309,8 @@ def run(binary, duration=90, fds=(), html=None, port=9876, active=False):
                         peaks.pop(dev, None)
                         warnings.pop(dev, None)
                 journal.observe(dev, result, now)
+                if poller:
+                    poller.identify(dev, data[8:16].hex(), now)
                 last_seen[dev] = now
                 ids[result["id"]] = dev
                 for field in ("rx_errors", "tx_errors"):
@@ -352,7 +363,7 @@ def run(binary, duration=90, fds=(), html=None, port=9876, active=False):
                   ("encoding", "channel_count", "sample_rate", "packet_time_microseconds")})))
         final = snapshot(elapsed)
         for row in final["devices"]:
-            print(json.dumps({k:v for k,v in row.items() if k != "paths"}))
+            print(json.dumps({k:row.get(k) for k in ("device","tx","rx","stale","online","mode","statuses")}))
         return final
 
 
@@ -364,5 +375,7 @@ if __name__ == "__main__":
     parser.add_argument("--seconds", type=int, default=90)
     args = parser.parse_args()
     root = Path(__file__).resolve().parent
-    run(str(root / "monitor"), args.seconds, html=(root / "index.html").read_bytes() if args.web else None,
+    run(str(root / "monitor"), args.seconds, html=(root / "index.html").read_bytes().replace(
+                 b'<script src="matrix.js"></script>',
+                 b'<script>' + (root / "matrix.js").read_bytes() + b'</script>') if args.web else None,
         active=args.active)

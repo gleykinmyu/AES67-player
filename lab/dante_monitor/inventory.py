@@ -112,6 +112,12 @@ def inventory(ip, host, port, ver):
                     errors.append("arc_flows")
             else:
                 topology["complete"] = True
+            try:
+                packet = b.build_command(dict(command="device_info", message_id=0x700F))
+                info = b.parse_response("device_info", client.request(packet, port))
+                result["arc_model"] = info.get("model_name") or info.get("model_code")
+            except Exception:
+                result["arc_model"] = None
     except Exception:
         # Core errors may contain device names or IP addresses.
         errors.append("arc_count_or_client")

@@ -1,6 +1,7 @@
 """Read-only ConMon helpers for NetAudio 0.6.6. No external command inputs."""
 
 import struct
+import metadata
 from collections import Counter
 
 
@@ -32,6 +33,7 @@ class _Peer:
         self.misses = 0
         self.fields = {}
         self.seen = {}
+        self.identity = None
 
 
 class Poller:
@@ -46,6 +48,16 @@ class Poller:
 
     def mode(self, dev):
         return self.peers[dev].mode if dev in self.peers else "unknown"
+
+    def identify(self, dev, identifier, now):
+        peer = self.peers.get(dev)
+        if not peer or peer.identity is not None:
+            return
+        # Same EUI-64 conversion as NetAudio canonical_device_mac.
+        peer.identity = (identifier[:6] + identifier[10:]
+                         if len(identifier) == 16 and identifier[6:10] == "fffe" else identifier)
+        peer.due["make_model"] = now
+        peer.due["dante_model"] = now + .45
 
     def _send(self, host, kind):
         tail = READS[kind]
@@ -87,6 +99,11 @@ class Poller:
             for kind, deadline in tuple(peer.due.items()):
                 if now < deadline:
                     continue
+                if kind in ("make_model", "dante_model"):
+                    keys = ("manufacturer", "model") if kind == "make_model" else ("platform",)
+                    if all(peer.fields.get(key) for key in keys):
+                        del peer.due[kind]
+                        continue
                 if kind == CLOCK:
                     if status["fresh"] and (peer.mode != "query" or age < 8.5):
                         continue
@@ -97,12 +114,20 @@ class Poller:
                 else:
                     del peer.due[kind]
                 try:
-                    self._send(host, kind)
+                    if kind in ("make_model", "dante_model"):
+                        packet = metadata.request(self.binding, kind, peer.identity, self.mid)
+                        if self.sock.getsockname()[0] != self.local or not self.allowed(host):
+                            raise ValueError("Unexpected route")
+                        self.sock.sendto(packet, (host, 8700))
+                    else:
+                        self._send(host, kind)
                 except Exception:
                     peer.errors += 1
                     self.journal.emit("poll_failed", dev, now)
                 else:
                     peer.sent[kind] += 1
+                    if kind in ("make_model", "dante_model") and peer.sent[kind] < 2:
+                        peer.due[kind] = now + 6
                     if kind == CLOCK:
                         peer.last_query = now
                 break
@@ -110,6 +135,10 @@ class Poller:
     def observe(self, dev, data, now):
         kind = STATUS.get(int.from_bytes(data[26:28], "big"))
         peer = self.peers.get(dev)
+        if peer and data[26:28] in (b"\x00\xc0", b"\x00\x60"):
+            fields = metadata.decode(self.binding, data)
+            peer.fields.update(fields)
+            return bool(fields)
         if not kind or not peer:
             return False
         try:

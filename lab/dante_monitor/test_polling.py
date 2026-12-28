@@ -69,6 +69,18 @@ class PollingTests(unittest.TestCase):
         self.assertEqual(self.poller.mode(1), "passive")
         self.assertEqual(self.poller.summary(1, 42)["clock_requests"], 2)
 
+    def test_metadata_retry_only_missing_reply(self):
+        from unittest.mock import patch
+        self.tick(0, 2)
+        self.poller.identify(1, "020000fffe000002", 2)
+        with patch("polling.metadata.request", return_value=bytes(32)) as build:
+            self.tick(2, 4)
+            self.poller.peers[1].fields.update(manufacturer="M", model="N")
+            self.tick(4, 23)
+            self.assertEqual([c.args[1] for c in build.call_args_list],
+                             ["make_model", "dante_model", "dante_model"])
+            self.assertEqual(build.call_args.args[2], "020000000002")
+
     def test_fail_closed(self):
         self.ok = False
         self.tick(0, 4)

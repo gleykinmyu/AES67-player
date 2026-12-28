@@ -16,6 +16,13 @@ class Cycles(unittest.TestCase):
     def kinds(self):
         return [event["kind"] for event in self.j.events]
 
+    def test_rename_keeps_device_number_and_history(self):
+        self.state.update(snapshot(), 0)
+        number = self.state.numbers["peer"]
+        self.state.update({"peer": ("new-name", snapshot()["peer"][1])}, 30)
+        self.assertEqual(self.state.numbers["peer"], number)
+        self.assertEqual(self.kinds(), ["device_seen", "device_name_changed"])
+
     def test_identical_and_change(self):
         for t, code in enumerate([9, 9, 0, 0]):
             self.state.update(snapshot(code), t)
