@@ -17,7 +17,7 @@
       (open?'−':'+')+'<span> '+esc(title)+'</span></button>';
   }
   const style = `<style>
-  #matrix{grid-column:1/-1;min-width:0;--row:clamp(144px,19vw,218px);--cell:26px;--names:104px}
+  #matrix{grid-column:1/-1;min-width:0;--row:clamp(144px,19vw,218px);--cell:32px;--names:104px}
   #matrix .mx-mode{display:flex;gap:4px;background:#0b1219;padding:4px;border-radius:10px}
   #matrix button{border:none;padding:7px 12px;border-radius:7px;font-size:13px}
   #matrix button[aria-pressed=true]{background:#193837;color:var(--a)}
@@ -31,13 +31,13 @@
   #matrix thead tr>:first-child{z-index:3;background:#192b36}
   #matrix .mx-head{position:sticky;left:var(--row);display:block;width:0;min-width:min(100%,calc(94vw - var(--row) - 12px));overflow:hidden;text-overflow:ellipsis;font-weight:600}
   #matrix .mx-ch{height:var(--names);vertical-align:bottom;padding-bottom:3px}
-  #matrix .mx-ch span{writing-mode:vertical-rl;transform:rotate(180deg);overflow:hidden;white-space:nowrap;text-overflow:ellipsis;height:80px;display:block;margin:auto;text-align:left;font-size:11px}
-  #matrix .mx-ch b{display:block;font:600 11px/16px Consolas,monospace;color:#eef4fa}
-  #matrix .mx-rx{color:#eff6fc}
-  #matrix .mx-rx small{margin-left:6px;font-size:11px}
+  #matrix .mx-ch span{writing-mode:vertical-rl;transform:rotate(180deg);overflow:hidden;white-space:nowrap;text-overflow:ellipsis;height:80px;display:block;margin:auto;text-align:left;font-size:12px}
+  #matrix .mx-ch b{display:block;font:600 12px/16px Consolas,monospace;color:#eef4fa}
+  #matrix .mx-rx{font-size:13px;color:#eff6fc}
+  #matrix .mx-rx small{margin-left:6px;font-size:12px}
   #matrix .mx-rx:has(.warn) b{color:var(--warn)}
   #matrix .mx-rx b{font:500 12px Consolas,monospace;color:var(--a)}
-  #matrix td{color:#304251;cursor:help;font-size:15px}
+  #matrix td{color:#304251;cursor:help;font-size:17px}
   #matrix td.mx-on{color:var(--a);background:#123738}
   #matrix td.mx-sap{color:var(--b);background:#1f304a}
   #matrix td.mx-warn{color:var(--warn);background:#3e3125}
@@ -49,7 +49,7 @@
   #matrix .mx-summary{background:#203347}
   #matrix .mx-single .mx-toggle{text-align:center;font-size:16px}
   #matrix .mx-single .mx-toggle span{display:none}
-  #matrix td.mx-total{font:600 10px/16px Consolas,monospace}
+  #matrix td.mx-total{font:600 12px/16px Consolas,monospace}
   #matrix tr.mx-row>*,#matrix .mx-col{box-shadow:inset 0 0 0 200px #79caff26;color:#daeefa}
   #matrix tr.mx-row>.mx-col{box-shadow:inset 0 0 0 2px #92e7ff,inset 0 0 0 200px #79caff38}
   #matrix .mx-mode{flex-wrap:wrap}
