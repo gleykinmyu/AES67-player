@@ -47,6 +47,62 @@ def clock(age):
 
 
 class SummaryTest(unittest.TestCase):
+    def test_corrected_age_keeps_original_pair(self):
+        end = row(1)["endNs"]
+        rx = row(1, "send", wallNs=end + 4_444_837)
+        tx = row(
+            1,
+            wallNs=end - 490_271,
+            checkedNs=end - 380_928,
+            publishedNs=end - 48_896,
+        )
+        code, report = summarize(log(tx), log(rx))
+        self.assertEqual(code, 1)
+        self.assertIn("future_at_check", report)
+        tx.update(offsetLowNs=5_105_031, offsetHighNs=5_431_295)
+        code, report = summarize(log(tx), log(rx))
+        self.assertEqual(code, 0)
+        for label in [
+            "Сопоставлено блоков 1, без пары 0",
+            "[5.105031, 5.431295]",
+            "TX возраст на входе 4.941024",
+            "TX возраст при проверке 5.050367",
+            "TX возраст при публикации 5.382399",
+        ]:
+            self.assertIn(label, report)
+
+    def test_offset_boundaries(self):
+        for high in (-3_000_000, 4_000_000):
+            end = row(1)["endNs"] - high
+            for checked, published, flag in [
+                (-1, 0, "future_at_check"),
+                (0, SECOND - 1, None),
+                (SECOND - 1, SECOND, "late_at_publish"),
+                (SECOND, SECOND, "late_at_check"),
+            ]:
+                tx = row(
+                    1,
+                    offsetLowNs=high - 100_000,
+                    offsetHighNs=high,
+                    checkedNs=end + checked,
+                    publishedNs=end + published,
+                )
+                code, report = summarize(log(tx), log(row(1, "send")))
+                self.assertEqual(code, int(flag is not None))
+                if flag:
+                    self.assertIn(flag, report)
+
+    def test_invalid_offsets(self):
+        for changes in [
+            dict(offsetLowNs=0),
+            dict(offsetHighNs=1),
+            dict(offsetLowNs=1, offsetHighNs=0),
+            dict(offsetLowNs=False, offsetHighNs=0),
+        ]:
+            code, report = summarize(log(row(1, **changes)), log(row(1, "send")))
+            self.assertEqual(code, 1)
+            self.assertIn("формат записи", report)
+
     def test_boundaries(self):
         for age, expected in [(-1, 1), (0, 0), (SECOND - 1, 0), (SECOND, 1)]:
             end = row(1)["endNs"]

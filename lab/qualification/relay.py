@@ -1,6 +1,7 @@
 """Optional BE-008 relay with local per-block traces. Never logs the wire payload."""
 
 import argparse
+import json
 import os
 from pathlib import Path
 import queue
@@ -119,11 +120,36 @@ class RelayError(Exception):
     pass
 
 
-def receive(path, source, record):
+def clock_bounds(path):
+    # Only inspect the bounded tail of the append-only local probe log.
+    with path.open("rb") as f:
+        f.seek(max(0, f.seek(0, 2) - 1024))
+        tail = f.read(1024)
+    lines = tail.split(b"\n")[:-1]
+    if not lines:
+        raise RelayError("missing_clock")
+    row = json.loads(lines[-1], object_pairs_hook=feed.unique)
+    if not isinstance(row, dict) or row.get("event") != "clock" or any(
+        type(row.get(k)) is not int for k in ("wallNs", "lowNs", "highNs")
+    ):
+        raise RelayError("invalid_clock")
+    age = time.time_ns() - row["wallNs"]
+    low, high = row["lowNs"], row["highNs"]
+    if not 0 <= age <= 3_000_000_000:
+        raise RelayError("stale_clock")
+    if not -100_000_000 <= low <= high <= 100_000_000 or high - low > 5_000_000:
+        raise RelayError("uncertain_clock")
+    # Budget 1000 ppm relative slew between the probe and the block boundary.
+    margin = max(age, 1_000_000_000) // 1000
+    return low - margin, high + margin
+
+
+def receive(path, source, record, clock=None):
     """Match RC1's checks and atomic publication, adding no fields to rx.json."""
     with path.open("xb"):
         pass
     previous = None
+    output = None
     failures = 0
     try:
         while True:
@@ -137,29 +163,41 @@ def receive(path, source, record):
                 raise RelayError("partial")
             row = feed.parse(data)
             ordered = feed.contiguous(previous, row)
+            offsets = {}
+            mapped = row
+            if clock is not None:
+                low, high = clock_bounds(clock)
+                offsets = dict(offsetLowNs=low, offsetHighNs=high)
+                # Narrow coverage: latest possible start, earliest possible end.
+                start = output["start"] if output else row["start"] - low / 1e9
+                mapped = dict(row, start=start, end=row["end"] - high / 1e9)
+                if mapped["end"] <= (output["end"] if output else start):
+                    raise RelayError("clock_order")
+            output = mapped
+            end = mapped["end"]
             checked = time.time()
-            valid = ordered and 0 <= checked - row["end"] < 1
+            valid = ordered and 0 <= checked - end < 1
             failures += int(not valid)
             old, previous = previous, row
             before = time.monotonic_ns()
             try:
-                published = feed.publish(path, row, failures)
+                published = feed.publish(path, output, failures)
                 duration = time.monotonic_ns() - before
-                if valid and not 0 <= published - row["end"] < 1:
+                if valid and not 0 <= published - end < 1:
                     failures += 1
-                    feed.publish(path, row, failures)
+                    feed.publish(path, output, failures)
             except OSError as exc:
                 raise RelayError("publish_error") from exc
             reasons = []
             if not ordered:
                 reasons = discontinuities(old, row)
-            if not 0 <= checked - row["end"] < 1:
+            if not 0 <= checked - end < 1:
                 reasons.append(
-                    "future_at_check" if checked < row["end"] else "late_at_check"
+                    "future_at_check" if checked < end else "late_at_check"
                 )
-            elif valid and not 0 <= published - row["end"] < 1:
+            elif valid and not 0 <= published - end < 1:
                 reasons.append(
-                    "future_at_publish" if published < row["end"] else "late_at_publish"
+                    "future_at_publish" if published < end else "late_at_publish"
                 )
             record(
                 dict(
@@ -167,6 +205,7 @@ def receive(path, source, record):
                     block=row["blocks"],
                     endNs=ns(row["end"]),
                     **arrived,
+                    **offsets,
                     checkedNs=ns(checked),
                     publishedNs=ns(published),
                     writeNs=duration,
@@ -179,7 +218,7 @@ def receive(path, source, record):
     finally:
         if previous is not None:
             try:
-                feed.publish(path, previous, failures + 1)
+                feed.publish(path, output, failures + 1)
             except OSError:
                 path.unlink(missing_ok=True)
                 raise
@@ -189,14 +228,14 @@ def terminate(*_):
     raise RelayError("terminated")
 
 
-def run(mode, path, record):
+def run(mode, path, record, clock=None):
     reason = "source_error"
     record(dict(event="start", reason=mode, **stamp()))
     try:
         if mode == "send":
             feed.send(path, Sender(sys.stdout, record))
         else:
-            receive(path, sys.stdin.buffer, record)
+            receive(path, sys.stdin.buffer, record, clock)
     except RelayError as exc:
         reason = str(exc)
     except KeyboardInterrupt:
@@ -228,6 +267,7 @@ def main():
         "path", type=Path, help="сводка rx.json в закрытом каталоге tmpfs"
     )
     parser.add_argument("trace", type=Path, help="новый локальный журнал JSONL")
+    parser.add_argument("--clock", type=Path, help="локальный журнал оценки RX минус TX")
     args = parser.parse_args()
     try:
         feed.private_directory(args.path)
@@ -236,7 +276,7 @@ def main():
         log = Journal(args.trace)
         try:
             signal.signal(signal.SIGTERM, terminate)
-            reason = run(args.mode, args.path, log)
+            reason = run(args.mode, args.path, log, args.clock)
         finally:
             log.close()
     except (OSError, ValueError):

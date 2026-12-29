@@ -45,6 +45,12 @@ def validate(row, channel):
         return False
     if channel == "send":
         return integers(row, "flushedNs flushNs") and row["flushNs"] >= 0
+    if "offsetLowNs" in row or "offsetHighNs" in row:
+        if (
+            not integers(row, "offsetLowNs offsetHighNs")
+            or row["offsetLowNs"] > row["offsetHighNs"]
+        ):
+            return False
     return (
         integers(row, "checkedNs publishedNs writeNs deliveryErrors gaps")
         and min(row["writeNs"], row["deliveryErrors"], row["gaps"]) >= 0
@@ -81,6 +87,11 @@ def ms(ns):
     return f"{ns / 1_000_000:.6f}"
 
 
+def age_ns(tx, field):
+    # Match the relay's upper age bound. Keep raw RX endNs for pairing.
+    return tx[field] - tx["endNs"] + tx.get("offsetHighNs", 0)
+
+
 def measurements(tx, rx, old_tx, old_rx):
     values = []
     if rx:
@@ -93,10 +104,10 @@ def measurements(tx, rx, old_tx, old_rx):
     if tx:
         values.extend(
             [
-                ("TX возраст на входе", tx["wallNs"] - tx["endNs"]),
+                ("TX возраст на входе", age_ns(tx, "wallNs")),
                 ("TX от входа до проверки", tx["checkedNs"] - tx["wallNs"]),
-                ("TX возраст при проверке", tx["checkedNs"] - tx["endNs"]),
-                ("TX возраст при публикации", tx["publishedNs"] - tx["endNs"]),
+                ("TX возраст при проверке", age_ns(tx, "checkedNs")),
+                ("TX возраст при публикации", age_ns(tx, "publishedNs")),
                 (
                     "TX от проверки до публикации по системным часам",
                     tx["publishedNs"] - tx["checkedNs"],
@@ -117,12 +128,20 @@ def measurements(tx, rx, old_tx, old_rx):
             )
     if tx:
         yield f"TX deliveryErrors={tx['deliveryErrors']}, gaps={tx['gaps']}, ошибки каналов {tx['errors']}."
+        if "offsetHighNs" in tx:
+            yield (
+                "При проверке использованы границы RX−TX "
+                f"[{ms(tx['offsetLowNs'])}, {ms(tx['offsetHighNs'])}] мс. "
+                "Показана верхняя оценка возраста отчёта."
+            )
     for label, ns in values:
         yield f"{label} {ms(ns)} мс."
 
 
 def clock_detail(stream, tx, rx):
     if stream is None:
+        if tx and "offsetHighNs" in tx:
+            return "Отдельный журнал часов не передан."
         return "Границ часов нет. Задержку между узлами оценить нельзя."
     best = None
     latest = None
@@ -174,7 +193,7 @@ def anomalies(tx, rx, old_tx, old_rx):
         return
     flags = list(tx["reasons"])
     for stage, field in (("check", "checkedNs"), ("publish", "publishedNs")):
-        age = tx[field] - tx["endNs"]
+        age = age_ns(tx, field)
         if age < 0:
             flags.append("future_at_" + stage)
         elif age >= SECOND:

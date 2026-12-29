@@ -35,6 +35,42 @@ def wire(row):
 
 
 class Diagnostic(unittest.TestCase):
+    def test_measured_age(self):
+        for age, offset, duration, expected in (
+            (-.000380928, .005431295, .000332, []),
+            (-.02, .005, 0, ["future_at_check"]),
+            (.998, .005, 0, ["late_at_check"]),
+            (.992, .005, .004, ["late_at_publish"]),
+            (1.01, -.04, 0, []),
+        ):
+            with self.subTest(age=age, offset=offset), tempfile.TemporaryDirectory() as d:
+                path, probe = Path(d)/"rx", Path(d)/"probe"
+                end = sample(1)["end"]
+                now = end + age
+                high = relay.ns(offset)
+                probe.write_text(json.dumps(dict(event="clock", wallNs=relay.ns(now),
+                                                  lowNs=high-300000, highNs=high))+"\n")
+                events = []
+                with patch.object(time, "time_ns", return_value=relay.ns(now)), patch.object(
+                    time, "time", side_effect=[now, now+duration, now+duration, now+duration]
+                ), self.assertRaisesRegex(relay.RelayError, "eof"):
+                    relay.receive(path, io.BytesIO(wire(sample(1))), events.append, probe)
+                self.assertEqual(events[0]["reasons"], expected)
+                self.assertEqual(events[0]["endNs"], relay.ns(end))
+                self.assertEqual(events[0]["deliveryErrors"], int(bool(expected)))
+                report = json.loads(path.read_bytes())
+                self.assertAlmostEqual(report["end"], end-offset-.001)
+                self.assertEqual(report["deliveryErrors"], 1+int(bool(expected)))
+
+    def test_unusable_probe(self):
+        path = self.root/"probe"
+        for age, low, high in [(4,0,1), (-1,0,1), (0,2,1), (0,0,6000000),
+                               (0,110000000,110000001), (0,False,1)]:
+            path.write_text(json.dumps(dict(event="clock", wallNs=relay.ns(100-age),
+                                            lowNs=low, highNs=high))+"\n")
+            with patch.object(time, "time_ns", return_value=relay.ns(100)), self.assertRaises(relay.RelayError):
+                relay.clock_bounds(path)
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
