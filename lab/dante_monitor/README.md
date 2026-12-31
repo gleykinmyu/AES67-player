@@ -30,7 +30,7 @@ python -IB ssh_watch.py
 
 ## Сборка
 
-В отдельный пустой каталог скопировать Cargo.toml, Cargo.lock, main.rs и файлы Python из этой папки. Использовать Rust 1.95.0 с целью aarch64-unknown-linux-musl, rust-lld и исходники NetAudio 0.6.6 по [описанию подготовки](../../docs/netaudio-light-tests.md). Дерево src/packages и зависимости Cargo должны быть доступны локально. Команды для sh с rust-lld в PATH.
+В отдельный пустой каталог скопировать Cargo.toml, Cargo.lock, main.rs, index.html, matrix.js и файлы Python из этой папки. Использовать Rust 1.95.0 с целью aarch64-unknown-linux-musl, rust-lld и исходники NetAudio 0.6.6 по [описанию подготовки](../../docs/netaudio-light-public.md). Дерево src/packages и зависимости Cargo должны быть доступны локально. Команды для sh с rust-lld в PATH.
 
 ```sh
 set -eu
